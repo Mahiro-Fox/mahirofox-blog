@@ -3,56 +3,32 @@ package middleware
 import (
 	"net/http"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
+
+	"mahirofox-blog/backend-go/internal/ratelimit"
 )
 
-type windowCounter struct {
-	windowStart time.Time
-	count       int
-}
-
 // RateLimit 按客户端 IP 做固定窗口限流。公开写接口用，避免绕过 Next 层内存限流。
-func RateLimit(max int, window time.Duration) gin.HandlerFunc {
-	var mu sync.Mutex
-	buckets := map[string]*windowCounter{}
-
+// client 非空时计数存 Redis（多实例共享），Redis 异常时自动回退进程内计数；
+// scope 用于区分不同限流器，避免不同接口的计数互相污染。
+func RateLimit(client *redis.Client, scope string, max int, window time.Duration) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		now := time.Now()
-		ip := c.ClientIP()
-
-		mu.Lock()
-		if len(buckets) > 10000 {
-			for key, bucket := range buckets {
-				if now.Sub(bucket.windowStart) >= window {
-					delete(buckets, key)
-				}
-			}
-		}
-
-		bucket := buckets[ip]
-		if bucket == nil || now.Sub(bucket.windowStart) >= window {
-			buckets[ip] = &windowCounter{windowStart: now, count: 1}
-			mu.Unlock()
+		res := ratelimit.Allow(c.Request.Context(), client, scope+":"+c.ClientIP(), max, window)
+		if res.Allowed {
 			c.Next()
 			return
 		}
-		if bucket.count >= max {
-			retryAfter := int((window - now.Sub(bucket.windowStart)).Seconds())
-			if retryAfter < 1 {
-				retryAfter = 1
-			}
-			mu.Unlock()
-			c.Header("Retry-After", strconv.Itoa(retryAfter))
-			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
-				"error": "请求过于频繁，请稍后再试",
-			})
-			return
+
+		retryAfter := int(res.RetryAfter.Seconds())
+		if retryAfter < 1 {
+			retryAfter = 1
 		}
-		bucket.count++
-		mu.Unlock()
-		c.Next()
+		c.Header("Retry-After", strconv.Itoa(retryAfter))
+		c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
+			"error": "请求过于频繁，请稍后再试",
+		})
 	}
 }

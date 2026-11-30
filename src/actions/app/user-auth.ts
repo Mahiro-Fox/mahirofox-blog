@@ -183,7 +183,7 @@ export async function startEmailAuth(
     }
 
     // 未注册：生成验证码（含 60s 重发节流）
-    const issued = issueVerificationCode(normalized);
+    const issued = await issueVerificationCode(normalized);
     if (!issued.ok) {
       return {
         success: false,
@@ -199,7 +199,7 @@ export async function startEmailAuth(
     });
     if (!sent.success) {
       // 发送失败：清除记录，避免用户被节流窗口卡住而无法重试
-      clearVerification(normalized);
+      await clearVerification(normalized);
       return { success: false, error: 'SEND_FAILED' };
     }
 
@@ -243,7 +243,7 @@ export async function verifyEmailCode(
       return { success: false, error: 'RATE_LIMITED' };
     }
 
-    const res = checkVerificationCode(normalized, trimmed);
+    const res = await checkVerificationCode(normalized, trimmed);
     if (!res.ok) {
       return {
         success: false,
@@ -319,8 +319,8 @@ export async function registerWithEmail(input: {
     }
 
     // 先确认验证状态：已 verified 的凭证，或本次现验通过
-    if (!isVerified(email)) {
-      const checked = checkVerificationCode(email, input.code.trim());
+    if (!(await isVerified(email))) {
+      const checked = await checkVerificationCode(email, input.code.trim());
       if (!checked.ok) {
         return {
           success: false,
@@ -343,7 +343,7 @@ export async function registerWithEmail(input: {
     }
 
     // 注册成功：作废验证码记录
-    clearVerification(email);
+    await clearVerification(email);
 
     // 自动登录（用邮箱登录，Go 登录服务同时支持 username / email）
     try {
@@ -431,7 +431,7 @@ export async function startPasswordReset(
       return { success: false, error: 'EMAIL_NOT_FOUND' };
     }
 
-    const issued = issueVerificationCode(normalized);
+    const issued = await issueVerificationCode(normalized);
     if (!issued.ok) {
       return {
         success: false,
@@ -446,7 +446,7 @@ export async function startPasswordReset(
       expiresMinutes: CODE_TTL_MINUTES,
     });
     if (!sent.success) {
-      clearVerification(normalized);
+      await clearVerification(normalized);
       return { success: false, error: 'SEND_FAILED' };
     }
     return { success: true, captchaTicket: human.ticket };
@@ -499,15 +499,15 @@ export async function resetPasswordWithCode(input: {
       return { success: false, error: 'RATE_LIMITED' };
     }
 
-    if (!isVerified(email)) {
-      const checked = checkVerificationCode(email, input.code.trim());
+    if (!(await isVerified(email))) {
+      const checked = await checkVerificationCode(email, input.code.trim());
       if (!checked.ok) {
         return { success: false, error: checked.error };
       }
     }
 
     await resetUserPasswordViaGo(email, input.newPassword);
-    clearVerification(email);
+    await clearVerification(email);
 
     // 自动登录（重置时旧会话已全部清理）
     try {

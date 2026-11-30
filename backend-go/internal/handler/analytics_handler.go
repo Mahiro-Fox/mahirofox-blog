@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 
 	"mahirofox-blog/backend-go/internal/repository"
 	"mahirofox-blog/backend-go/internal/service"
@@ -26,8 +27,9 @@ type analyticsBody struct {
 }
 
 // CreateAnalyticsHandler POST /api/analytics（前端埋点，公开入口）
-// 包含：body 大小限制 + IP 维度限流 + IP 掩码 / UA / 地理位置解析 + 落库
-func CreateAnalyticsHandler(store repository.Store) gin.HandlerFunc {
+// 包含：body 大小限制 + IP 维度限流 + IP 掩码 / UA / 地理位置解析 + 落库。
+// redisClient 可为 nil：为空时埋点限流退回进程内计数。
+func CreateAnalyticsHandler(store repository.Store, redisClient *redis.Client) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// 1. 限制请求体大小（超限时 ShouldBindJSON 会返回错误）
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxAnalyticsBody)
@@ -45,7 +47,7 @@ func CreateAnalyticsHandler(store repository.Store) gin.HandlerFunc {
 
 		// 2. 按 IP 维度限流
 		ip := c.ClientIP()
-		if !service.AllowAnalyticsEvent(ip) {
+		if !service.AllowAnalyticsEvent(c.Request.Context(), redisClient, ip) {
 			c.JSON(http.StatusTooManyRequests, gin.H{"success": false, "message": "请求过于频繁，请稍后再试"})
 			return
 		}

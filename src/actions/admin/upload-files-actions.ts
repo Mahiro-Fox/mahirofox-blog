@@ -43,6 +43,14 @@ export interface FileListResponse {
 export interface FileListPageOptions {
   cursor?: string;
   pageSize?: number;
+  /** 当前目录下的名称前缀，对应 R2 ListObjectsV2 的 Prefix 过滤 */
+  namePrefix?: string;
+}
+
+/** 搜索关键词只允许作为文件名前缀：去掉路径分隔符，限制长度 */
+function normalizeNamePrefix(input?: string): string {
+  if (!input) return '';
+  return input.trim().replace(/[\\/]/g, '').slice(0, 128);
 }
 
 /** 去掉首尾斜杠并阻止路径穿越 */
@@ -179,6 +187,7 @@ export async function adminGetUploadFiles(
       const page = await listUploadEntryPage(toAbsoluteDir(normalizedPath), {
         cursor: options.cursor,
         pageSize: options.pageSize,
+        namePrefix: normalizeNamePrefix(options.namePrefix),
       });
 
       const items: FileItem[] = page.entries.map((entry) => ({

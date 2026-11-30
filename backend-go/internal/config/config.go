@@ -25,6 +25,9 @@ type Config struct {
 	UserIssuer        string
 	// 会话降级：JWT 验签通过但 PG 表里不存在 session 时是否自动恢复（避免上线瞬间全员重登）
 	SessionAutoRecover bool
+	// 可选：Redis（限流计数多实例共享）；未配置或连接失败时降级为进程内实现
+	RedisAddr     string
+	RedisPassword string
 }
 
 // requiredKeys 服务启动必须提供的环境变量；缺任一项直接返回错误，不使用任何默认值
@@ -62,6 +65,12 @@ func LoadFromEnv() (*Config, error) {
 		return nil, err
 	}
 
+	// 可选：Redis 不配置不报错，仅告警并降级为进程内限流
+	redisAddr := envValue("REDIS_ADDR")
+	if redisAddr == "" {
+		log.Printf("[config] 未配置可选环境变量 REDIS_ADDR，限流计数将退回进程内实现（多实例不共享）")
+	}
+
 	return &Config{
 		HTTPPort:           envValue("HTTP_PORT"),
 		DBHost:             envValue("DB_HOST"),
@@ -76,6 +85,8 @@ func LoadFromEnv() (*Config, error) {
 		AdminIssuer:        envValue("ADMIN_ISSUER"),
 		UserIssuer:         envValue("USER_ISSUER"),
 		SessionAutoRecover: autoRecover,
+		RedisAddr:          redisAddr,
+		RedisPassword:      envValue("REDIS_PASSWORD"),
 	}, nil
 }
 

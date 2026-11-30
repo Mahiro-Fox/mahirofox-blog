@@ -301,16 +301,22 @@ function compareEntryKey(
  * - R2：游标直接透传给 ListObjectsV2（一个请求一页，很省操作数）；
  * - 本地：无分页接口，读全量后按游标里的偏移量切片（仅开发环境走到）。
  * 顺序与 R2 一致：文件与目录按对象 key 字典序混排。
+ *
+ * namePrefix 为「当前目录下的名称前缀」：R2 直接作为对象 Prefix，
+ * 本地分支按相同语义过滤，两者结果保持一致。切换前缀后游标必须重置。
  */
 export async function listUploadEntryPage(
   dir: string,
-  options: { cursor?: string; pageSize?: number } = {}
+  options: { cursor?: string; pageSize?: number; namePrefix?: string } = {}
 ): Promise<UploadDirPage> {
   const pageSize = options.pageSize ?? 50;
+  const namePrefix = options.namePrefix ?? '';
 
   if (!isR2Configured()) {
     const offset = Math.max(0, Number(options.cursor ?? 0) || 0);
-    const all = (await listUploadEntries(dir)).sort(compareEntryKey);
+    const all = (await listUploadEntries(dir))
+      .filter((entry) => entry.name.startsWith(namePrefix))
+      .sort(compareEntryKey);
     const entries = all.slice(offset, offset + pageSize);
     const nextOffset = offset + entries.length;
     return {
@@ -323,6 +329,7 @@ export async function listUploadEntryPage(
   const page = await listR2DirectoryPage(prefix, {
     cursor: options.cursor,
     maxKeys: pageSize,
+    namePrefix,
   });
 
   const entries: UploadDirEntry[] = page.files
