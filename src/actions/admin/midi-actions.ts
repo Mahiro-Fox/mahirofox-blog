@@ -1,7 +1,6 @@
 'use server';
 
 import { MIDI_DIR } from '@/constant';
-import { getMidis, readMidiFile } from '@/lib/content/midi';
 import { createUploadAction } from '@/lib/storage/create-upload-action';
 import {
   deleteUploadFile,
@@ -195,22 +194,4 @@ export async function adminRenameMidiFile(
     },
     { rateLimitKey: 'midi' }
   );
-}
-
-// 读取公开 MIDI 列表（含时长解析）
-export async function getPublicMidis(): Promise<ActionResponse<MidiFile[]>> {
-  try {
-    const files = await getMidis();
-    const midiFiles = await Promise.all(
-      files.map((file) => readMidiFile(file))
-    );
-
-    return {
-      success: true,
-      data: midiFiles.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN')),
-    };
-  } catch (error) {
-    logger.error('获取 MIDI 文件列表失败', error);
-    return { success: false, error: '获取 MIDI 文件列表失败' };
-  }
 }

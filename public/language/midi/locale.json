@@ -21,7 +21,11 @@
     "midi.action": "Action",
     "midi.download": "Download",
     "midi.play": "Play",
-    "midi.pause": "Pause"
+    "midi.pause": "Pause",
+    "midi.load_failed": "Failed to load the MIDI list",
+    "midi.page_info": "Page {{page}} / {{total}}",
+    "midi.prev_page": "Previous",
+    "midi.next_page": "Next"
   },
   "cn": {
     "midi.title": "中文吧自动钢琴",
@@ -45,6 +49,10 @@
     "midi.action": "操作",
     "midi.download": "下载",
     "midi.play": "播放",
-    "midi.pause": "暂停"
+    "midi.pause": "暂停",
+    "midi.load_failed": "MIDI 列表加载失败",
+    "midi.page_info": "第 {{page}} / {{total}} 页",
+    "midi.prev_page": "上一页",
+    "midi.next_page": "下一页"
   }
 }
