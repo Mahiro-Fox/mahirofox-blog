@@ -5,8 +5,14 @@ import Image from 'next/image';
 import { useMemo, useState } from 'react';
 import { Badge } from '@/components/shadcn-ui/badge';
 import { Input } from '@/components/shadcn-ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/shadcn-ui/select';
 import { useT } from '@/i18n/dictionary-provider';
-import { cn } from '@/utils/utils';
 
 const CACHE_KEY = 'movies_cache';
 const CACHE_EXPIRY = 5 * 60 * 1000; // 5 分钟缓存
@@ -84,33 +90,24 @@ export function MoviesClient({ initialMovies }: MoviesClientProps) {
             />
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            <button
-              onClick={() => setSelectedTag(null)}
-              className={cn(
-                'rounded-full px-4 py-2 text-sm font-medium transition-colors',
-                !selectedTag
-                  ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
-                  : 'bg-secondary text-foreground hover:bg-accent'
-              )}
-            >
-              {t('movies.all')}
-            </button>
-            {allTags.map((tag) => (
-              <button
-                key={tag}
-                onClick={() => setSelectedTag(selectedTag === tag ? null : tag)}
-                className={cn(
-                  'rounded-full px-4 py-2 text-sm font-medium transition-colors',
-                  selectedTag === tag
-                    ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
-                    : 'bg-secondary text-foreground hover:bg-accent'
-                )}
-              >
-                {tag}
-              </button>
-            ))}
-          </div>
+          <Select
+            value={selectedTag ?? 'all'}
+            onValueChange={(value) =>
+              setSelectedTag(value === 'all' ? null : value)
+            }
+          >
+            <SelectTrigger className="w-full sm:w-48">
+              <SelectValue placeholder={t('movies.all')} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t('movies.all')}</SelectItem>
+              {allTags.map((tag) => (
+                <SelectItem key={tag} value={tag}>
+                  {tag}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
 
         {filteredMovies.length === 0 ? (
@@ -125,7 +122,7 @@ export function MoviesClient({ initialMovies }: MoviesClientProps) {
               <a
                 key={movie.id}
                 href={`/movies/${movie.id}`}
-                className="group relative"
+                className="group relative min-w-0"
               >
                 <div className="relative aspect-[2/3] overflow-hidden rounded-xl shadow-lg transition-transform duration-300 group-hover:scale-105">
                   <Image
@@ -149,9 +146,6 @@ export function MoviesClient({ initialMovies }: MoviesClientProps) {
                   </div>
 
                   <div className="absolute right-0 bottom-0 left-0 translate-y-full p-4 transition-transform duration-300 group-hover:translate-y-0">
-                    <h3 className="mb-1 truncate text-lg font-bold text-white">
-                      {movie.title}
-                    </h3>
                     <div className="mb-2 flex items-center gap-2">
                       <Badge
                         variant="outline"
@@ -186,6 +180,13 @@ export function MoviesClient({ initialMovies }: MoviesClientProps) {
                     </Badge>
                   </div>
                 </div>
+
+                <h3
+                  title={movie.title}
+                  className="mt-2 w-full truncate text-sm font-medium"
+                >
+                  {movie.title}
+                </h3>
               </a>
             ))}
           </div>
