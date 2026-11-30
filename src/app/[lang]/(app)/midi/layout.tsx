@@ -1,5 +1,4 @@
 import { ReactNode } from 'react';
-import { getPublicMidis } from '@/actions/admin/midi-actions';
 import { getDictionary } from '@/i18n/dictionary';
 import { DictionaryProvider } from '@/i18n/dictionary-provider';
 
@@ -27,11 +26,7 @@ export default async function MidiLayout({
   params,
 }: MidiLayoutProps) {
   const { lang } = await params;
-  const [midiDictionary, midiResult] = await Promise.all([
-    getDictionary(lang, 'midi'),
-    getPublicMidis(),
-  ]);
-  const midiFiles = midiResult.success ? midiResult.data : [];
+  const midiDictionary = await getDictionary(lang, 'midi');
 
   return (
     <DictionaryProvider dictionary={midiDictionary}>
@@ -70,7 +65,7 @@ export default async function MidiLayout({
             </p>
           </div>
 
-          {midiFiles.length > 0 && children}
+          {children}
         </div>
       </div>
     </DictionaryProvider>
