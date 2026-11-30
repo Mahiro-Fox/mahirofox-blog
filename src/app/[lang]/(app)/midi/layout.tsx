@@ -46,7 +46,6 @@ export default async function MidiLayout({
               <a
                 href="/blog/how-to-set-up-your-loopmidi-to-play-piano-in-vrchat"
                 target="_blank"
-                rel="noopener noreferrer"
                 className="text-primary hover:underline"
               >
                 {midiDictionary['midi.setup_guide']}
@@ -55,9 +54,8 @@ export default async function MidiLayout({
             <p className="text-muted-foreground">
               {midiDictionary['midi.browser_notice']}
               <a
-                href="/uploads/midi-client_0.0.3_x64-setup.exe"
-                download
-                rel="noopener noreferrer"
+                href="https://github.com/Mahiro-Fox/midi-client/releases"
+                target="_blank"
                 className="text-primary hover:underline"
               >
                 {midiDictionary['midi.desktop_download']}

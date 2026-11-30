@@ -52,20 +52,6 @@ export function GuestbookWall({ entries }: GuestbookWallProps) {
               {/* 留言内容 */}
               <p className="flex-1 text-sm leading-relaxed">{entry.content}</p>
 
-              {/* 联系方式 */}
-              {/* {entry.contact && (
-                  <div className="mt-3 border-t border-black/10 pt-3">
-                    <a
-                      href={entry.contact}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-xs underline opacity-70 hover:opacity-100"
-                    >
-                      {entry.contact}
-                    </a>
-                  </div>
-                )} */}
-
               {/* 博主回复 */}
               {entry.replyContent && (
                 <div className="mt-4 rounded border-l-2 border-black/30 bg-white/50 p-3">

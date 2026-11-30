@@ -114,7 +114,6 @@ export function HomeHero({ photos, initialIndex = 0 }: HomeHeroProps) {
                     <a
                       href={siteConfig.links.vrchat}
                       target="_blank"
-                      rel="noreferrer"
                       className="font-medium underline underline-offset-4 transition-colors hover:text-[var(--primary)]"
                     >
                       {props.children}
@@ -140,7 +139,6 @@ export function HomeHero({ photos, initialIndex = 0 }: HomeHeroProps) {
                     <a
                       href={siteConfig.links.github}
                       target="_blank"
-                      rel="noreferrer"
                       className="font-medium underline underline-offset-4 transition-colors hover:text-[var(--primary)]"
                     >
                       {props.children}

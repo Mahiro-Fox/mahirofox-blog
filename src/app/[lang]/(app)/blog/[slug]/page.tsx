@@ -17,7 +17,7 @@ import {
 import { BlurredHeroImage } from '@/components/shared/blurred-hero-image';
 import { LinkBadge } from '@/components/shared/link-badge';
 import { extractToc } from '@/utils/toc';
-import { formatDate, generateAbsoluteUrl } from '@/utils/utils';
+import { cn, formatDate, generateAbsoluteUrl } from '@/utils/utils';
 
 interface BlogPostPageProps {
   params: Promise<{ slug: string }>;
@@ -148,11 +148,12 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
       </div>
       <div className="container-wrapper flex flex-col py-8">
         <div
-          className={
+          className={cn(
+            'm-auto w-full',
             toc.length > 0
-              ? 'm-auto grid max-w-[96rem] gap-8 xl:grid-cols-[15rem_minmax(0,1fr)] xl:items-start'
-              : 'm-auto'
-          }
+              ? 'grid max-w-[96rem] gap-8 xl:grid-cols-[15rem_minmax(0,1fr)] xl:items-start'
+              : ''
+          )}
         >
           {toc.length > 0 && <BlogToc items={toc} />}
           <section className="min-w-0">
