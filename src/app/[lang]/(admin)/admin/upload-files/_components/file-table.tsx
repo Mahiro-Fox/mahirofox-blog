@@ -18,6 +18,7 @@ interface FileTableProps {
   onEnterFolder: (item: FileItem) => void;
   onRename: (item: FileItem) => void;
   onDelete: (item: FileItem) => void;
+  emptyText?: string;
 }
 
 /** 文件列表表格 */
@@ -29,6 +30,7 @@ export function FileTable({
   onEnterFolder,
   onRename,
   onDelete,
+  emptyText = '暂无文件',
 }: FileTableProps) {
   const { open } = useImagePreview();
   const allSelected = items.length > 0 && selectedPaths.length === items.length;
@@ -149,7 +151,7 @@ export function FileTable({
     <DataTable
       data={items}
       columns={columns}
-      emptyText="暂无文件"
+      emptyText={emptyText}
       keyExtractor={(item) => item.path}
       virtual={true}
       virtualOptions={{

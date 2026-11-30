@@ -211,16 +211,18 @@ export interface R2DirectoryPage {
  */
 export async function listR2DirectoryPage(
   prefix: string,
-  options: { cursor?: string; maxKeys?: number } = {}
+  options: { cursor?: string; maxKeys?: number; namePrefix?: string } = {}
 ): Promise<R2DirectoryPage> {
   const config = requireConfig();
   const client = getClient(config);
   const base = prefix.endsWith('/') ? prefix : `${prefix}/`;
+  // 名称前缀直接拼到目录前缀后，交给 R2 原生 Prefix 过滤：一次请求一页，操作数不变
+  const listPrefix = options.namePrefix ? `${base}${options.namePrefix}` : base;
 
   const result = await client.send(
     new ListObjectsV2Command({
       Bucket: config.bucket,
-      Prefix: base,
+      Prefix: listPrefix,
       Delimiter: '/',
       MaxKeys: options.maxKeys,
       ContinuationToken: options.cursor,

@@ -10,14 +10,16 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 
 	"mahirofox-blog/backend-go/internal/model"
+	"mahirofox-blog/backend-go/internal/ratelimit"
 	"mahirofox-blog/backend-go/internal/repository"
 )
 
 // ============================================================
-// 埋点写入限流（进程内，按 IP 维度，窗口期 1 分钟）
-// 防御高频 POST /api/analytics 灌库。
+// 埋点写入限流（按 IP 维度，窗口期 1 分钟）
+// 防御高频 POST /api/analytics 灌库。Redis 可用时多实例共享计数。
 // ============================================================
 
 const (
@@ -25,34 +27,9 @@ const (
 	analyticsRateMax    = 60
 )
 
-// analyticsRateEntry 单 IP 在窗口内的计数
-type analyticsRateEntry struct {
-	count   int
-	resetAt time.Time
-}
-
-var analyticsRateState = struct {
-	mu sync.Mutex
-	m  map[string]analyticsRateEntry
-}{m: map[string]analyticsRateEntry{}}
-
 // AllowAnalyticsEvent 判断给定 IP 是否允许继续写入埋点（窗口内超限返回 false）
-func AllowAnalyticsEvent(ip string) bool {
-	analyticsRateState.mu.Lock()
-	defer analyticsRateState.mu.Unlock()
-
-	now := time.Now()
-	e, ok := analyticsRateState.m[ip]
-	if !ok || now.After(e.resetAt) {
-		analyticsRateState.m[ip] = analyticsRateEntry{count: 1, resetAt: now.Add(analyticsRateWindow)}
-		return true
-	}
-	if e.count >= analyticsRateMax {
-		return false
-	}
-	e.count++
-	analyticsRateState.m[ip] = e
-	return true
+func AllowAnalyticsEvent(ctx context.Context, client *redis.Client, ip string) bool {
+	return ratelimit.Allow(ctx, client, "analytics-write:"+ip, analyticsRateMax, analyticsRateWindow).Allowed
 }
 
 // ============================================================

@@ -31,6 +31,36 @@ services:
         max-size: '10m'
         max-file: '3'
 
+  redis:
+    image: redis:7-alpine
+    container_name: mahiro-redis
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    # 纯缓存用途：关闭持久化，限制内存并启用 LRU 淘汰；不挂数据卷。
+    # REDIS_PASSWORD 为空时以无认证模式启动（端口不对宿主机暴露，仅容器网络可达）
+    command:
+      - sh
+      - -c
+      - >-
+        exec redis-server --save '' --appendonly no
+        --maxmemory 128mb --maxmemory-policy allkeys-lru
+        $${REDIS_PASSWORD:+--requirepass "$$REDIS_PASSWORD"}
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          redis-cli --no-auth-warning
+          $${REDIS_PASSWORD:+-a "$$REDIS_PASSWORD"} ping | grep -q PONG
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+
   backend-go:
     # CI 构建并推送的镜像；保留 build 便于本地开发直接构建
     image: ghcr.io/mahiro-fox/mahirofox-blog-backend-go:latest
@@ -53,6 +83,9 @@ services:
       USER_ISSUER: ${USER_ISSUER}
       # 可选：缺失时按 false 处理并输出告警
       SESSION_AUTO_RECOVER: ${SESSION_AUTO_RECOVER}
+      # 可选：Redis 限流计数（多实例共享）；连接失败时降级为进程内实现
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
     # 绑定到 127.0.0.1，仅宿主机 nginx 可访问，不对外暴露
     ports:
       - '127.0.0.1:8080:8080'
@@ -60,6 +93,8 @@ services:
       - ./data:/app/data:ro
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     logging:
       driver: json-file
@@ -108,6 +143,9 @@ services:
       R2_BUCKET: ${R2_BUCKET}
       # Mastra 记忆存储连接串：指向 compose 内的 postgres 服务
       MASTRA_PG_URL: postgresql://${DB_USER}:${DB_PASSWORD}@postgres:${DB_PORT}/${DB_NAME}
+      # 可选：Redis（邮箱验证码跨实例共享）；连接失败时回退进程内
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
     # 绑定到 127.0.0.1，仅宿主机 nginx 可访问，不对外暴露
     ports:
       - '127.0.0.1:3000:3000'
@@ -116,6 +154,7 @@ services:
       - ./data:/app/data:ro
     depends_on:
       - backend-go
+      - redis
     logging:
       driver: json-file
       options:

@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -42,7 +42,12 @@ export default function UploadFilesClient({
   const [currentPath, setCurrentPath] = useState(initialData.currentPath);
   const [data, setData] = useState<FileListResponse>(initialData);
   const hasMountedRef = useRef(false);
+  // 请求序号：搜索场景下快速输入会并发多个请求，只采纳最后一次结果
+  const requestSeqRef = useRef(0);
   const [loading, setLoading] = useState(false);
+  // 搜索：输入值防抖后成为实际生效的名称前缀
+  const [searchInput, setSearchInput] = useState('');
+  const [searchKeyword, setSearchKeyword] = useState('');
   // 分页：cursor 为 R2 原生游标；pageCursors 记录每页入口游标，便于回退
   const [pageIndex, setPageIndex] = useState(0);
   const [pageCursors, setPageCursors] = useState<Array<string | undefined>>([
@@ -66,14 +71,19 @@ export default function UploadFilesClient({
   const fetchFiles = useCallback(
     async (
       path: string,
-      cursor: string | undefined
+      cursor: string | undefined,
+      namePrefix: string
     ): Promise<FileListResponse | null> => {
+      const seq = ++requestSeqRef.current;
       try {
         setLoading(true);
         const result = await adminGetUploadFiles(path, {
           cursor,
           pageSize: PAGE_SIZE,
+          namePrefix: namePrefix || undefined,
         });
+        // 已有更新的请求发出时，丢弃本次结果，避免搜索时旧结果覆盖新结果
+        if (seq !== requestSeqRef.current) return null;
         if (result.success && result.data) {
           setData(result.data);
           return result.data;
@@ -83,10 +93,14 @@ export default function UploadFilesClient({
         }
         return null;
       } catch {
-        toast.error('获取文件列表失败');
+        if (seq === requestSeqRef.current) {
+          toast.error('获取文件列表失败');
+        }
         return null;
       } finally {
-        setLoading(false);
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     []
@@ -94,14 +108,22 @@ export default function UploadFilesClient({
 
   /** 操作后刷新当前页；当前页被删空时自动退回上一页 */
   const refreshCurrentPage = async () => {
-    const result = await fetchFiles(currentPath, currentCursor);
+    const result = await fetchFiles(currentPath, currentCursor, searchKeyword);
     if (result && result.items.length === 0 && pageIndex > 0) {
       const prevIndex = pageIndex - 1;
       setPageIndex(prevIndex);
       setSelectedPaths([]);
-      void fetchFiles(currentPath, pageCursors[prevIndex]);
+      void fetchFiles(currentPath, pageCursors[prevIndex], searchKeyword);
     }
   };
+
+  // 输入防抖：停止输入 300ms 后才把关键词作为前缀发起请求
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSearchKeyword(searchInput.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
 
   useEffect(() => {
     if (!hasMountedRef.current) {
@@ -109,11 +131,12 @@ export default function UploadFilesClient({
       return;
     }
 
-    // 切换目录时回到第一页
+    // 切换目录或关键词变化时回到第一页：R2 游标与原 Prefix 绑定，不能跨前缀复用
     setPageIndex(0);
     setPageCursors([undefined]);
-    fetchFiles(currentPath, undefined);
-  }, [currentPath, fetchFiles]);
+    setSelectedPaths([]);
+    void fetchFiles(currentPath, undefined, searchKeyword);
+  }, [currentPath, searchKeyword, fetchFiles]);
 
   // 缓存当前路径到服务端
   useEffect(() => {
@@ -133,14 +156,20 @@ export default function UploadFilesClient({
     };
   }, [currentPath]);
 
+  /** 切换目录时清空搜索，避免把上一个目录的前缀带到新目录 */
+  const navigateToPath = (nextPath: string) => {
+    setSelectedPaths([]);
+    setSearchInput('');
+    setSearchKeyword('');
+    setCurrentPath(nextPath);
+  };
+
   // 进入文件夹
   const enterFolder = (folder: FileItem) => {
     if (folder.type === 'directory') {
-      const newPath = currentPath
-        ? `${currentPath}/${folder.name}`
-        : folder.name;
-      setSelectedPaths([]);
-      setCurrentPath(newPath);
+      navigateToPath(
+        currentPath ? `${currentPath}/${folder.name}` : folder.name
+      );
     }
   };
 
@@ -149,16 +178,14 @@ export default function UploadFilesClient({
     if (!currentPath) return;
     const parts = currentPath.split('/');
     parts.pop();
-    setSelectedPaths([]);
-    setCurrentPath(parts.join('/'));
+    navigateToPath(parts.join('/'));
   };
 
   // 点击面包屑跳转
   const navigateToBreadcrumb = (index: number) => {
     if (!data) return;
     const parts = data.breadcrumb.slice(0, index + 1);
-    setSelectedPaths([]);
-    setCurrentPath(parts.join('/'));
+    navigateToPath(parts.join('/'));
   };
 
   // 新建文件夹
@@ -286,7 +313,7 @@ export default function UploadFilesClient({
     });
     setPageIndex(pageIndex + 1);
     setSelectedPaths([]);
-    void fetchFiles(currentPath, next);
+    void fetchFiles(currentPath, next, searchKeyword);
   };
 
   const goPrevPage = () => {
@@ -294,7 +321,7 @@ export default function UploadFilesClient({
     const prevIndex = pageIndex - 1;
     setPageIndex(prevIndex);
     setSelectedPaths([]);
-    void fetchFiles(currentPath, pageCursors[prevIndex]);
+    void fetchFiles(currentPath, pageCursors[prevIndex], searchKeyword);
   };
 
   // 批量删除
@@ -354,13 +381,38 @@ export default function UploadFilesClient({
             currentPath={currentPath}
             breadcrumb={data?.breadcrumb ?? []}
             onGoBack={goBack}
-            onHome={() => setCurrentPath('')}
+            onHome={() => navigateToPath('')}
             onNavigate={navigateToBreadcrumb}
           />
         }
-        description={`文件列表 (第 ${pageIndex + 1} 页 · ${items.length} 项)`}
+        description={`文件列表 (第 ${pageIndex + 1} 页 · ${items.length} 项)${
+          searchKeyword ? ` · 前缀 “${searchKeyword}”` : ''
+        }`}
         actions={actions}
-        loading={loading}
+        primaryActions={[
+          <div className="relative max-w-xs">
+            <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
+            <Input
+              value={searchInput}
+              onChange={(event) => setSearchInput(event.target.value)}
+              placeholder="按名称前缀搜索当前目录"
+              aria-label="按名称前缀搜索当前目录"
+              className="h-8 pr-9 pl-9"
+            />
+            {searchInput && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="清空搜索"
+                className="absolute top-1/2 right-1 h-7 w-7 -translate-y-1/2"
+                onClick={() => setSearchInput('')}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            )}
+          </div>,
+        ]}
       >
         <FileTable
           items={items}
@@ -373,10 +425,12 @@ export default function UploadFilesClient({
             setSelectedItem(item);
             setIsDeleteDialogOpen(true);
           }}
+          emptyText={searchKeyword ? '没有匹配的文件' : '暂无文件'}
         />
         <div className="flex items-center justify-between py-3">
           <span className="text-muted-foreground text-sm">
             第 {pageIndex + 1} 页 · 本页 {items.length} 项
+            {loading && ' · 加载中...'}
           </span>
           <div className="flex gap-2">
             <Button

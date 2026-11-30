@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 
 	"mahirofox-blog/backend-go/internal/config"
@@ -14,8 +15,9 @@ import (
 	"mahirofox-blog/backend-go/internal/service"
 )
 
-// RegisterRoutes 注册所有路由（接收 Config，让 auth 处理器能读 JWT 相关配置）
-func RegisterRoutes(r *gin.Engine, db *gorm.DB, cfg *config.Config) {
+// RegisterRoutes 注册所有路由（接收 Config，让 auth 处理器能读 JWT 相关配置）。
+// redisClient 可为 nil：为空时限流回退进程内实现。
+func RegisterRoutes(r *gin.Engine, db *gorm.DB, cfg *config.Config, redisClient *redis.Client) {
 	if cfg == nil {
 		panic("RegisterRoutes: cfg is nil")
 	}
@@ -36,10 +38,10 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB, cfg *config.Config) {
 
 	api := r.Group("/api")
 	internalSecret := cfg.InternalSecret
-	loginLimit := middleware.RateLimit(10, 5*time.Minute)
-	publicWriteLimit := middleware.RateLimit(20, 10*time.Minute)
-	analyticsLimit := middleware.RateLimit(120, time.Minute)
-	emailCheckLimit := middleware.RateLimit(30, time.Minute)
+	loginLimit := middleware.RateLimit(redisClient, "login", 10, 5*time.Minute)
+	publicWriteLimit := middleware.RateLimit(redisClient, "public-write", 20, 10*time.Minute)
+	analyticsLimit := middleware.RateLimit(redisClient, "analytics", 120, time.Minute)
+	emailCheckLimit := middleware.RateLimit(redisClient, "email-check", 30, time.Minute)
 
 	// 守卫链约定：
 	// 1. 公开读/公开写：显式 middleware.AllowAnonymous()，禁止隐式裸挂；
@@ -226,7 +228,7 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB, cfg *config.Config) {
 	// POST 为前端埋点公开入口（nginx /api/* 直达）；GET/DELETE 为后台管理
 	analytics := api.Group("/analytics")
 	{
-		analytics.POST("", analyticsLimit, middleware.AllowAnonymous(), handler.CreateAnalyticsHandler(store))
+		analytics.POST("", analyticsLimit, middleware.AllowAnonymous(), handler.CreateAnalyticsHandler(store, redisClient))
 	}
 	analyticsAdmin := api.Group("/admin/analytics", adminOnly()...)
 	{

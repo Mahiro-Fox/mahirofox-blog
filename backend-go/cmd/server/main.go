@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"mahirofox-blog/backend-go/internal/cache"
 	"mahirofox-blog/backend-go/internal/config"
 	"mahirofox-blog/backend-go/internal/db"
 	"mahirofox-blog/backend-go/internal/model"
@@ -25,6 +26,16 @@ func main() {
 	cfg, err := config.LoadFromEnv()
 	if err != nil {
 		log.Fatalf("加载配置失败: %v", err)
+	}
+
+	// Redis 为可选增强：未配置或连接失败时返回 nil，限流自动降级为进程内实现
+	redisClient := cache.NewClient(cfg.RedisAddr, cfg.RedisPassword)
+	if redisClient != nil {
+		defer func() {
+			if err := redisClient.Close(); err != nil {
+				log.Printf("关闭 Redis 连接失败: %v", err)
+			}
+		}()
 	}
 
 	gormDB, err := db.NewGormDB(cfg)
@@ -65,7 +76,7 @@ func main() {
 	}); err != nil {
 		log.Fatalf("设置可信代理失败: %v", err)
 	}
-	router.RegisterRoutes(r, gormDB, cfg)
+	router.RegisterRoutes(r, gormDB, cfg, redisClient)
 
 	srv := &http.Server{
 		Addr:         ":" + cfg.HTTPPort,
