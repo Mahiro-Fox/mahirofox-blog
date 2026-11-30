@@ -132,12 +132,7 @@ function LinkCard({
   );
 
   return isExternal ? (
-    <a
-      href={url}
-      target="_blank"
-      rel="noopener noreferrer"
-      className={cardClasses}
-    >
+    <a href={url} target="_blank" className={cardClasses}>
       {CardContent}
     </a>
   ) : (

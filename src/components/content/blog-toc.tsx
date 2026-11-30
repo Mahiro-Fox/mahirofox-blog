@@ -169,7 +169,7 @@ export function BlogToc({ items }: BlogTocProps) {
           <button
             type="button"
             aria-label="打开目录"
-            className="bg-card/80 hover:bg-accent fixed top-1/2 left-0 z-40 flex h-16 w-7 -translate-y-1/2 items-center justify-center rounded-r-lg border border-l-0 shadow-sm backdrop-blur transition-colors xl:hidden print:hidden"
+            className="bg-card/80 hover:bg-accent fixed top-1/2 left-0 z-40 flex h-8 w-4 -translate-y-1/2 items-center justify-center rounded-r-lg border border-l-0 shadow-sm backdrop-blur transition-colors xl:hidden print:hidden"
           >
             <ChevronRight className="h-4 w-4" />
           </button>

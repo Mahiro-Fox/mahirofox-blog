@@ -518,7 +518,6 @@ function PreviewOverlay({
       a.download = filename;
       if (blank) {
         a.target = '_blank';
-        a.rel = 'noopener noreferrer';
       }
       document.body.appendChild(a);
       a.click();

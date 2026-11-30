@@ -46,7 +46,6 @@ export function SiteFooter({ className }: React.HTMLAttributes<HTMLElement>) {
                 <Link
                   href={siteConfig.links.vrchat}
                   target="_blank"
-                  rel="noreferrer"
                   aria-label="VRChat"
                   title={`VRChat (${UpperCamelCaseName})`}
                   className={cn(
@@ -61,7 +60,6 @@ export function SiteFooter({ className }: React.HTMLAttributes<HTMLElement>) {
                 <Link
                   href={`mailto:${siteConfig.email}`}
                   target="_blank"
-                  rel="noreferrer"
                   aria-label="Email"
                   title={`Email (${UpperCamelCaseName})`}
                   className={cn(
@@ -76,7 +74,6 @@ export function SiteFooter({ className }: React.HTMLAttributes<HTMLElement>) {
                 <Link
                   href={siteConfig.links.github}
                   target="_blank"
-                  rel="noreferrer"
                   aria-label="GitHub"
                   title="GitHub"
                   className={cn(
@@ -91,7 +88,6 @@ export function SiteFooter({ className }: React.HTMLAttributes<HTMLElement>) {
                 <Link
                   href={`https://x.com/${siteConfig.twitterId}`}
                   target="_blank"
-                  rel="noreferrer"
                   aria-label="Twitter"
                   title={`Twitter (@${siteConfig.twitterId})`}
                   className={cn(
@@ -145,7 +141,6 @@ export function SiteFooter({ className }: React.HTMLAttributes<HTMLElement>) {
                     <Link
                       href={siteConfig.links.github}
                       target="_blank"
-                      rel="noreferrer"
                       className="text-foreground/80 hover:text-primary text-sm transition-colors"
                     >
                       GitHub
@@ -157,7 +152,6 @@ export function SiteFooter({ className }: React.HTMLAttributes<HTMLElement>) {
                     <Link
                       href={`https://x.com/${siteConfig.twitterId}`}
                       target="_blank"
-                      rel="noreferrer"
                       className="text-foreground/80 hover:text-primary text-sm transition-colors"
                     >
                       Twitter
