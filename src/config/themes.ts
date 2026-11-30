@@ -129,7 +129,7 @@ export const themes: ThemeMeta[] = [
 ];
 
 /** 默认主题 */
-export const defaultTheme: ThemeId = 'warm-paper';
+export const defaultTheme: ThemeId = 'midnight';
 
 /** localStorage 键名 */
 export const THEME_STORAGE_KEY = 'site-theme';

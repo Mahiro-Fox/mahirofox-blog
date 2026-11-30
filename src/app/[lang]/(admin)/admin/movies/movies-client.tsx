@@ -74,7 +74,11 @@ function MoviesList({
                 </div>
                 <div className="min-w-0 flex-1 space-y-1">
                   <h3 className="truncate font-medium">{movie.title}</h3>
-                  <p className="text-muted-foreground text-sm">{movie.year}</p>
+                  <div className="text-muted-foreground flex items-center gap-2 text-sm">
+                    <span>{movie.year}</span>
+                    <span>·</span>
+                    <span>{movie.sources.length} 条线路</span>
+                  </div>
                   <div className="flex flex-wrap gap-1">
                     {movie.tags.slice(0, 3).map((tag) => (
                       <span
