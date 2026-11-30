@@ -34,7 +34,7 @@ export const copyPath = (path: string) => {
 };
 
 // 前端验证上传文件（数量与大小分开处理）
-export const validateFiles = (
+const validateFiles = (
   files: FileList
 ): { totalSize: number; errors: string[] } => {
   let totalSize = 0;

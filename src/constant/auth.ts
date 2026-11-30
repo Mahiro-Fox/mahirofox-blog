@@ -11,13 +11,3 @@ export const ADMIN_SESSION_COOKIE = 'admin-session';
 
 /** 前台用户会话 Cookie 名 */
 export const USER_SESSION_COOKIE = 'user-session';
-
-/**
- * 会话过期时间（秒）—— 用于 cookie maxAge；真正的 token 过期由 backend-go 签发决定
- */
-export const SESSION_EXPIRY = 24 * 60 * 60;
-
-/**
- * 会话最大年龄（毫秒）
- */
-export const SESSION_MAX_AGE = 24 * 60 * 60 * 1000;

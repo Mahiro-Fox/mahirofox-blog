@@ -62,10 +62,3 @@ export function rngInt(rng: () => number, maxExclusive: number): number {
     if (value < limit) return value % maxExclusive;
   }
 }
-
-/**
- * 产生单个随机比特。
- */
-export function rngBit(rng: () => number): number {
-  return rng() & 1;
-}
