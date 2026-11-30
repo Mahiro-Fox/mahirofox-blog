@@ -6,6 +6,7 @@ import { TailwindIndicator } from '@/components/shared/tailwind-indicator';
 import { fontVariables } from '@/lib/shared/fonts';
 import { cn } from '@/utils/utils';
 import '@/styles/globals.css';
+import '@/styles/back-system.css';
 import '@/styles/theme.css';
 import { defaultTheme, THEME_STORAGE_KEY, themes } from '@/config';
 import Script from 'next/script';

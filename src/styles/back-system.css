@@ -1,0 +1,157 @@
+/* ────────────────────────────────────────────────────────────────
+ * 后台加载动画（参考 Cloudflare Dashboard loader）
+ * 所有线条/填充使用 currentColor，颜色由父级 text-muted-foreground 提供，
+ * 因此自适应 theme.css 中的任意主题。
+ * ──────────────────────────────────────────────────────────────── */
+.cf-loader {
+  --cf-duration: 6.4s;
+  display: block;
+  width: min(420px, calc(100vw - 56px));
+  height: auto;
+}
+
+.cf-loader .cf-guides {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 0.2px;
+  stroke-dasharray: 0.65 0.9;
+  opacity: 0.7;
+}
+
+.cf-loader .cf-sparkle {
+  fill: url(#cf-flare-hatch);
+  stroke: currentColor;
+  stroke-width: 0.25px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.5;
+}
+
+.cf-hatch-line {
+  stroke: currentColor;
+}
+
+/* 遮罩默认按亮度计算，个别浏览器需显式声明 */
+.cf-mask {
+  mask-type: luminance;
+}
+
+.cf-loader .cf-ring {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 0.23px;
+  stroke-dasharray: 1 1.5;
+  stroke-linecap: round;
+  animation: cf-ring-flow var(--cf-duration) linear infinite;
+}
+
+.cf-loader .cf-ring-b {
+  animation-delay: calc(var(--cf-duration) * -0.25);
+}
+
+.cf-loader .cf-ring-c {
+  animation-delay: calc(var(--cf-duration) * -0.5);
+}
+
+.cf-loader .cf-ring-d {
+  animation-delay: calc(var(--cf-duration) * -0.75);
+}
+
+@keyframes cf-ring-flow {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: -10px;
+  }
+}
+
+.cf-loading-text {
+  color: var(--muted-foreground);
+}
+
+/* 文字高光扫过；不支持 background-clip: text 时退化为静态灰色 */
+@supports ((-webkit-background-clip: text) or (background-clip: text)) {
+  .cf-loading-text {
+    background-image: linear-gradient(
+      110deg,
+      var(--muted-foreground) 0%,
+      var(--muted-foreground) 40%,
+      var(--foreground) 50%,
+      var(--muted-foreground) 60%,
+      var(--muted-foreground) 100%
+    );
+    background-position: 100% 0;
+    background-repeat: no-repeat;
+    background-size: 250% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    animation: cf-loading-shimmer 2.4s linear infinite;
+  }
+}
+
+@keyframes cf-loading-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  80%,
+  100% {
+    background-position: 0 0;
+  }
+}
+
+/* 三个点按 step-end 依次出现 */
+.cf-loading-dot:nth-child(n + 2) {
+  visibility: hidden;
+  animation-duration: 1.8s;
+  animation-timing-function: step-end;
+  animation-iteration-count: infinite;
+}
+
+.cf-loading-dot:nth-child(2) {
+  animation-name: cf-dot-two;
+}
+
+.cf-loading-dot:nth-child(3) {
+  animation-name: cf-dot-three;
+}
+
+@keyframes cf-dot-two {
+  0% {
+    visibility: hidden;
+  }
+  33.3333%,
+  100% {
+    visibility: visible;
+  }
+}
+
+@keyframes cf-dot-three {
+  0% {
+    visibility: hidden;
+  }
+  66.6667%,
+  100% {
+    visibility: visible;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cf-loader .cf-ring,
+  .cf-loading-text,
+  .cf-loading-dot {
+    animation: none !important;
+  }
+
+  .cf-loading-text {
+    background: none;
+    color: var(--muted-foreground);
+    -webkit-text-fill-color: currentColor;
+  }
+
+  .cf-loading-dot {
+    visibility: visible;
+  }
+}
