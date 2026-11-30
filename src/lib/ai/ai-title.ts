@@ -1,5 +1,5 @@
 import type { ProviderValue } from '@/config';
-import { generateText, type UIMessage } from 'ai';
+import { generateText } from 'ai';
 import { getModel } from './model';
 
 // === 标题生成 ===
@@ -31,9 +31,4 @@ Title:`,
     // 生成失败时退回到截取原文
     return firstUserMessage.slice(0, 30) + '...';
   }
-}
-
-export function getFirstUserText(messages: UIMessage[]): string {
-  const firstUserMsg = messages.find((m) => m.role === 'user');
-  return firstUserMsg?.parts?.find((p) => p.type === 'text')?.text ?? '';
 }

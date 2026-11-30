@@ -421,25 +421,6 @@ export async function putUploadFile(
   return target;
 }
 
-/** 复制文件（用于重命名） */
-export async function copyUploadFile(
-  sourceKey: string,
-  targetKey: string
-): Promise<string> {
-  const source = resolveUploadKey(sourceKey);
-  const target = resolveUploadKey(targetKey);
-
-  if (!isR2Configured()) {
-    const targetPath = keyToLocalPath(target);
-    await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
-    await fs.promises.copyFile(keyToLocalPath(source), targetPath);
-    return target;
-  }
-
-  await copyR2Object(source, target);
-  return target;
-}
-
 /** 创建目录：R2 用 0 字节占位对象末尾带 / */
 export async function createUploadDirectory(key: string): Promise<string> {
   const target = resolveUploadKey(key).replace(/\/+$/, '');

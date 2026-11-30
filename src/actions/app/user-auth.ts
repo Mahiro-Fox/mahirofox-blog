@@ -14,7 +14,6 @@ import {
   serverActionRateLimiter,
 } from '@/lib/auth/rate-limit';
 import {
-  getCurrentUser,
   resetUserPasswordViaGo,
   setUserPasswordViaGo,
   unlinkUserGoogleViaGo,
@@ -584,15 +583,4 @@ export async function unlinkGoogleAccount(): Promise<AccountActionResult> {
 
 export async function userLogout() {
   return userLogoutViaGo();
-}
-
-export async function checkUserLogin() {
-  const user = await getCurrentUser();
-  if (!user) {
-    return { success: false, error: 'Not logged in' };
-  }
-  return {
-    success: true,
-    user: { id: user.id, username: user.username },
-  };
 }

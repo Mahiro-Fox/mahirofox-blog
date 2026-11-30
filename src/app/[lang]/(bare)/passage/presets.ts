@@ -160,26 +160,6 @@ export function paramsForPreset(id: PassagePresetId): PassageParams {
   return { ...PASSAGE_DEFAULTS, ...PASSAGE_PRESETS[id] };
 }
 
-/** 判断某个颜色是否需要把叠在上面的文字切成深色 */
-export function isLightColor(input: string): boolean {
-  const value = input.trim().replace('#', '');
-  const hex =
-    value.length === 3
-      ? value
-          .split('')
-          .map((char) => char + char)
-          .join('')
-      : value;
-  if (!/^[0-9a-f]{6}$/i.test(hex)) return false;
-  const channel = (offset: number) => {
-    const raw = parseInt(hex.slice(offset, offset + 2), 16) / 255;
-    return raw <= 0.04045 ? raw / 12.92 : ((raw + 0.055) / 1.055) ** 2.4;
-  };
-  const luminance =
-    0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4);
-  return luminance > 0.45;
-}
-
 /** 面板文案，由服务端按语言注入 */
 export interface PassageLabels {
   open: string;
