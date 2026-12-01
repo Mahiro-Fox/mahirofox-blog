@@ -1,5 +1,5 @@
 import { notFound } from 'next/navigation';
-import { getPublicMovies } from '@/actions/admin/movie-actions';
+import { getPublicMovie } from '@/actions/admin/movie-actions';
 import { getDictionary } from '@/i18n/dictionary';
 import { MovieDetailClient } from './movie-detail-client';
 
@@ -10,11 +10,10 @@ export const generateMetadata = async ({
 }) => {
   const { id, lang } = await params;
   const [result, moviesDictionary] = await Promise.all([
-    getPublicMovies(),
+    getPublicMovie(id),
     getDictionary(lang, 'movies'),
   ]);
-  const movies = result.success ? result.data : [];
-  const movie = movies.find((m: Movie) => m.id === id);
+  const movie = result.success ? result.data : null;
 
   return {
     title: movie
@@ -33,9 +32,10 @@ export default async function MoviePlayPage({
 }: {
   params: Promise<{ id: string; lang: string }>;
 }) {
-  const [{ id }, result] = await Promise.all([params, getPublicMovies()]);
-  const movies = result.success ? result.data : [];
-  const movie = movies.find((m: Movie) => m.id === id);
+  const { id } = await params;
+  // getPublicMovie 内部有 React.cache，与 generateMetadata 共用同一次请求
+  const result = await getPublicMovie(id);
+  const movie = result.success ? result.data : null;
 
   if (!movie) {
     notFound();

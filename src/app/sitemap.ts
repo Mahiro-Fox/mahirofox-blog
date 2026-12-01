@@ -16,7 +16,7 @@ const getCachedSitemapData = unstable_cache(
       await Promise.allSettled([
         getPublicBlogs({ all: true }),
         getPublicGalleries({ all: true }),
-        getPublicMovies(),
+        getPublicMovies({ all: true }),
         tagStore.getAll(),
       ]);
 
@@ -31,7 +31,7 @@ const getCachedSitemapData = unstable_cache(
           : [],
       movieItems:
         movieResult.status === 'fulfilled' && movieResult.value.success
-          ? movieResult.value.data
+          ? movieResult.value.data.items
           : [],
       allTags: tagsResult.status === 'fulfilled' ? tagsResult.value : null,
     };
@@ -79,7 +79,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   // 电影页
   const moviePages: MetadataRoute.Sitemap = movieItems.map((movie) => ({
-    url: `${baseUrl}/movie/${movie.id}`,
+    url: `${baseUrl}/movies/${movie.id}`,
     lastModified: movie.updated_at,
     priority: 0.7,
     changeFrequency: 'weekly',

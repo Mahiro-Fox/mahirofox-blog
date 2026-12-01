@@ -25,6 +25,8 @@ function PlayerPlaceholder() {
 export interface VideoPlayerProps {
   movieId: string;
   sources: MovieSource[];
+  /** 线路探活状态（url -> 状态），由详情页统一探测后传入 */
+  statuses: Record<string, MovieSourceStatus>;
   currentSourceIndex: number;
   changeSource: (index: number) => void;
 }

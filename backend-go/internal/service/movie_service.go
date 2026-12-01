@@ -12,9 +12,9 @@ import (
 	"mahirofox-blog/backend-go/internal/repository"
 )
 
-// ListMovies 列出公开电影
-func ListMovies(ctx context.Context, store repository.Store, search, tag string) ([]model.Movie, error) {
-	return store.ListMovies(ctx, search, tag)
+// ListMovies 列出电影（支持筛选与分页）
+func ListMovies(ctx context.Context, store repository.Store, q model.MovieQuery) (*model.MoviePage, error) {
+	return store.ListMovies(ctx, q)
 }
 
 // GetMovie 查询单部电影

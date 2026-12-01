@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -12,17 +13,25 @@ import (
 	"mahirofox-blog/backend-go/internal/service"
 )
 
-// ListMoviesHandler GET /api/movies?search=&tag=
+// ListMoviesHandler GET /api/movies?page=&pageSize=&search=&tag=
+// 返回 { items, currentPage, totalPages, totalItems, tags }。
+// pageSize 缺省（0）表示不分页、返回全部，后台与 sitemap 依赖这个行为。
 func ListMoviesHandler(store repository.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		search := strings.TrimSpace(c.Query("search"))
-		tag := strings.TrimSpace(c.Query("tag"))
-		movies, err := service.ListMovies(c.Request.Context(), store, search, tag)
+		page, _ := strconv.Atoi(c.Query("page"))
+		pageSize, _ := strconv.Atoi(c.Query("pageSize"))
+
+		result, err := service.ListMovies(c.Request.Context(), store, model.MovieQuery{
+			Page:     page,
+			PageSize: pageSize,
+			Search:   strings.TrimSpace(c.Query("search")),
+			Tag:      strings.TrimSpace(c.Query("tag")),
+		})
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "获取电影列表失败"})
 			return
 		}
-		c.JSON(http.StatusOK, movies)
+		c.JSON(http.StatusOK, result)
 	}
 }
 

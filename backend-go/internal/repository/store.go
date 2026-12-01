@@ -17,7 +17,7 @@ import (
 // service 层只依赖本接口而非具体 *gorm.DB，因此可以注入 mock 实现。
 type Store interface {
 	// movies
-	ListMovies(ctx context.Context, search, tag string) ([]model.Movie, error)
+	ListMovies(ctx context.Context, q model.MovieQuery) (*model.MoviePage, error)
 	GetMovie(ctx context.Context, id string) (*model.Movie, error)
 	CreateMovie(ctx context.Context, m *model.Movie) error
 	UpdateMovie(ctx context.Context, id string, patch *model.MoviePatch) error
