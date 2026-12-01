@@ -1,17 +1,21 @@
 'use client';
 
 import {
+  ChevronLeft,
+  ChevronRight,
   Edit,
   Link as LinkIcon,
   Plus,
   Radar,
+  Search,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import { toast } from 'sonner';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   adminCreateMovie,
   adminDeleteMovie,
@@ -88,6 +92,7 @@ function MoviesList({
   probeSummary,
   onEdit,
   onDelete,
+  emptyText = '暂无影视收藏，点击"添加影视"开始添加',
 }: {
   movies: Movie[];
   loading: boolean;
@@ -96,6 +101,7 @@ function MoviesList({
   probeSummary: Record<string, ProbeSummary>;
   onEdit: (movie: Movie) => void;
   onDelete: (movie: Movie) => void;
+  emptyText?: string;
 }) {
   return (
     <div className="space-y-4">
@@ -103,7 +109,7 @@ function MoviesList({
         <div className="text-muted-foreground py-8 text-center">加载中...</div>
       ) : movies.length === 0 ? (
         <div className="text-muted-foreground py-8 text-center">
-          暂无影视收藏，点击"添加影视"开始添加
+          {emptyText}
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -457,18 +463,45 @@ function MoviesDeleteDialog({
 }
 
 export default function MoviesClient({
-  initialMovies,
+  initialPage,
+  pageSize,
 }: {
-  initialMovies: Movie[];
+  initialPage: MoviePage;
+  pageSize: number;
 }) {
+  const [pageMeta, setPageMeta] = useState({
+    currentPage: initialPage.currentPage || 1,
+    totalPages: initialPage.totalPages,
+    totalItems: initialPage.totalItems,
+  });
+  const [searchInput, setSearchInput] = useState('');
+  const [searchKeyword, setSearchKeyword] = useState('');
+  const listQueryRef = useRef({
+    page: initialPage.currentPage || 1,
+    search: '',
+  });
+
   // === useCrud：注意 adminUpdateMovie 签名是 (obj)，适配为 (id, input) ===
   const crud = useCrud<Movie, MovieCreateInput, MovieUpdateInput>({
-    getList: adminGetMovies,
+    getList: async () => {
+      const result = await adminGetMovies({
+        page: listQueryRef.current.page,
+        pageSize,
+        search: listQueryRef.current.search || undefined,
+      });
+      if (!result.success) throw new Error(result.error);
+      setPageMeta({
+        currentPage: result.data.currentPage,
+        totalPages: result.data.totalPages,
+        totalItems: result.data.totalItems,
+      });
+      return { success: true, data: result.data.items };
+    },
     create: adminCreateMovie,
     update: (id, input) => adminUpdateMovie({ id, ...input }),
     delete: adminDeleteMovie,
     idField: 'id',
-    initialData: initialMovies,
+    initialData: initialPage.items,
     createSuccessMessage: '影视添加成功',
     updateSuccessMessage: '影视更新成功',
     deleteSuccessMessage: '影视删除成功',
@@ -493,6 +526,36 @@ export default function MoviesClient({
     closeDialogs,
     setIsDeleteDialogOpen,
   } = crud;
+
+  // fetchItems 每次渲染都会变；用 ref 让防抖回调始终拿到最新实现
+  const fetchItemsRef = useRef(fetchItems);
+  fetchItemsRef.current = fetchItems;
+
+  // 搜索防抖：停止输入 300ms 后回到第一页；关键词没变不重复请求
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const keyword = searchInput.trim();
+      if (keyword === searchKeyword) return;
+
+      setSearchKeyword(keyword);
+      listQueryRef.current = { page: 1, search: keyword };
+      setPageMeta((prev) => ({ ...prev, currentPage: 1 }));
+      setSelected(new Set());
+      void fetchItemsRef.current();
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchInput, searchKeyword]);
+
+  const goToPage = (next: number) => {
+    const maxPage = Math.max(1, pageMeta.totalPages);
+    const page = Math.min(Math.max(1, next), maxPage);
+    if (page === pageMeta.currentPage) return;
+
+    listQueryRef.current = { ...listQueryRef.current, page };
+    setPageMeta((prev) => ({ ...prev, currentPage: page }));
+    setSelected(new Set());
+    void fetchItemsRef.current();
+  };
 
   // === 表单状态（页面独有） ===
   const [id, setId] = useState('');
@@ -720,12 +783,34 @@ export default function MoviesClient({
     <>
       <AdminPageLayout
         title="影视管理"
-        description={`共 ${movies.length} 部影视`}
+        description={`共 ${pageMeta.totalItems} 部影视 · 第 ${pageMeta.currentPage} / ${Math.max(1, pageMeta.totalPages)} 页${searchKeyword ? ` · 搜索“${searchKeyword}”` : ''}`}
         actions={[
           createRefreshAction(fetchItems, loading),
           createAddAction(openCreateDialog, '添加影视'),
         ]}
         primaryActions={[
+          <div key="search" className="relative w-56">
+            <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
+            <Input
+              value={searchInput}
+              onChange={(event) => setSearchInput(event.target.value)}
+              placeholder="搜索片名 / 简介"
+              aria-label="搜索影视"
+              className="h-8 pr-9 pl-9"
+            />
+            {searchInput && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="清空搜索"
+                className="absolute top-1/2 right-1 h-7 w-7 -translate-y-1/2"
+                onClick={() => setSearchInput('')}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            )}
+          </div>,
           <Button key="collect" size="sm" variant="outline" asChild>
             <Link href="/admin/movies/collect">
               <Sparkles className="mr-1 h-4 w-4" />
@@ -738,7 +823,7 @@ export default function MoviesClient({
         <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border p-3">
           <label className="flex items-center gap-2 text-sm">
             <Checkbox checked={allSelected} onCheckedChange={toggleSelectAll} />
-            已选 {selected.size} / {movies.length}
+            已选 {selected.size} / 本页 {movies.length}
           </label>
           <div className="ml-auto flex flex-wrap gap-2">
             <Button
@@ -775,7 +860,42 @@ export default function MoviesClient({
           probeSummary={probeSummary}
           onEdit={openEditDialog}
           onDelete={openDeleteDialog}
+          emptyText={
+            searchKeyword
+              ? '没有匹配的影视，换个关键词试试'
+              : '暂无影视收藏，点击"添加影视"开始添加'
+          }
         />
+
+        <div className="flex items-center justify-between pt-4">
+          <span className="text-muted-foreground text-sm">
+            共 {pageMeta.totalItems} 部 · 第 {pageMeta.currentPage} /{' '}
+            {Math.max(1, pageMeta.totalPages)} 页
+          </span>
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={pageMeta.currentPage <= 1 || loading}
+              onClick={() => goToPage(pageMeta.currentPage - 1)}
+            >
+              <ChevronLeft className="mr-1 h-4 w-4" />
+              上一页
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={
+                pageMeta.currentPage >= Math.max(1, pageMeta.totalPages) ||
+                loading
+              }
+              onClick={() => goToPage(pageMeta.currentPage + 1)}
+            >
+              下一页
+              <ChevronRight className="ml-1 h-4 w-4" />
+            </Button>
+          </div>
+        </div>
       </AdminPageLayout>
 
       {/* 询问 agent（检测结果 + 替代源建议） */}

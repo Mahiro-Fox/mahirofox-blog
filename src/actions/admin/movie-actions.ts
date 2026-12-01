@@ -3,6 +3,7 @@
 import { DEFAULT_MOVIE_LIST_LIMIT } from '@/config';
 import { revalidatePath } from 'next/cache';
 import { cache } from 'react';
+import { applyEnglishMovieIds } from '@/lib/ai/movie-id';
 import {
   buildQuery,
   GoApiError,
@@ -103,11 +104,28 @@ export async function getPublicMovie(
 }
 
 // GET - 获取所有电影（管理后台，不分页）
-export async function adminGetMovies(): Promise<ActionResponse<Movie[]>> {
+export type MovieListParams = {
+  page?: number;
+  pageSize?: number;
+  search?: string;
+};
+
+export async function adminGetMovies(
+  params: MovieListParams = {}
+): Promise<ActionResponse<MoviePage>> {
   return withActionPermission('movies:read', async (_user, ctx) => {
     try {
-      const data = await goFetch<MoviePage>('/api/movies', withGoAuth(ctx));
-      return { success: true, data: data.items };
+      const query = buildQuery({
+        page: params.page ? String(params.page) : undefined,
+        pageSize: params.pageSize ? String(params.pageSize) : undefined,
+        search: params.search?.trim() || undefined,
+      });
+      // buildQuery 自带前导 ?，不要再拼一个
+      const data = await goFetch<MoviePage>(
+        `/api/movies${query}`,
+        withGoAuth(ctx)
+      );
+      return { success: true, data };
     } catch (error) {
       logger.error('获取电影列表失败', error);
       return { success: false, error: '获取电影列表失败' };
@@ -282,12 +300,14 @@ export async function adminCollectMovieDraft(
           alt,
           tagVocabulary,
         });
+        // 中文标题的 id 是 movie-年份-hash，这里翻成英文片名后重写成可读 slug
+        const drafts = await applyEnglishMovieIds(result.drafts);
         logger.info('采集完成', {
           title,
-          drafts: result.drafts.length,
+          drafts: drafts.length,
           okSources: result.okSources,
         });
-        return { success: true, data: result };
+        return { success: true, data: { ...result, drafts } };
       } catch (error) {
         logger.error('采集失败', error, { title });
         return { success: false, error: '采集失败，请稍后重试' };

@@ -12,6 +12,12 @@ describe('slugifyMovieId', () => {
     expect(slugifyMovieId('Interstellar', '2014')).toBe('interstellar-2014');
   });
 
+  it('官方英文片名去标点后拼年份', () => {
+    expect(slugifyMovieId('Resident Evil: Extinction', '2007')).toBe(
+      'resident-evil-extinction-2007'
+    );
+  });
+
   it('纯中文标题落成 movie-年份-hash', () => {
     expect(slugifyMovieId('星际穿越', '2014')).toMatch(
       /^movie-2014-[0-9a-f]{6}$/

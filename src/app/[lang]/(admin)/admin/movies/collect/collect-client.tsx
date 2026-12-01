@@ -477,8 +477,8 @@ export default function CollectClient() {
 
             {searching && (
               <p className="text-muted-foreground text-xs">
-                正在并发搜索 {CMS_SOURCES.length} 个采集源并粗筛线路，约 5-15
-                秒…
+                正在并发搜索 {CMS_SOURCES.length}{' '}
+                个采集源、粗筛线路并识别英文片名，约 5-20 秒…
               </p>
             )}
 
