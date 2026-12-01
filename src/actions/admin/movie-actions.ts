@@ -1,14 +1,16 @@
 'use server';
 
+import { DEFAULT_MOVIE_LIST_LIMIT } from '@/config';
 import { revalidatePath } from 'next/cache';
 import { cache } from 'react';
-import { DEFAULT_MOVIE_LIST_LIMIT } from '@/config';
 import {
   buildQuery,
-  goFetch,
   GoApiError,
+  goFetch,
   withGoAuth,
 } from '@/lib/integrations/go-api';
+import { collectMovieDrafts, type CollectResult } from '@/lib/movies/collect';
+import { canonicalizeTags, splitTagText } from '@/lib/movies/tags';
 import {
   withActionPermission,
   type ActionResponse,
@@ -121,14 +123,21 @@ export async function adminCreateMovie(
     'movies:create',
     async (user, ctx) => {
       try {
+        const payload = {
+          ...input,
+          // 后台表单也是写库路径，同样要过归一化：
+          // 手填「动作片」和 agent 采回来「动作片」都会长成第二个筛选项
+          tags: (await normalizeMovieTags(input.tags ?? [])).tags,
+        };
         await goFetch(
           '/api/movies',
           withGoAuth(ctx, {
             method: 'POST',
-            body: JSON.stringify(input),
+            body: JSON.stringify(payload),
           })
         );
 
+        invalidateTagVocabulary();
         logger.info('创建电影成功', { movieId: input.id, userId: user.id });
         revalidatePath('/', 'layout');
         return { success: true, data: undefined };
@@ -150,14 +159,19 @@ export async function adminUpdateMovie(
     async (user, ctx) => {
       try {
         const { id, ...updates } = input;
+        // 只有显式带了 tags 才归一化，避免「改个简介」也去拉一次词表
+        const payload = updates.tags
+          ? { ...updates, tags: (await normalizeMovieTags(updates.tags)).tags }
+          : updates;
         await goFetch(
           `/api/movies/${id}`,
           withGoAuth(ctx, {
             method: 'PUT',
-            body: JSON.stringify(updates),
+            body: JSON.stringify(payload),
           })
         );
 
+        invalidateTagVocabulary();
         logger.info('更新电影成功', { movieId: id, userId: user.id });
         revalidatePath('/', 'layout');
         return { success: true, data: undefined };
@@ -189,6 +203,290 @@ export async function adminDeleteMovie(
       } catch (error) {
         logger.error('删除电影失败', error, { movieId: id });
         return { success: false, error: '删除失败' };
+      }
+    },
+    { rateLimitKey: 'movies' }
+  );
+}
+
+// === 采集（后台 agent / 采集面板） ===
+
+// 库内标签词表。列表接口的 tags 字段本来就是全库 DISTINCT，
+// 这里 pageSize=1 只为把传输体积压到最小（1 部片 vs 全部 117KB）。
+// 标签归一化必须对着它比：否则「动作片」和「动作」会各占一个筛选项。
+//
+// 跨请求缓存 60s：采集 / 导入 / 新建每次都要用，Server Action 每次都是独立请求，
+// React.cache 帮不上；写库后再显式失效，避免新标签在缓存期内一直被标成「新」。
+const TAG_VOCABULARY_TTL_MS = 60_000;
+let tagVocabularyCache: { tags: string[]; at: number } | null = null;
+
+function invalidateTagVocabulary() {
+  tagVocabularyCache = null;
+}
+
+async function getTagVocabulary(): Promise<string[]> {
+  if (
+    tagVocabularyCache &&
+    Date.now() - tagVocabularyCache.at < TAG_VOCABULARY_TTL_MS
+  ) {
+    return tagVocabularyCache.tags;
+  }
+  try {
+    const data = await goFetch<MoviePage>('/api/movies?pageSize=1');
+    const tags = data.tags ?? [];
+    tagVocabularyCache = { tags, at: Date.now() };
+    return tags;
+  } catch (error) {
+    // 词表拿不到不该阻断采集/导入，退化成「不做归一词表」，比让人干等强
+    logger.warn('获取标签词表失败，按无词表处理', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return [];
+  }
+}
+
+/** 写库前的标签归一化：别名映射 + 对齐库内词表（词表拿不到时仍做别名映射） */
+async function normalizeMovieTags(tags: string[]) {
+  return canonicalizeTags(tags, await getTagVocabulary());
+}
+
+export interface CollectMovieInput {
+  title: string;
+  year?: string;
+  /** 备用片名，逗号分隔（台译 / 港译 / 原名） */
+  alt?: string;
+}
+
+// GET - 按片名采集候选片源（只搜不写）
+// 返回的 draft 由后台确认后再交给 adminImportMovieDraft 落库。
+// 采集只读外部 CMS 接口，权限按 movies:read 放行；真正写库仍需 movies:create。
+export async function adminCollectMovieDraft(
+  input: CollectMovieInput
+): Promise<ActionResponse<CollectResult>> {
+  return withActionPermission(
+    'movies:read',
+    async () => {
+      const title = input.title.trim();
+      if (!title) return { success: false, error: '请填写片名' };
+
+      try {
+        const alt = (input.alt ?? '')
+          .split(/[,，]/)
+          .map((name) => name.trim())
+          .filter(Boolean);
+        // 先取词表再搜：draft 里的标签在返回时就已经是库里的写法
+        const tagVocabulary = await getTagVocabulary();
+        const result = await collectMovieDrafts({
+          title,
+          year: input.year?.trim(),
+          alt,
+          tagVocabulary,
+        });
+        logger.info('采集完成', {
+          title,
+          drafts: result.drafts.length,
+          okSources: result.okSources,
+        });
+        return { success: true, data: result };
+      } catch (error) {
+        logger.error('采集失败', error, { title });
+        return { success: false, error: '采集失败，请稍后重试' };
+      }
+    },
+    { rateLimitKey: 'movies-collect' }
+  );
+}
+
+export interface ImportMovieDraftInput {
+  draft: MovieDraft;
+  /** 后台可改 id；缺省用 draft.id */
+  id?: string;
+  title?: string;
+  year?: string;
+  poster?: string;
+  summary?: string;
+  /** 逗号分隔，沿用后台表单习惯；缺省用 draft.tags */
+  tags?: string;
+  /** 默认跳过判死线路 */
+  includeDead?: boolean;
+}
+
+export interface ImportMovieDraftResult {
+  /** true = 新建；false = 已存在，只把新线路并进去 */
+  created: boolean;
+  added: number;
+  total: number;
+  /** 本次写库带来的新标签（库里原本没有），后台据此提醒人工复核 */
+  newTags: string[];
+}
+
+// 线路名形如「线路 3 · 非凡资源」，合并后要重排编号，所以先把源站名抽出来
+function sourceLabel(name: string): string {
+  const parts = name.split('·');
+  return (parts.length > 1 ? parts[parts.length - 1] : name).trim();
+}
+
+function renumberSources(sources: MovieSource[]): MovieSource[] {
+  return sources.map((source, index) => ({
+    name: `线路 ${index + 1} · ${sourceLabel(source.name)}`,
+    url: source.url,
+  }));
+}
+
+async function getMovieOrNull(
+  id: string,
+  ctx: ActionContext
+): Promise<Movie | null> {
+  try {
+    return await goFetch<Movie>(
+      `/api/movies/${encodeURIComponent(id)}`,
+      withGoAuth(ctx)
+    );
+  } catch (error) {
+    if (error instanceof GoApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+// POST - 导入采集合成的 draft
+// 语义是「补齐线路」而不是「覆盖」：id 已存在时只追加没有的 url，
+// 避免 agent 采到一条片子就把人工整理过的线路/简介冲掉。
+export async function adminImportMovieDraft(
+  input: ImportMovieDraftInput
+): Promise<ActionResponse<ImportMovieDraftResult>> {
+  return withActionPermission<ImportMovieDraftResult>(
+    'movies:create',
+    async (user, ctx) => {
+      const { draft } = input;
+      const id = (input.id ?? draft.id).trim();
+      if (!id) return { success: false, error: '缺少影片 ID' };
+
+      const lines = draft.sources.filter(
+        (line) => input.includeDead || line.status !== 'dead'
+      );
+      if (lines.length === 0) {
+        return {
+          success: false,
+          error: '没有可用线路，可勾选「包含失效线路」后重试',
+        };
+      }
+
+      const incoming: MovieSource[] = lines.map((line) => ({
+        name: line.name,
+        url: line.url,
+      }));
+
+      try {
+        const existing = await getMovieOrNull(id, ctx);
+
+        if (existing) {
+          const seen = new Set(existing.sources.map((source) => source.url));
+          const appended = incoming.filter((line) => !seen.has(line.url));
+          if (appended.length === 0) {
+            return {
+              success: true,
+              data: {
+                created: false,
+                added: 0,
+                total: existing.sources.length,
+                newTags: [],
+              },
+            };
+          }
+
+          const merged = renumberSources([...existing.sources, ...appended]);
+          await goFetch(
+            `/api/movies/${encodeURIComponent(id)}`,
+            withGoAuth(ctx, {
+              method: 'PUT',
+              body: JSON.stringify({ sources: merged }),
+            })
+          );
+
+          logger.info('合并线路成功', {
+            movieId: id,
+            added: appended.length,
+            userId: user.id,
+          });
+          revalidatePath('/', 'layout');
+          return {
+            success: true,
+            data: {
+              created: false,
+              added: appended.length,
+              total: merged.length,
+              newTags: [],
+            },
+          };
+        }
+
+        const sources = renumberSources(incoming);
+        // Go 的 MovieInput 对 poster / year 是 required，空值会在写库前先被拦下；
+        // 这里提前给出可操作的提示，别让用户只看到「导入失败」。
+        const poster = (input.poster ?? draft.poster).trim();
+        const year = (input.year ?? draft.year).trim();
+        if (!poster) {
+          return {
+            success: false,
+            error: '该候选没有海报地址，请补齐后再导入',
+          };
+        }
+        if (!year) {
+          return { success: false, error: '该候选没有年份，请填写后再导入' };
+        }
+
+        // 写库前再归一化一次：draft 可能来自历史记录 / agent / 手改的 id，
+        // 不能指望它一定生成于当前词表之下（词表可能已经变了）。
+        const { tags, fresh } = canonicalizeTags(
+          input.tags !== undefined ? splitTagText(input.tags) : draft.tags,
+          await getTagVocabulary()
+        );
+
+        await goFetch(
+          '/api/movies',
+          withGoAuth(ctx, {
+            method: 'POST',
+            body: JSON.stringify({
+              id,
+              title: (input.title ?? draft.title).trim(),
+              poster,
+              year,
+              tags,
+              summary: input.summary ?? draft.summary,
+              sources,
+            }),
+          })
+        );
+
+        invalidateTagVocabulary();
+        logger.info('采集导入成功', {
+          movieId: id,
+          lines: sources.length,
+          tags,
+          newTags: fresh,
+          userId: user.id,
+        });
+        revalidatePath('/', 'layout');
+        return {
+          success: true,
+          data: {
+            created: true,
+            added: sources.length,
+            total: sources.length,
+            newTags: fresh,
+          },
+        };
+      } catch (error) {
+        logger.error('导入采集结果失败', error, { movieId: id });
+        // Go 的参数校验错误（如字段缺失）比通用文案有用，原样带回前端
+        if (error instanceof GoApiError) {
+          return {
+            success: false,
+            error: error.code || '导入失败，请稍后重试',
+            code: error.code,
+          };
+        }
+        return { success: false, error: '导入失败，请稍后重试' };
       }
     },
     { rateLimitKey: 'movies' }

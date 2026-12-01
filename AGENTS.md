@@ -53,11 +53,13 @@ docker compose logs -f backend-go
 - `app/next-api/` BFF Route Handlers（Google OAuth 回调、chat、云音乐代理、图片处理等）
 - `actions/` Server Actions（`'use server'`），页面写数据的统一入口
 - `components/` UI：`shadcn-ui` 基础组件、`admin` 后台、`layout` 布局、`sonic` 独立音乐播放器子应用
-- `lib/` 基础设施：`integrations/go-api.ts`、`auth`、`cloudflare`、`storage`（R2）、`redis`、`content`、`media`、`ai`
-- `mastra/` AI 对话编排（Mastra + AI SDK）
+- `lib/` 基础设施：`integrations/go-api.ts`、`auth`、`cloudflare`、`storage`（R2）、`redis`、`content`、`media`（HLS 探活）、`movies`（CMS 采集）、`ai`
+- `mastra/` AI 对话编排（Mastra + AI SDK）；**全部 agent 工具集中在 `mastra/tools/index.ts` 一个文件**，不再有 Python 工具后端
 - `config/` 站点与功能配置；`constant/` 权限、上传、缓存等常量
 - `i18n/` 多语言运行时；文案 JSON 在 `public/language/<模块>/locale.json`
 - `store/` 管理端数据访问封装；`hooks/` 复用逻辑；`types/` 全局类型；`utils/` 工具与 logger
+
+根目录 `scripts/`：一次性 / 运维脚本（`tsx` 运行，`pnpm <名字>` 注册在 `package.json`）。`movies.ts` 是影视采集流水线，`obfuscate-batch.ts` 是图片批量混淆。
 
 后端 `backend-go/`：
 
@@ -89,6 +91,50 @@ docker compose logs -f backend-go
 6. 守卫链：公开读写显式 `middleware.AllowAnonymous()`；管理端用 `adminOnly()`（内部密钥 → 会话 → 操作日志）后再按操作挂 `RequirePermission`。
 7. Next 与 Go 之间必须带 `X-Internal-Secret`；admin 与 user JWT 使用不同 issuer，不可混用。
 8. 建表依赖启动时 GORM `AutoMigrate`（`internal/model` + `main.go` 的 `autoMigrate`），没有 SQL migration 目录；改模型后同步确认索引。
+9. 服务端内部调用一律走 Server Action（`src/actions/**`）。只有「给第三方客户端用」或「必须流式 / 非 JSON 响应」的能力才写 `/next-api/*` Route Handler（如 OAuth 回调、chat SSE、媒体代理）。浏览器端要取数时直接调 server action，不要再包一层 next-api 路由转发同一个服务端接口。
+
+## 影视模块（/movies）
+
+前台：
+
+- 列表页是客户端取数：`movies/page.tsx` 不读 `searchParams`、不取数据，只给 `MoviesClient` 一个 `Suspense` 边界（`useSearchParams` 要求）。`movies-client` 挂载后从 URL 读一次 `page/tag/q` 作为初始筛选（支持外链），之后翻页 / 搜索 / 换标签只改组件内部状态，不回写地址栏。
+- 骨架统一在 `movies-skeleton.tsx`：`loading.tsx`、`page.tsx` 的 Suspense fallback、客户端挂载前三处共用一份，不要再写第二套。
+- 列表接口返回 `{items, currentPage, totalPages, totalItems, tags}`（对齐 `src/lib/shared/pagination.ts`）；`pageSize=0` 表示不分页，后台 / sitemap / agent 依赖该行为。
+
+探活（关系到判定正确性，改动前先读 `src/lib/media/hls-probe.ts` 顶部注释）：
+
+- 只能 `GET` 读首块并校验 `#EXTM3U`。禁止 `HEAD`：实测 35% 可用线路会被 HEAD 判死。
+- 三态语义：`ok` 可播 / `blocked`（401/403/429/451，受限不等于失效）/ `dead`（404/410 或 200 但不是 HLS）/ `unknown`（5xx、超时、网络失败，不拦用户）。缓存只写确定结论。
+- 前台判定必须在**浏览器**里做（境外服务器对同一批线路约 25% 误判 404）；服务端探测只用于后台采集时粗筛候选，不作为用户侧结论。
+
+采集（`src/lib/movies/`）：
+
+- 只接公开 CMS JSON API（`cms-sources.ts`），`?ac=detail&wd=<关键词>`，从 `vod_play_url` 抽 `$` 后的地址。
+- 只收 `.m3u8`；mp4 与其他格式一律丢弃。年份容忍 ±1（地区上映年差异），超出范围视为同名不同片，宁可漏采不可错配。
+
+批量采集命令行（`scripts/movies.ts`，`pnpm movies <命令>`）：
+
+- 只有这一个入口，别再加第二套脚本。命令：`sources`（源健康检查）/ `crawl`（搜候选）/ `verify`（探活 + 每部挑线）/ `audit`（跨片重复、线路数、元数据体检）/ `sql`（渲染幂等 INSERT）。
+- 三段式流水：`crawl` 写 `candidates.json`（不探活）→ `verify` 写 `final.json`（只留 `ok`，同源最多 2 条、同路径去重）→ `sql` 渲染。中间快照留在磁盘，任一步可单独重跑。
+- 判定逻辑一律复用 `src/lib/movies`（匹配、归一化、探活），脚本里不另写一套。
+- 片单里带 `id` 才会 upsert 回原行：中文标题 slug 出来是 hash，不带 id 会当新片插一条。库快照用 `psql -Atc "select json_agg(t) from movies t"` 导出。
+- 脚本只生成 SQL，不连库；执行前逐条看，线上库禁止 `DELETE` / `TRUNCATE`。
+
+标签（`src/lib/movies/tags.ts`）：
+
+- `tags` 是前台筛选下拉的数据源，**写库前必须过 `canonicalizeTags(tags, 库内词表)`**：`动作片 → 动作`、`动画片 / 日本动漫 → 动画`，通用规则只对已知类型字生效（不碰 `纪录片` 这类本身以「片」结尾的规范词）。
+- 词表来源：`GET /api/movies?pageSize=1` 的 `tags` 字段（全库 DISTINCT，只需 1 部片的体积）。采集时用它归一化 draft，导入时再兜一次（历史记录 / agent 给的 draft 可能不是按当前词表生成的）。
+- 归一化只做「映射」，不认识的标签原样保留但要标成新标签（采集卡片上的虚线「新」+ 导入后的 toast），由人决定要不要新开一个筛选项。
+- agent 侧对应工具 `movie_list_tags`；给模型提标签前先查词表，别让它凭空造同义词。
+- 需要批量修历史数据时改 `UPDATE`，不要用 `DELETE` 重建：线上库禁止删除操作。
+
+## AI 工具（agent tools）
+
+- **全部工具在 `src/mastra/tools/index.ts` 一个文件里**，不要再按工具拆文件，也不要再写 Python 工具后端（`ai-tools/` 已删除，镜像里不再装 python3）。
+- 形状：Mastra agent 用 `createTool`；`/next-api/chat` 的 `ToolLoopAgent` 用同文件导出的 `chatTools`（AI SDK `tool()`）。两边共用同一份实现与 zod schema —— ai@7 与 Mastra 的 tool 类型互不兼容，各自包一层壳是最省事的做法，不要在两边各写一套逻辑。
+- 工具名（`createTool` 的 `id` / `chatTools` 的对象键）用 snake_case，且必须与 agent 指令里写的名字一致：AI SDK 拿对象键当工具名，Mastra 用 `id`，写错了模型会调不到。
+- 工具只做形状裁剪，抓取 / 匹配 / 校验的判定逻辑放 `src/lib/`；返回内容要克制（`web_fetch` 限 1MB 抓取、4000 字符返回、10s 超时）。
+- 模型自己就能做的事（算术、格式化）不要做成工具。
 
 ## 代码规范
 
@@ -104,7 +150,10 @@ docker compose logs -f backend-go
 - 使用函数组件；文件名 kebab-case（shadcn 生成文件除外）。
 - Prettier：单引号、分号、printWidth 80、import 自动排序（配置见 `package.json`）。
 - Tailwind v4 + `cn()`；优先复用 `src/components/shadcn-ui` 与现有组件。
-- 面向用户的文案走 i18n，不在组件里硬编码中英文；新增文案同时补齐 `public/language/<模块>/locale.json` 的 `cn` 与 `en`。
+- 左右分栏（如采集页「内容 + agent」）用 `src/components/shared/split-pane.tsx`：宽度可拖、双击复位、方向键 ±16px、`storageKey` 存 localStorage；`xl` 以下自动上下堆叠（宽度只用 CSS 变量下发，不读 `matchMedia`，避免首屏跳变）。不要再引 `react-resizable-panels` 之类的依赖。
+- 与 AI 对话相关的界面（会话滚动、消息气泡、Markdown 渲染、输入框）一律复用 `src/components/ai-elements`（`Conversation` / `Message` / `MessageResponse` / `PromptInput`），前台 `/chat` 与后台采集 agent 面板共用一套，不要手写气泡、`scrollIntoView` 吸底或第二套输入框。
+- 前台面向用户的文案走 i18n，不在组件里硬编码中英文；新增前台文案同时补齐 `public/language/<模块>/locale.json` 的 `cn` 与 `en`。
+- 后台（`(admin)`）目前只有部分页面接入 i18n，新增后台页面可先用中文，不要求补齐 locale。
 - 新页面放在 `src/app/[lang]/` 对应路由组。
 
 后端：
@@ -130,3 +179,5 @@ docker compose logs -f backend-go
 - 不要手改 `.next/`、`node_modules/`、`*.tsbuildinfo` 等生成物。
 - 不要为模型改动新增 SQL 迁移文件；改 `internal/model` 并确认 `AutoMigrate` 与索引。
 - 不要在前台页面写死语言文案。
+- 不要用 `HEAD` 探活 m3u8，也不要把服务端探测结果当作用户侧「线路失效」结论。
+- 不要在库里执行 `DELETE` / `TRUNCATE`（尤其是线上库）；清理数据先出报告再确认。

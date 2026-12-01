@@ -16,7 +16,8 @@
     "format:check": "prettier --check .",
     "clean": "rm -rf .next/ node_modules/",
     "obfuscate": "tsx scripts/obfuscate-batch.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "movies": "tsx scripts/movies.ts"
   },
   "packageManager": "pnpm@10.14.0",
   "dependencies": {

@@ -14,7 +14,7 @@ export const runtime = 'nodejs';
 /**
  * Mastra Agent 流式聊天端点（"Agent 模式"）。
  * 与 /next-api/chat 输出同一套 ai@7 UIMessage 流协议，前端 useChat 可无差别消费。
- * 走 Mastra agent（calculator/web_fetch 工具 + Memory），记忆按 resource(用户)+thread(会话) 隔离。
+ * 走 Mastra agent（web_fetch 工具 + Memory），记忆按 resource(用户)+thread(会话) 隔离。
  */
 export async function POST(req: Request) {
   const body = (await req.json()) as {
