@@ -1,0 +1,19 @@
+# Build outputs
+.next/
+build/
+dist/
+out/
+coverage/
+plugins-src/
+
+# Dependencies
+node_modules/
+yarn.lock
+package-lock.json
+pnpm-lock.yaml
+
+# Environment and config
+.env*
+
+# Generated files
+*.generated.*

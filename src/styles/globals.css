@@ -1,0 +1,248 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+@import './syntax-highlight.css';
+
+@theme inline {
+  --breakpoint-3xl: 1600px;
+  --breakpoint-4xl: 2000px;
+  --font-sans: var(--font-sans), var(--font-chinese), system-ui, sans-serif;
+  --font-mono: var(--font-mono), var(--font-chinese), monospace;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-surface: var(--surface);
+  --color-surface-foreground: var(--surface-foreground);
+  --color-code: var(--code);
+  --color-code-foreground: var(--code-foreground);
+  --color-code-highlight: var(--code-highlight);
+  --color-code-number: var(--code-number);
+  --color-selection: var(--selection);
+  --color-selection-foreground: var(--selection-foreground);
+  --color-brand-facebook: var(--brand-facebook);
+  --color-brand-line: var(--brand-line);
+  --color-brand-pinterest: var(--brand-pinterest);
+  --color-brand-x: var(--brand-x);
+  --animate-marquee: marquee var(--duration) infinite linear;
+  --animate-marquee-vertical: marquee-vertical var(--duration) linear infinite;
+  @keyframes marquee {
+    from {
+      transform: translateX(0);
+    }
+    to {
+      transform: translateX(calc(-100% - var(--gap)));
+    }
+  }
+  @keyframes marquee-vertical {
+    from {
+      transform: translateY(0);
+    }
+    to {
+      transform: translateY(calc(-100% - var(--gap)));
+    }
+  }
+  --animate-blink-cursor: blink-cursor 1.2s step-end infinite;
+  @keyframes blink-cursor {
+    0%,
+    49% {
+      opacity: 1;
+    }
+    50%,
+    100% {
+      opacity: 0;
+    }
+  }
+  --animate-aurora: aurora 8s ease-in-out infinite alternate;
+  @keyframes aurora {
+    0% {
+      background-position: 0% 50%;
+      transform: rotate(-5deg) scale(0.9);
+    }
+    25% {
+      background-position: 50% 100%;
+      transform: rotate(5deg) scale(1.1);
+    }
+    50% {
+      background-position: 100% 50%;
+      transform: rotate(-3deg) scale(0.95);
+    }
+    75% {
+      background-position: 50% 0%;
+      transform: rotate(3deg) scale(1.05);
+    }
+    100% {
+      background-position: 0% 50%;
+      transform: rotate(-5deg) scale(0.9);
+    }
+  }
+  --animate-spin-slow: spin-slow 8s linear infinite;
+  @keyframes spin-slow {
+    from {
+      transform: rotate(0deg);
+    }
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  --animate-up-down: up-down 1s ease-in-out infinite alternate;
+  @keyframes up-down {
+    from {
+      transform: translate(-50%, 0);
+      opacity: 1;
+    }
+    to {
+      transform: translate(-50%, 100%);
+      opacity: 0.5;
+    }
+  }
+}
+
+/* 滚动条整体 */
+*::-webkit-scrollbar {
+  width: 5px; /* 纵向滚动条宽度 */
+  height: 5px; /* 横向滚动条高度 */
+}
+
+/* 滚动条轨道 */
+*::-webkit-scrollbar-track {
+  background: var(--background);
+  border-radius: 5px;
+}
+
+/* 滚动条滑块 */
+*::-webkit-scrollbar-thumb {
+  background: var(--foreground);
+  border-radius: 5px;
+}
+
+/* 悬停时滑块颜色 */
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--foreground);
+}
+
+@theme {
+  --animate-homefadeIn: homefadeIn 2s ease-in-out;
+  @keyframes homefadeIn {
+    from {
+      scale: 1.2;
+      opacity: 0;
+    }
+    to {
+      scale: 1;
+      opacity: 1;
+    }
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  /* 全局统一文字色 — 暖墨色，继承自 --foreground */
+  body {
+    @apply bg-background text-foreground;
+    color: var(--foreground);
+  }
+  /* 确保常见块级元素继承统一文字色，避免浏览器默认色干扰 */
+  p,
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6,
+  span,
+  div,
+  li,
+  td,
+  th,
+  blockquote,
+  label,
+  small {
+    color: inherit;
+  }
+  /* 标题层级色 — 浅色主题比正文深，深色主题比正文亮，增强对比 */
+  h1,
+  h2,
+  h3 {
+    color: var(--heading);
+  }
+  ::selection {
+    @apply bg-selection text-selection-foreground;
+  }
+  html {
+    @apply scroll-smooth;
+  }
+  body {
+    font-synthesis-weight: none;
+    text-rendering: optimizeLegibility;
+  }
+  a:active,
+  button:active {
+    @apply opacity-60 md:opacity-100;
+  }
+}
+
+@utility border-grid {
+  @apply border-border/50;
+}
+
+@utility section-soft {
+  @apply from-background to-surface/40 bg-gradient-to-b;
+}
+
+@utility container-wrapper {
+  @apply mx-auto w-full px-4;
+
+  .fixed-width & {
+    @apply max-w-screen-lg;
+  }
+}
+
+@utility container {
+  @apply mx-auto max-w-screen-lg px-4 lg:px-8;
+}
+
+@utility no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@utility border-ghost {
+  @apply after:border-border relative after:absolute after:inset-0 after:border after:mix-blend-darken;
+}
+
+@utility extend-touch-target {
+  @media (pointer: coarse) {
+    @apply relative touch-manipulation after:absolute after:-inset-2;
+  }
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
