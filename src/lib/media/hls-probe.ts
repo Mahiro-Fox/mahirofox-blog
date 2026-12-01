@@ -18,6 +18,8 @@
  * - unknown  网络失败、超时、5xx。源站抖动也会这样，不拦用户
  */
 
+import { classifyHlsStatus, isHlsPlaylistHead } from './hls-status';
+
 const PROBE_TIMEOUT_MS = 8000;
 const PROBE_CONCURRENCY = 4;
 const CACHE_KEY = 'movie_sources_probe_v1';
@@ -65,16 +67,6 @@ export function cachedSourceStatus(url: string): MovieSourceStatus | null {
   return hit.s;
 }
 
-function classify(code: number, isHls: boolean): MovieSourceStatus {
-  if (code >= 200 && code < 300) return isHls ? 'ok' : 'dead';
-  if (code === 401 || code === 403 || code === 429 || code === 451) {
-    return 'blocked';
-  }
-  if (code === 404 || code === 410) return 'dead';
-  // 5xx / 其他少见状态码：源站抖动或反爬，先不判死
-  return 'unknown';
-}
-
 /** 探测单条线路 */
 export async function probeHlsSource(url: string): Promise<SourceProbeResult> {
   const startedAt = performance.now();
@@ -90,7 +82,7 @@ export async function probeHlsSource(url: string): Promise<SourceProbeResult> {
 
     if (!response.ok) {
       return {
-        status: classify(response.status, false),
+        status: classifyHlsStatus(response.status, false),
         code: response.status,
         ms: Math.round(performance.now() - startedAt),
       };
@@ -107,10 +99,10 @@ export async function probeHlsSource(url: string): Promise<SourceProbeResult> {
     const head = value
       ? new TextDecoder().decode(value.subarray(0, 512))
       : '';
-    const isHls = head.replace(/^\uFEFF/, '').trimStart().startsWith('#EXTM3U');
+    const isHls = isHlsPlaylistHead(head);
 
     return {
-      status: classify(response.status, isHls),
+      status: classifyHlsStatus(response.status, isHls),
       code: response.status,
       ms: Math.round(performance.now() - startedAt),
     };

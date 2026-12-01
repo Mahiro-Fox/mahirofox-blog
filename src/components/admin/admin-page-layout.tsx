@@ -49,7 +49,7 @@ export function AdminPageLayout({
               {description && <CardDescription>{description}</CardDescription>}
             </div>
           </div>
-          {actions.length > 0 && (
+          {(actions.length > 0 || primaryActions.length > 0) && (
             <div className="flex gap-2">
               {actions.map((action) => (
                 <Button

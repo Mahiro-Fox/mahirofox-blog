@@ -50,6 +50,3 @@ next-env.d.ts
 # cache
 /.pnpm-store/
 /backend-go/.gocache/
-
-# pyhton
-/ai-tools/__pycache__/

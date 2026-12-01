@@ -1,33 +1,22 @@
 import crypto from 'crypto';
 import { DEFAULT_PROVIDER, PROVIDERS, ProviderValue } from '@/config';
+import { chatTools } from '@/mastra/tools';
 import { conversationStore } from '@/store/conversation-store';
 import {
   convertToModelMessages,
   createUIMessageStreamResponse,
-  tool,
   ToolLoopAgent,
   toUIMessageStream,
   UIMessage,
 } from 'ai';
-import { z } from 'zod';
 import { getModel } from '@/lib/ai/model';
-import { runPythonTool } from '@/lib/ai/python-tool';
 import { estimateTokens, MAX_CONTEXT_TOKENS } from '@/lib/ai/tokens';
 import { verifyUserAuth } from '@/lib/auth/user-auth';
 
 export const runtime = 'nodejs';
 
-// 工具注册表：与 Python 端 TOOLS 保持同名/同参数。
-const agentTools = {
-  web_fetch: tool({
-    description:
-      '抓取指定网页并提取可读纯文本（含 JSON API），用于查询游戏攻略 Wiki、百科、VRChat 世界等任意外部网页，返回前 4000 字符',
-    inputSchema: z.object({
-      url: z.string().url().describe('要抓取的 http/https 网页地址'),
-    }),
-    execute: async ({ url }) => runPythonTool('web_fetch', { url }),
-  }),
-};
+// 工具定义集中在 src/mastra/tools/index.ts，与 Mastra agent 共用同一份实现
+const agentTools = chatTools;
 
 export async function POST(req: Request) {
   const body = (await req.json()) as {
