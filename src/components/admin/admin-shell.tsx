@@ -582,7 +582,7 @@ export default function AdminShell({
       />
 
       {/* 主内容区域 */}
-      <div className="flex-1 lg:ml-64">
+      <div className="max-w-screen flex-1 lg:pl-64">
         <header className="bg-background sticky top-0 z-20 flex w-full items-center justify-between gap-3 border-b p-4">
           <div className="flex items-center gap-3">
             {/* 导航菜单 - 移动端 */}
