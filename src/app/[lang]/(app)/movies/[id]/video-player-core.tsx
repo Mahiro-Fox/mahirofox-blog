@@ -4,36 +4,17 @@ import ArtPlayer from 'artplayer';
 import Hls from 'hls.js';
 import { toast } from 'sonner';
 import { useEffect, useRef, useState } from 'react';
+import { useT } from '@/i18n/dictionary-provider';
+import { isSourcePlayable } from '@/lib/media/hls-probe';
 import { throttle } from '@/utils/utils';
-
-interface SourceStatus extends MovieSource {
-  available: boolean;
-}
 
 export interface VideoPlayerCoreProps {
   movieId: string;
   sources: MovieSource[];
+  /** 线路探活状态（url -> 状态），由详情页统一探测 */
+  statuses: Record<string, MovieSourceStatus>;
   currentSourceIndex: number;
   changeSource: (index: number) => void;
-}
-
-const PROBE_TIMEOUT_MS = 5000;
-
-/** 探测某条线路是否可播放（HEAD 请求，超时视为不可用） */
-async function probeSource(url: string): Promise<boolean> {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
-  try {
-    const response = await fetch(url, {
-      method: 'HEAD',
-      signal: controller.signal,
-    });
-    return response.ok;
-  } catch {
-    return false;
-  } finally {
-    clearTimeout(timeoutId);
-  }
 }
 
 /**
@@ -45,48 +26,25 @@ async function probeSource(url: string): Promise<boolean> {
 export function VideoPlayerCore({
   movieId,
   sources,
+  statuses,
   currentSourceIndex,
   changeSource,
 }: VideoPlayerCoreProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const artRef = useRef<ArtPlayer | null>(null);
   const hlsRef = useRef<Hls | null>(null);
-  // 线路可用性只在「切换线路」菜单里用到，放 ref 里即可：
-  // 旧实现把它放进 state 并作为初始化 effect 的依赖，探活一返回就会把
-  // ArtPlayer + Hls 实例整体销毁重建一次（视频重新起播）。ref 避免这次重建。
-  const sourcesStatusRef = useRef<SourceStatus[]>([]);
+  // 探活状态只在「切换线路」菜单里用到，放 ref 里：
+  // 若进 state 并作为初始化 effect 的依赖，状态一更新就会把 ArtPlayer + Hls
+  // 整体销毁重建（视频重新起播）。ref 避免这次重建。
+  const statusesRef = useRef(statuses);
   const [isLoading, setIsLoading] = useState(true);
+  const t = useT();
 
   const progressKey = `movie_progress_${movieId}`;
 
   useEffect(() => {
-    // 单线路时没有可切换项，直接视为可用，省掉一次无谓的外网探测
-    if (sources.length <= 1) {
-      sourcesStatusRef.current = sources.map((source) => ({
-        ...source,
-        available: true,
-      }));
-      return;
-    }
-
-    // 取消标记：effect 重跑或组件卸载后丢弃过期结果（竞态防护）
-    let cancelled = false;
-    void (async () => {
-      const statuses = await Promise.all(
-        sources.map(async (source) => ({
-          ...source,
-          available: await probeSource(source.url),
-        }))
-      );
-      if (!cancelled) {
-        sourcesStatusRef.current = statuses;
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [sources]);
+    statusesRef.current = statuses;
+  }, [statuses]);
 
   useEffect(() => {
     if (!containerRef.current || sources.length === 0) return;
@@ -132,24 +90,42 @@ export function VideoPlayerCore({
               min-width: 150px;
             `;
 
-              sourcesStatusRef.current.forEach((source, index) => {
+              sources.forEach((source, index) => {
+                const status = statusesRef.current[source.url];
+                const playable = isSourcePlayable(status);
+                const hint =
+                  status === 'dead'
+                    ? t('movies.source_dead')
+                    : status === 'blocked'
+                      ? t('movies.source_blocked')
+                      : '';
+
                 const item = document.createElement('div');
                 item.style.cssText = `
                 padding: 8px 12px;
-                color: ${source.available ? '#fff' : '#666'};
+                color: ${playable ? '#fff' : '#666'};
                 font-size: 12px;
-                cursor: ${source.available ? 'pointer' : 'not-allowed'};
+                cursor: ${playable ? 'pointer' : 'not-allowed'};
                 border-radius: 4px;
                 display: flex;
                 justify-content: space-between;
                 align-items: center;
-              `;
-                item.innerHTML = `
-                <span>${source.name}${index === currentSourceIndex ? ' ✓' : ''}</span>
-                ${!source.available ? '<span>[不可用]</span>' : ''}
+                gap: 12px;
               `;
 
-                if (source.available) {
+                // 片名来自数据库，用 textContent 写入，避免 innerHTML 注入
+                const name = document.createElement('span');
+                name.textContent = `${source.name}${index === currentSourceIndex ? ' ✓' : ''}`;
+                item.appendChild(name);
+
+                if (hint) {
+                  const tag = document.createElement('span');
+                  tag.textContent = hint;
+                  tag.style.color = status === 'dead' ? '#f87171' : '#fbbf24';
+                  item.appendChild(tag);
+                }
+
+                if (playable) {
                   item.onmouseenter = () => {
                     item.style.background = 'rgba(255, 107, 53, 0.3)';
                   };
@@ -233,9 +209,14 @@ export function VideoPlayerCore({
         if (data.fatal) {
           switch (data.type) {
             case Hls.ErrorTypes.NETWORK_ERROR:
-            case Hls.ErrorTypes.MEDIA_ERROR:
-              if (currentSourceIndex < sources.length - 1) {
-                const nextIndex = currentSourceIndex + 1;
+            case Hls.ErrorTypes.MEDIA_ERROR: {
+              // 跳过探活已判定不可播的线路，优先找后面第一条能播的
+              const nextIndex = sources.findIndex(
+                (source, index) =>
+                  index > currentSourceIndex &&
+                  isSourcePlayable(statusesRef.current[source.url])
+              );
+              if (nextIndex !== -1) {
                 toast.warning(
                   `当前线路不稳定，已自动为你切换至备用线路：${sources[nextIndex].name}`
                 );
@@ -244,6 +225,7 @@ export function VideoPlayerCore({
                 toast.error('所有线路均无法播放，请稍后重试');
               }
               break;
+            }
             default:
               break;
           }

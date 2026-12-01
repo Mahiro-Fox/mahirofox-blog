@@ -1,5 +1,4 @@
 import { ReactNode } from 'react';
-import { getPublicMovies } from '@/actions/admin/movie-actions';
 import { getDictionary } from '@/i18n/dictionary';
 import { DictionaryProvider } from '@/i18n/dictionary-provider';
 
@@ -27,11 +26,7 @@ export default async function MoviesLayout({
   params,
 }: MoviesLayoutProps) {
   const { lang } = await params;
-  const [moviesDictionary, moviesResult] = await Promise.all([
-    getDictionary(lang, 'movies'),
-    getPublicMovies(),
-  ]);
-  const movies = moviesResult.success ? moviesResult.data : [];
+  const moviesDictionary = await getDictionary(lang, 'movies');
 
   return (
     <DictionaryProvider dictionary={moviesDictionary}>
@@ -46,7 +41,7 @@ export default async function MoviesLayout({
               {moviesDictionary['movies.description']}
             </p>
           </div>
-          {movies.length > 0 && children}
+          {children}
         </div>
       </div>
     </DictionaryProvider>

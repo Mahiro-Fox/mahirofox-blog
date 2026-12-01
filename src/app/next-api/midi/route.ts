@@ -9,6 +9,8 @@ const DEFAULT_LIMIT = 20;
 /** 每页最大条数 */
 const MAX_LIMIT = 100;
 
+/** 此接口有第三方客户端调用，所以写成了API接口，服务器内部调用的都是写成server action */
+
 /**
  * GET /next-api/midi?page=1&limit=20&search=xxx
  *

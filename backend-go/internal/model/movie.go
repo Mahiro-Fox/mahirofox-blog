@@ -59,6 +59,27 @@ type Movie struct {
 	UpdatedAt time.Time      `gorm:"not null;default:now()" json:"updated_at"`
 }
 
+// MovieQuery 电影列表查询条件。
+// PageSize 为 0 表示不分页，返回全部（后台 / sitemap / agent 需要全集）。
+type MovieQuery struct {
+	Page     int
+	PageSize int
+	Search   string
+	Tag      string
+}
+
+// MoviePage 电影列表分页结果。
+// 字段名对齐前端 PaginationResult（src/lib/shared/pagination.ts），
+// 让 action 层可以直接透传、和博客 / 相册两个模块保持同一套形状。
+// Tags 是库内全部标签：标签下拉需要全集，不能只给当前页的标签。
+type MoviePage struct {
+	Items       []Movie  `json:"items"`
+	CurrentPage int      `json:"currentPage"`
+	TotalPages  int      `json:"totalPages"`
+	TotalItems  int64    `json:"totalItems"`
+	Tags        []string `json:"tags"`
+}
+
 // MovieInput 创建电影的入参（id 由调用方传入）
 type MovieInput struct {
 	ID      string        `json:"id" binding:"required"`
