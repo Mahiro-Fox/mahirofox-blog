@@ -48,14 +48,21 @@ func (m *MessagesJSON) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// 会话类型：区分前台聊天与各 agent 的会话，后续新增 agent 直接扩展常量即可。
+const (
+	ConversationKindChat         = "chat"
+	ConversationKindMovieCollect = "movie-collect"
+)
+
 // Conversation AI 对话（GORM → conversations 表）
 // 存储只负责落盘与读取；AI 对话逻辑（生成/标题等）仍在前端 Next 侧。
 type Conversation struct {
 	ID        string       `gorm:"primaryKey;type:text" json:"id"`
-	UserID    string       `gorm:"type:text;not null;index:idx_conversations_user_updated,priority:1" json:"userId"`
+	UserID    string       `gorm:"type:text;not null;index:idx_conversations_user_updated,priority:1;index:idx_conversations_kind_user_updated,priority:2" json:"userId"`
+	Kind      string       `gorm:"type:text;not null;default:'chat';index:idx_conversations_kind_user_updated,priority:1" json:"kind"`
 	Title     string       `gorm:"type:text;not null;default:'新对话'" json:"title"`
 	CreatedAt time.Time    `gorm:"not null" json:"createdAt"`
-	UpdatedAt time.Time    `gorm:"not null;index:idx_conversations_user_updated,priority:2" json:"updatedAt"`
+	UpdatedAt time.Time    `gorm:"not null;index:idx_conversations_user_updated,priority:2;index:idx_conversations_kind_user_updated,priority:3" json:"updatedAt"`
 	Messages  MessagesJSON `gorm:"type:jsonb;not null" json:"messages"`
 }
 

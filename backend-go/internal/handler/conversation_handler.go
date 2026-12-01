@@ -19,6 +19,7 @@ const maxConversationBody = 1 << 20
 // upsertConversationBody PUT /api/conversations/:id 请求体
 type upsertConversationBody struct {
 	UserID   string          `json:"userId"`
+	Kind     string          `json:"kind"`
 	Title    string          `json:"title"`
 	Messages json.RawMessage `json:"messages"`
 }
@@ -26,12 +27,27 @@ type upsertConversationBody struct {
 // updateConversationTitleBody PATCH /api/conversations/:id 请求体
 type updateConversationTitleBody struct {
 	UserID string `json:"userId"`
+	Kind   string `json:"kind"`
 	Title  string `json:"title"`
 }
 
 // userIdFromQuery 从 query 提取非空 userId
 func userIdFromQuery(c *gin.Context) string {
 	return strings.TrimSpace(c.Query("userId"))
+}
+
+// normalizeConversationKind 空值按前台聊天处理，兼容未传 kind 的旧调用方。
+func normalizeConversationKind(kind string) string {
+	kind = strings.TrimSpace(kind)
+	if kind == "" {
+		return model.ConversationKindChat
+	}
+	return kind
+}
+
+// conversationKindFromQuery 从 query 提取会话类型，缺省为 chat。
+func conversationKindFromQuery(c *gin.Context) string {
+	return normalizeConversationKind(c.Query("kind"))
 }
 
 // UpsertConversationHandler PUT /api/conversations/:id
@@ -56,6 +72,7 @@ func UpsertConversationHandler(store repository.Store) gin.HandlerFunc {
 		conv := &model.Conversation{
 			ID:        id,
 			UserID:    body.UserID,
+			Kind:      normalizeConversationKind(body.Kind),
 			Title:     strings.TrimSpace(body.Title),
 			CreatedAt: now,
 			UpdatedAt: now,
@@ -73,7 +90,7 @@ func UpsertConversationHandler(store repository.Store) gin.HandlerFunc {
 	}
 }
 
-// ListConversationsHandler GET /api/conversations?userId=
+// ListConversationsHandler GET /api/conversations?userId=&kind=
 func ListConversationsHandler(store repository.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userID := userIdFromQuery(c)
@@ -81,7 +98,7 @@ func ListConversationsHandler(store repository.Store) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 userId"})
 			return
 		}
-		items, err := store.ListConversationSummariesByUser(c.Request.Context(), userID)
+		items, err := store.ListConversationSummariesByUser(c.Request.Context(), userID, conversationKindFromQuery(c))
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "获取会话列表失败"})
 			return
@@ -90,12 +107,12 @@ func ListConversationsHandler(store repository.Store) gin.HandlerFunc {
 	}
 }
 
-// GetConversationHandler GET /api/conversations/:id?userId=
+// GetConversationHandler GET /api/conversations/:id?userId=&kind=
 func GetConversationHandler(store repository.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userID := userIdFromQuery(c)
 		id := c.Param("id")
-		conv, err := store.GetConversationByID(c.Request.Context(), userID, id)
+		conv, err := store.GetConversationByID(c.Request.Context(), userID, conversationKindFromQuery(c), id)
 		if err != nil {
 			if errors.Is(err, repository.ErrConversationNotFound) {
 				c.JSON(http.StatusNotFound, gin.H{"error": "会话不存在"})
@@ -127,7 +144,7 @@ func UpdateConversationTitleHandler(store repository.Store) gin.HandlerFunc {
 			return
 		}
 
-		if err := store.UpdateConversationTitle(c.Request.Context(), body.UserID, id, body.Title); err != nil {
+		if err := store.UpdateConversationTitle(c.Request.Context(), body.UserID, normalizeConversationKind(body.Kind), id, body.Title); err != nil {
 			if errors.Is(err, repository.ErrConversationNotFound) {
 				c.JSON(http.StatusNotFound, gin.H{"error": "会话不存在"})
 				return
@@ -139,7 +156,7 @@ func UpdateConversationTitleHandler(store repository.Store) gin.HandlerFunc {
 	}
 }
 
-// DeleteConversationHandler DELETE /api/conversations/:id?userId=
+// DeleteConversationHandler DELETE /api/conversations/:id?userId=&kind=
 func DeleteConversationHandler(store repository.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userID := userIdFromQuery(c)
@@ -147,7 +164,7 @@ func DeleteConversationHandler(store repository.Store) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 userId"})
 			return
 		}
-		if _, err := store.DeleteConversation(c.Request.Context(), userID, c.Param("id")); err != nil {
+		if _, err := store.DeleteConversation(c.Request.Context(), userID, conversationKindFromQuery(c), c.Param("id")); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "删除会话失败"})
 			return
 		}

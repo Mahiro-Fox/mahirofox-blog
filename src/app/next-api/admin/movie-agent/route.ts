@@ -1,10 +1,13 @@
 import crypto from 'crypto';
 import { movieCollectorAgent } from '@/mastra';
+import { conversationStore } from '@/store/conversation-store';
 import {
   createUIMessageStream,
   createUIMessageStreamResponse,
   type UIMessage,
 } from 'ai';
+import { CONVERSATION_KINDS } from '@/constant/conversation';
+import { deriveConversationTitle } from '@/lib/ai/title';
 import { estimateTokens, MAX_CONTEXT_TOKENS } from '@/lib/ai/tokens';
 import { requirePermission } from '@/lib/auth/permissions';
 
@@ -29,10 +32,20 @@ export async function POST(req: Request) {
     );
   }
 
+  const userId = permission.user?.id;
+  if (!userId) {
+    return Response.json({ error: '未登录或登录已过期' }, { status: 401 });
+  }
+
   let messages: UIMessage[];
+  let conversationId: string | undefined;
   try {
-    const body = (await req.json()) as { messages?: UIMessage[] };
+    const body = (await req.json()) as {
+      messages?: UIMessage[];
+      conversationId?: string;
+    };
     messages = body.messages ?? [];
+    conversationId = body.conversationId;
   } catch {
     return Response.json({ error: '请求体不是合法的 JSON' }, { status: 400 });
   }
@@ -40,8 +53,37 @@ export async function POST(req: Request) {
   const estimatedTokens = estimateTokens(messages);
   if (estimatedTokens > MAX_CONTEXT_TOKENS) {
     return Response.json(
-      { error: 'Context limit exceeded', estimatedTokens },
+      {
+        error: 'Context limit exceeded',
+        estimatedTokens,
+        limit: MAX_CONTEXT_TOKENS,
+      },
       { status: 413 }
+    );
+  }
+
+  // 会话归属校验：传了 id 但不是当前管理员的采集会话，就当作新会话处理
+  const kind = CONVERSATION_KINDS.MOVIE_COLLECT;
+  let activeConversationId: string;
+  try {
+    const existing = conversationId
+      ? await conversationStore.get(userId, conversationId, kind)
+      : null;
+    if (existing) {
+      activeConversationId = existing.id;
+    } else {
+      const created = await conversationStore.create(
+        userId,
+        deriveConversationTitle(messages),
+        kind
+      );
+      activeConversationId = created.id;
+    }
+  } catch (error) {
+    console.error('movie-agent 会话初始化失败:', error);
+    return Response.json(
+      { error: '会话初始化失败，请稍后重试' },
+      { status: 500 }
     );
   }
 
@@ -56,7 +98,11 @@ export async function POST(req: Request) {
     const stream = createUIMessageStream({
       generateId: () => crypto.randomUUID(),
       execute: async ({ writer }) => {
-        writer.write({ type: 'start' });
+        // start 携带 conversationId，前端 onFinish 读取后更新当前会话与历史列表
+        writer.write({
+          type: 'start',
+          messageMetadata: { conversationId: activeConversationId },
+        });
         writer.write({ type: 'text-start', id: partId });
 
         const reader = result.textStream.getReader();
@@ -67,6 +113,21 @@ export async function POST(req: Request) {
         }
 
         writer.write({ type: 'text-end', id: partId });
+      },
+      onEnd: async ({ messages: responseMessages, isAborted }) => {
+        if (isAborted) return;
+
+        try {
+          await conversationStore.saveMessages(
+            userId,
+            activeConversationId,
+            [...messages, ...responseMessages],
+            kind
+          );
+        } catch (error) {
+          // 持久化失败不影响本次响应
+          console.error('movie-agent 持久化对话失败:', error);
+        }
       },
       onError: (error) => {
         console.error('movie-agent 流式响应中断:', error);
