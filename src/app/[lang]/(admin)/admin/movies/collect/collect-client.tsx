@@ -532,7 +532,7 @@ export default function CollectClient() {
         right={
           // agent 面板：跟屏幕等高并随页面滚动固定在右侧，比原来 620px 的小窗好用
           <div className="h-[520px] min-h-0 xl:sticky xl:top-4 xl:h-[calc(100vh-15rem)]">
-            <MovieAgentPanel />
+            <MovieAgentPanel replayLatest />
           </div>
         }
       />
