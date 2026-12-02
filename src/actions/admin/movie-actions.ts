@@ -158,7 +158,7 @@ export async function adminCreateMovie(
           tags: (await normalizeMovieTags(input.tags ?? [])).tags,
         };
         await goFetch(
-          '/api/movies',
+          '/api/admin/movies',
           withGoAuth(ctx, {
             method: 'POST',
             body: JSON.stringify(payload),
@@ -195,7 +195,7 @@ export async function adminUpdateMovie(
           ? { ...updates, tags: (await normalizeMovieTags(updates.tags)).tags }
           : updates;
         await goFetch(
-          `/api/movies/${id}`,
+          `/api/admin/movies/${id}`,
           withGoAuth(ctx, {
             method: 'PUT',
             body: JSON.stringify(payload),
@@ -224,7 +224,7 @@ export async function adminDeleteMovie(
     async (user, ctx) => {
       try {
         await goFetch(
-          `/api/movies/${id}`,
+          `/api/admin/movies/${id}`,
           withGoAuth(ctx, { method: 'DELETE', parseJson: false })
         );
 
@@ -432,7 +432,7 @@ export async function adminImportMovieDraft(
 
           const merged = renumberSources([...existing.sources, ...appended]);
           await goFetch(
-            `/api/movies/${encodeURIComponent(id)}`,
+            `/api/admin/movies/${encodeURIComponent(id)}`,
             withGoAuth(ctx, {
               method: 'PUT',
               body: JSON.stringify({ sources: merged }),
@@ -479,7 +479,7 @@ export async function adminImportMovieDraft(
         );
 
         await goFetch(
-          '/api/movies',
+          '/api/admin/movies',
           withGoAuth(ctx, {
             method: 'POST',
             body: JSON.stringify({

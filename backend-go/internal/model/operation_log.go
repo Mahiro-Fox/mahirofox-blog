@@ -19,7 +19,9 @@ type OperationLog struct {
 	Detail       string    `gorm:"type:text;not null;default:''" json:"detail"`
 	IP           string    `gorm:"type:text;not null;default:''" json:"ip"`
 	UserAgent    string    `gorm:"type:text;not null;default:''" json:"userAgent"`
-	Success      bool      `gorm:"not null;default:true" json:"success"`
+	// 不要给 Success 加 default 标签：GORM 在 Create 时会跳过带 default 标签的零值字段
+	// （false 属于零值），从而改用数据库默认值 true，导致失败操作被记成成功。
+	Success      bool      `gorm:"not null" json:"success"`
 	Status       int       `gorm:"not null;default:0" json:"status"`
 }
 

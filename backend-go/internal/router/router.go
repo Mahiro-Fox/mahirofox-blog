@@ -97,38 +97,45 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB, cfg *config.Config, redisClient 
 		userPasswordReset.POST("/password/reset", middleware.AllowAnonymous(), handler.ResetUserPasswordHandler(store))
 	}
 
-	// movies 路由
+	// movies 路由（公开读 + 管理端写分离）
+	// 写操作统一挂在 /api/admin/movies 下，handler 复用；操作日志按
+	// /api/admin/<resource> 前缀解析，不再需要兼容裸资源路径。
 	movies := api.Group("/movies")
 	{
 		movies.GET("", middleware.AllowAnonymous(), handler.ListMoviesHandler(store))
 		movies.GET("/:id", middleware.AllowAnonymous(), handler.GetMovieHandler(store))
-
-		write := movies.Group("", adminOnly()...)
-		write.POST("", middleware.RequirePermission(store, "movies:create"), handler.CreateMovieHandler(store))
-		write.PUT("/:id", middleware.RequirePermission(store, "movies:update"), handler.UpdateMovieHandler(store))
-		write.DELETE("/:id", middleware.RequirePermission(store, "movies:delete"), handler.DeleteMovieHandler(store))
+	}
+	moviesAdmin := api.Group("/admin/movies", adminOnly()...)
+	{
+		moviesAdmin.POST("", middleware.RequirePermission(store, "movies:create"), handler.CreateMovieHandler(store))
+		moviesAdmin.PUT("/:id", middleware.RequirePermission(store, "movies:update"), handler.UpdateMovieHandler(store))
+		moviesAdmin.DELETE("/:id", middleware.RequirePermission(store, "movies:delete"), handler.DeleteMovieHandler(store))
 	}
 
-	// music 路由
+	// music 路由（公开读 + 管理端写分离）
 	music := api.Group("/music")
 	{
 		music.GET("", middleware.AllowAnonymous(), handler.ListSongsHandler(store))
 		music.GET("/:id", middleware.AllowAnonymous(), handler.GetSongHandler(store))
-		write := music.Group("", adminOnly()...)
-		write.POST("", middleware.RequirePermission(store, "music:create"), handler.CreateSongHandler(store))
-		write.PUT("/:id", middleware.RequirePermission(store, "music:update"), handler.UpdateSongHandler(store))
-		write.DELETE("/:id", middleware.RequirePermission(store, "music:delete"), handler.DeleteSongHandler(store))
+	}
+	musicAdmin := api.Group("/admin/music", adminOnly()...)
+	{
+		musicAdmin.POST("", middleware.RequirePermission(store, "music:create"), handler.CreateSongHandler(store))
+		musicAdmin.PUT("/:id", middleware.RequirePermission(store, "music:update"), handler.UpdateSongHandler(store))
+		musicAdmin.DELETE("/:id", middleware.RequirePermission(store, "music:delete"), handler.DeleteSongHandler(store))
 	}
 
-	// moments 路由
+	// moments 路由（公开读 + 管理端写分离）
 	moments := api.Group("/moments")
 	{
 		moments.GET("", middleware.AllowAnonymous(), handler.ListMomentsHandler(store))
 		moments.GET("/:id", middleware.AllowAnonymous(), handler.GetMomentHandler(store))
-		write := moments.Group("", adminOnly()...)
-		write.POST("", middleware.RequirePermission(store, "moments:create"), handler.CreateMomentHandler(store))
-		write.PUT("/:id", middleware.RequirePermission(store, "moments:update"), handler.UpdateMomentHandler(store))
-		write.DELETE("/:id", middleware.RequirePermission(store, "moments:delete"), handler.DeleteMomentHandler(store))
+	}
+	momentsAdmin := api.Group("/admin/moments", adminOnly()...)
+	{
+		momentsAdmin.POST("", middleware.RequirePermission(store, "moments:create"), handler.CreateMomentHandler(store))
+		momentsAdmin.PUT("/:id", middleware.RequirePermission(store, "moments:update"), handler.UpdateMomentHandler(store))
+		momentsAdmin.DELETE("/:id", middleware.RequirePermission(store, "moments:delete"), handler.DeleteMomentHandler(store))
 	}
 
 	// guestbook 路由（前台公开浏览 + 匿名留言）

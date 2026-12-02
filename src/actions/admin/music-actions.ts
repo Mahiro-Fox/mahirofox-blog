@@ -64,7 +64,7 @@ export async function adminCreateMusic(input: {
         }
 
         await goFetch(
-          '/api/music',
+          '/api/admin/music',
           withGoAuth(ctx, {
             method: 'POST',
             body: JSON.stringify({
@@ -123,7 +123,7 @@ export async function adminUpdateMusic(
         }
 
         await goFetch(
-          `/api/music/${encodeURIComponent(id)}`,
+          `/api/admin/music/${encodeURIComponent(id)}`,
           withGoAuth(ctx, {
             method: 'PUT',
             body: JSON.stringify(body),
@@ -150,7 +150,7 @@ export async function adminDeleteMusic(
     async (user, ctx) => {
       try {
         await goFetch(
-          `/api/music/${encodeURIComponent(id)}`,
+          `/api/admin/music/${encodeURIComponent(id)}`,
           withGoAuth(ctx, {
             method: 'DELETE',
             parseJson: false,
