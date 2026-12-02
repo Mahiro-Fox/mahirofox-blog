@@ -92,6 +92,7 @@ docker compose logs -f backend-go
 7. Next 与 Go 之间必须带 `X-Internal-Secret`；admin 与 user JWT 使用不同 issuer，不可混用。
 8. 建表依赖启动时 GORM `AutoMigrate`（`internal/model` + `main.go` 的 `autoMigrate`），没有 SQL migration 目录；改模型后同步确认索引。
 9. 服务端内部调用一律走 Server Action（`src/actions/**`）。只有「给第三方客户端用」或「必须流式 / 非 JSON 响应」的能力才写 `/next-api/*` Route Handler（如 OAuth 回调、chat SSE、媒体代理）。浏览器端要取数时直接调 server action，不要再包一层 next-api 路由转发同一个服务端接口。
+10. 组件库优先查看shadcn/ui是否有现成组件（本地的shadcn/ui放在`src/components/shadcn-ui/`），如果本地没有，则拉取。如果官网也没有，再自己实现。
 
 ## 影视模块（/movies）
 
@@ -130,11 +131,10 @@ docker compose logs -f backend-go
 
 ## AI 工具（agent tools）
 
-- **全部工具在 `src/mastra/tools/index.ts` 一个文件里**，不要再按工具拆文件，也不要再写 Python 工具后端（`ai-tools/` 已删除，镜像里不再装 python3）。
+- **全部工具在 `src/mastra/tools/index.ts` 一个文件里**。
 - 形状：Mastra agent 用 `createTool`；`/next-api/chat` 的 `ToolLoopAgent` 用同文件导出的 `chatTools`（AI SDK `tool()`）。两边共用同一份实现与 zod schema —— ai@7 与 Mastra 的 tool 类型互不兼容，各自包一层壳是最省事的做法，不要在两边各写一套逻辑。
 - 工具名（`createTool` 的 `id` / `chatTools` 的对象键）用 snake_case，且必须与 agent 指令里写的名字一致：AI SDK 拿对象键当工具名，Mastra 用 `id`，写错了模型会调不到。
 - 工具只做形状裁剪，抓取 / 匹配 / 校验的判定逻辑放 `src/lib/`；返回内容要克制（`web_fetch` 限 1MB 抓取、4000 字符返回、10s 超时）。
-- 模型自己就能做的事（算术、格式化）不要做成工具。
 
 ## 代码规范
 
@@ -168,7 +168,7 @@ docker compose logs -f backend-go
 - 变量清单以 `.env.example` 为准；Docker 部署时根目录 `.env` 供 compose 使用。
 - `NEXT_PUBLIC_*` 在 `next build` 时内联：改值必须重新构建镜像（`docker compose up -d --build`），`restart` 无效。
 - 前端公开变量集中在 `src/config/env.ts`，服务端变量在 `src/config/env.server.ts`；后端集中在 `internal/config/config.go`（必填缺失直接拒绝启动）。
-- 本地容器：数据库 `mahiro-postgres`、缓存 `mahiro-redis`。进库：`docker compose exec postgres psql -U $DB_USER -d $DB_NAME`。
+- 本地容器：数据库 `mahiro-postgres`、缓存 `mahiro-redis`、数据库运维 UI `mahiro-pgadmin`。进库：`docker compose exec postgres psql -U $DB_USER -d $DB_NAME`。
 - 后端 `DATA_DIR`（容器内 `/app/data`）挂载自 `./data` 且只读，云音乐 Cookie 等运行期文件写在此处。
 
 ## 不要做
@@ -176,8 +176,5 @@ docker compose logs -f backend-go
 - 不要提交 `.env`、密钥、Cookie 或数据库导出。
 - 不要绕过 `withActionPermission` / `RequirePermission` 直接暴露管理端操作。
 - 不要在前端组件里直接 fetch Go 后端，或硬编码内部地址。
-- 不要手改 `.next/`、`node_modules/`、`*.tsbuildinfo` 等生成物。
-- 不要为模型改动新增 SQL 迁移文件；改 `internal/model` 并确认 `AutoMigrate` 与索引。
 - 不要在前台页面写死语言文案。
-- 不要用 `HEAD` 探活 m3u8，也不要把服务端探测结果当作用户侧「线路失效」结论。
 - 不要在库里执行 `DELETE` / `TRUNCATE`（尤其是线上库）；清理数据先出报告再确认。

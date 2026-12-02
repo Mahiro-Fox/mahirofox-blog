@@ -61,6 +61,41 @@ services:
         max-size: '10m'
         max-file: '3'
 
+  pgadmin:
+    # 数据库运维 UI。只绑 127.0.0.1，通过 SSH 隧道访问：
+    #   ssh -L 5050:127.0.0.1:5050 ubuntu@<服务器>
+    #   浏览器打开 http://localhost:5050
+    # 不要暴露到公网：pgAdmin 是高权限入口，反代也挡不住弱口令。
+    image: dpage/pgadmin4:9
+    container_name: mahiro-pgadmin
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD}
+      # 用非特权端口，配合 cap_drop: ALL 也能启动
+      PGADMIN_LISTEN_PORT: 5050
+      # 连接数据库时再输一次 master password
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: 'True'
+      # 容器不需要出网，关闭升级检查
+      PGADMIN_CONFIG_UPGRADE_CHECK_ENABLED: 'False'
+      # SSH 隧道是 HTTP，不能开 SESSION_COOKIE_SECURE，否则登录会失败
+      PGADMIN_CONFIG_ENHANCED_COOKIE_PROTECTION: 'True'
+    ports:
+      - '127.0.0.1:5050:5050'
+    volumes:
+      - pgadmin:/var/lib/pgadmin
+    # 官方镜像入口以 root 启动、再用 sudo 切到 pgadmin 用户，
+    # 因此不能开 read_only / no-new-privileges / cap_drop，否则容器起不来。
+    mem_limit: 512m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+
   backend-go:
     # CI 构建并推送的镜像；保留 build 便于本地开发直接构建
     image: ghcr.io/mahiro-fox/mahirofox-blog-backend-go:latest
@@ -163,3 +198,4 @@ services:
 
 volumes:
   pgdata:
+  pgadmin:
