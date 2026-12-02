@@ -171,7 +171,7 @@ function FrontUsersList({
         virtual={true}
         virtualOptions={{
           estimateSize: 56,
-          maxHeight: '65vh',
+          maxHeight: '60vh',
         }}
       />
     </AdminPageLayout>

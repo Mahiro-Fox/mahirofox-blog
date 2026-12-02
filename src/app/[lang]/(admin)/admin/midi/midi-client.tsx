@@ -271,7 +271,7 @@ export default function MidiClient({ initialData }: MidiClientProps) {
         virtual={true}
         virtualOptions={{
           estimateSize: 50,
-          maxHeight: '65vh',
+          maxHeight: '60vh',
         }}
       />
 
