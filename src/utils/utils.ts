@@ -142,7 +142,13 @@ export function getErrorMessage(
   error: unknown,
   fallbackMessage?: string
 ): string {
-  return error instanceof GoApiError
-    ? error.body
-    : fallbackMessage || '未知错误';
+  let message = '';
+  if (error instanceof GoApiError) {
+    message = error.body;
+  } else if (error instanceof Error) {
+    message = error.message;
+  } else {
+    message = fallbackMessage || '未知错误';
+  }
+  return message;
 }
