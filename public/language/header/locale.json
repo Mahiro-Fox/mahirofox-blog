@@ -115,6 +115,7 @@
     "search_results": "Search Results ({{count}})",
     "search_no_results": "No results found",
     "search_no_results_placeholder": "Search with keywords...",
+    "search_failed": "Search failed",
 
     "user_menu.profile": "Profile",
     "user_menu.logout": "Logout",
@@ -249,6 +250,7 @@
     "search_results": "搜索结果 ({{count}})",
     "search_no_results": "未找到相关结果",
     "search_no_results_placeholder": "输入关键词开始搜索...",
+    "search_failed": "搜索失败",
 
     "user_menu.profile": "个人中心",
     "user_menu.logout": "退出登录",

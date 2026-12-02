@@ -4,6 +4,7 @@ import { headers } from 'next/headers';
 import { adminLoginViaGo, verifyAuth } from '@/lib/auth/admin-auth';
 import { loginRateLimiter } from '@/lib/auth/rate-limit';
 import { createLogger } from '@/utils/logger';
+import { getErrorMessage } from '@/utils/utils';
 
 const logger = createLogger('AuthAction');
 
@@ -78,7 +79,10 @@ export async function login(
       action: 'login',
       timestamp: new Date().toISOString(),
     });
-    return { success: false, error: '登录失败，请稍后重试' };
+    return {
+      success: false,
+      error: getErrorMessage(error, '登录失败，请稍后重试'),
+    };
   }
 }
 

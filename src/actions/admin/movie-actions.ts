@@ -17,6 +17,7 @@ import {
   type ActionResponse,
 } from '@/utils/action-response';
 import { createLogger } from '@/utils/logger';
+import { getErrorMessage } from '@/utils/utils';
 
 const logger = createLogger('MovieActions');
 
@@ -58,7 +59,10 @@ const getPublicMoviesCached = cache(
       return { success: true, data };
     } catch (error) {
       logger.error('获取电影列表失败', error);
-      return { success: false, error: '获取电影列表失败' };
+      return {
+        success: false,
+        error: getErrorMessage(error, '获取电影列表失败'),
+      };
     }
   }
 );
@@ -92,7 +96,10 @@ const getPublicMovieCached = cache(
         return { success: true, data: null };
       }
       logger.error('获取电影详情失败', error, { movieId: id });
-      return { success: false, error: '获取电影详情失败' };
+      return {
+        success: false,
+        error: getErrorMessage(error, '获取电影详情失败'),
+      };
     }
   }
 );
@@ -128,7 +135,10 @@ export async function adminGetMovies(
       return { success: true, data };
     } catch (error) {
       logger.error('获取电影列表失败', error);
-      return { success: false, error: '获取电影列表失败' };
+      return {
+        success: false,
+        error: getErrorMessage(error, '获取电影列表失败'),
+      };
     }
   });
 }
@@ -161,7 +171,10 @@ export async function adminCreateMovie(
         return { success: true, data: undefined };
       } catch (error) {
         logger.error('创建电影失败', error);
-        return { success: false, error: '创建失败，请稍后重试' };
+        return {
+          success: false,
+          error: getErrorMessage(error, '创建失败，请稍后重试'),
+        };
       }
     },
     { rateLimitKey: 'movies' }
@@ -195,7 +208,7 @@ export async function adminUpdateMovie(
         return { success: true, data: undefined };
       } catch (error) {
         logger.error('更新电影失败', error, { movieId: input.id });
-        return { success: false, error: '更新失败' };
+        return { success: false, error: getErrorMessage(error, '更新失败') };
       }
     },
     { rateLimitKey: 'movies' }
@@ -220,7 +233,7 @@ export async function adminDeleteMovie(
         return { success: true, data: undefined };
       } catch (error) {
         logger.error('删除电影失败', error, { movieId: id });
-        return { success: false, error: '删除失败' };
+        return { success: false, error: getErrorMessage(error, '删除失败') };
       }
     },
     { rateLimitKey: 'movies' }
@@ -310,7 +323,10 @@ export async function adminCollectMovieDraft(
         return { success: true, data: { ...result, drafts } };
       } catch (error) {
         logger.error('采集失败', error, { title });
-        return { success: false, error: '采集失败，请稍后重试' };
+        return {
+          success: false,
+          error: getErrorMessage(error, '采集失败，请稍后重试'),
+        };
       }
     },
     { rateLimitKey: 'movies-collect' }
@@ -498,15 +514,10 @@ export async function adminImportMovieDraft(
         };
       } catch (error) {
         logger.error('导入采集结果失败', error, { movieId: id });
-        // Go 的参数校验错误（如字段缺失）比通用文案有用，原样带回前端
-        if (error instanceof GoApiError) {
-          return {
-            success: false,
-            error: error.code || '导入失败，请稍后重试',
-            code: error.code,
-          };
-        }
-        return { success: false, error: '导入失败，请稍后重试' };
+        return {
+          success: false,
+          error: getErrorMessage(error, '导入失败，请稍后重试'),
+        };
       }
     },
     { rateLimitKey: 'movies' }

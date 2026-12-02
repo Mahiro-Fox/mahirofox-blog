@@ -18,6 +18,7 @@ import {
 } from '@/utils/action-response';
 import { validateSlug } from '@/utils/file-utils';
 import { createLogger } from '@/utils/logger';
+import { getErrorMessage } from '@/utils/utils';
 
 const logger = createLogger('BlogActions');
 
@@ -73,7 +74,10 @@ export async function getPublicBlogs(
     };
   } catch (error) {
     logger.error('获取公开博客列表失败', error);
-    return { success: false, error: '获取博客列表失败' };
+    return {
+      success: false,
+      error: getErrorMessage(error, '获取博客列表失败'),
+    };
   }
 }
 
@@ -99,7 +103,10 @@ export async function getPublicBlog(
     return { success: true, data: blog };
   } catch (error) {
     logger.error('获取博客详情失败', error, { slug });
-    return { success: false, error: '获取博客详情失败' };
+    return {
+      success: false,
+      error: getErrorMessage(error, '获取博客详情失败'),
+    };
   }
 }
 
@@ -109,7 +116,10 @@ export async function adminGetBlogs(): Promise<ActionResponse<AdminBlog[]>> {
       return { success: true, data: await listBlogFiles() };
     } catch (error) {
       logger.error('获取 MDX 文件列表失败', error);
-      return { success: false, error: '获取文件列表失败' };
+      return {
+        success: false,
+        error: getErrorMessage(error, '获取文件列表失败'),
+      };
     }
   });
 }
@@ -122,7 +132,10 @@ export async function adminGetBlog(
       return { success: true, data: await readBlogFile(slug) };
     } catch (error) {
       logger.error('获取 MDX 文件失败', error, { slug });
-      return { success: false, error: '文件不存在或读取失败' };
+      return {
+        success: false,
+        error: getErrorMessage(error, '文件不存在或读取失败'),
+      };
     }
   });
 }
@@ -162,8 +175,7 @@ export async function adminCreateBlog({
         return { success: true, data: undefined };
       } catch (error) {
         logger.error('创建 MDX 文件失败', error, { slug });
-        const message = error instanceof Error ? error.message : '创建失败';
-        return { success: false, error: message };
+        return { success: false, error: getErrorMessage(error, '创建失败') };
       }
     },
     { rateLimitKey: 'blog' }
@@ -189,8 +201,7 @@ export async function adminUpdateBlog(
         return { success: true, data: undefined };
       } catch (error) {
         logger.error('更新 MDX 文件失败', error, { slug });
-        const message = error instanceof Error ? error.message : '更新失败';
-        return { success: false, error: message };
+        return { success: false, error: getErrorMessage(error, '更新失败') };
       }
     },
     { rateLimitKey: 'blog' }
@@ -222,8 +233,7 @@ export async function adminRenameBlogFile(
         return { success: true, data: undefined };
       } catch (error) {
         logger.error('重命名博客文件失败', error, { oldSlug: slug, newSlug });
-        const message = error instanceof Error ? error.message : '重命名失败';
-        return { success: false, error: message };
+        return { success: false, error: getErrorMessage(error, '重命名失败') };
       }
     },
     { rateLimitKey: 'blog' }
@@ -248,8 +258,7 @@ export async function adminDeleteBlogFile(
         return { success: true, data: undefined };
       } catch (error) {
         logger.error('删除 MDX 文件失败', error, { slug });
-        const message = error instanceof Error ? error.message : '删除失败';
-        return { success: false, error: message };
+        return { success: false, error: getErrorMessage(error, '删除失败') };
       }
     },
     { rateLimitKey: 'blog' }

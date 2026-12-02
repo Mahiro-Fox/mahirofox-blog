@@ -8,6 +8,7 @@ import {
   type ActionResponse,
 } from '@/utils/action-response';
 import { createLogger } from '@/utils/logger';
+import { getErrorMessage } from '@/utils/utils';
 
 const logger = createLogger('BugActions');
 
@@ -63,7 +64,10 @@ export async function submitBugReport(input: {
     return { success: true, data: undefined };
   } catch (error) {
     logger.error('提交 BUG 报告失败', error);
-    return { success: false, error: '提交失败，请稍后重试' };
+    return {
+      success: false,
+      error: getErrorMessage(error, '提交失败，请稍后重试'),
+    };
   }
 }
 
@@ -82,7 +86,7 @@ export async function adminGetBugReports(): Promise<
       return { success: true, data: bugs };
     } catch (error) {
       logger.error('获取 BUG 列表失败', error);
-      return { success: false, error: '获取失败' };
+      return { success: false, error: getErrorMessage(error, '获取失败') };
     }
   });
 }
@@ -108,7 +112,7 @@ export async function adminUpdateBugStatus(
       return { success: true, data: undefined };
     } catch (error) {
       logger.error('更新 BUG 状态失败', error, { id });
-      return { success: false, error: '更新失败' };
+      return { success: false, error: getErrorMessage(error, '更新失败') };
     }
   });
 }
@@ -133,7 +137,7 @@ export async function adminDeleteBugReport(
       return { success: true, data: undefined };
     } catch (error) {
       logger.error('删除 BUG 报告失败', error, { id });
-      return { success: false, error: '删除失败' };
+      return { success: false, error: getErrorMessage(error, '删除失败') };
     }
   });
 }

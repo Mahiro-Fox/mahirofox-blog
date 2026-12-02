@@ -1,7 +1,9 @@
 'use client';
 
+import { toast } from 'sonner';
 import { useCallback, useState } from 'react';
 import { searchContent } from '@/actions/app/search';
+import { useT } from '@/i18n/dictionary-provider';
 import type { SearchResult } from '@/lib/content/search';
 import { debounce } from '@/utils/utils';
 
@@ -13,6 +15,7 @@ export function useSearch(limit = 10) {
   const [keyword, setKeyword] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const t = useT();
 
   const search = useCallback(
     async (query: string) => {
@@ -22,22 +25,18 @@ export function useSearch(limit = 10) {
       }
 
       setIsLoading(true);
-      try {
-        const result = await searchContent(query, limit);
-        if (result.success) {
-          setResults(result.results || []);
-        } else {
-          console.error('Search error:', result.error);
-          setResults([]);
-        }
-      } catch (error) {
-        console.error('Search error:', error);
+      const result = await searchContent(query, limit);
+      if (result.success) {
+        setResults(result.results || []);
+      } else {
+        console.error('搜索失败:', result.error);
+        toast.error(t('search_failed'));
         setResults([]);
-      } finally {
-        setIsLoading(false);
       }
+
+      setIsLoading(false);
     },
-    [limit]
+    [limit, t]
   );
 
   const debouncedSearch = useCallback(

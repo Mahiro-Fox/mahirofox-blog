@@ -6,6 +6,7 @@ import {
   type ActionResponse,
 } from '@/utils/action-response';
 import { createLogger } from '@/utils/logger';
+import { getErrorMessage } from '@/utils/utils';
 
 const logger = createLogger('ErrorLogActions');
 
@@ -51,7 +52,7 @@ export async function adminGetErrorLogs(
       logger.error('获取错误日志失败', error);
       return {
         success: false,
-        error: error instanceof Error ? error.message : '获取错误日志失败',
+        error: getErrorMessage(error, '获取错误日志失败'),
       };
     }
   });
@@ -74,7 +75,7 @@ export async function adminGetErrorLog(
       logger.error('获取错误日志详情失败', error);
       return {
         success: false,
-        error: error instanceof Error ? error.message : '获取错误日志详情失败',
+        error: getErrorMessage(error, '获取错误日志详情失败'),
       };
     }
   });
@@ -97,7 +98,7 @@ export async function adminDeleteErrorLog(
       logger.error('删除错误日志失败', error);
       return {
         success: false,
-        error: error instanceof Error ? error.message : '删除错误日志失败',
+        error: getErrorMessage(error, '删除错误日志失败'),
       };
     }
   });
@@ -123,7 +124,7 @@ export async function adminDeleteErrorLogs(
       logger.error('批量删除错误日志失败', error);
       return {
         success: false,
-        error: error instanceof Error ? error.message : '批量删除错误日志失败',
+        error: getErrorMessage(error, '批量删除错误日志失败'),
       };
     }
   });

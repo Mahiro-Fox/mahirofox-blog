@@ -89,6 +89,8 @@ const ERROR_KEYS: Record<string, string> = {
   RESET_FAILED: 'auth.err_reset_failed',
   INVALID_CREDENTIALS: 'auth.err_wrong_password',
   CAPTCHA_FAILED: 'auth.err_captcha',
+  CREDENTIALS_REQUIRED: 'auth.err_credentials_required',
+  LOGIN_FAILED: 'auth.err_login_failed',
 };
 
 // 各步骤对应的人机验证 action（服务端会逐个校验，防止 token 跨场景复用）
@@ -284,7 +286,7 @@ export function AuthModal({
         } else if (res.error === 'PASSWORD_NOT_SET') {
           setStep('passwordNotSet');
         } else {
-          setError(t('auth.err_wrong_password'));
+          setError(errorText(res.error));
         }
         return;
       }

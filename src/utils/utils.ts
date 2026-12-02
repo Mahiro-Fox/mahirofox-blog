@@ -136,3 +136,10 @@ export function isEmail(email?: string): boolean {
   if (!email) return false;
   return /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(email);
 }
+
+export function getErrorMessage(
+  error: unknown,
+  fallbackMessage?: string
+): string {
+  return error instanceof Error ? error.message : fallbackMessage || '未知错误';
+}

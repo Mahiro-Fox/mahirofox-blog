@@ -13,6 +13,7 @@ import {
   type ActionResponse,
 } from '@/utils/action-response';
 import { createLogger } from '@/utils/logger';
+import { getErrorMessage } from '@/utils/utils';
 
 const logger = createLogger('UserActions');
 
@@ -120,9 +121,7 @@ export async function adminUploadAvatar(
     };
   } catch (error) {
     logger.error('头像上传失败', error);
-    const errorMessage =
-      error instanceof Error ? error.message : '头像上传失败';
-    return { success: false, error: errorMessage };
+    return { success: false, error: getErrorMessage(error, '头像上传失败') };
   }
 }
 
@@ -210,6 +209,9 @@ export async function adminUpdateUserPassword(input: {
     return { success: true, data: undefined };
   } catch (error) {
     logger.error('修改用户密码失败', error, { targetUserId: input.id });
-    return { success: false, error: '修改密码失败' };
+    return {
+      success: false,
+      error: getErrorMessage(error, '修改用户密码失败'),
+    };
   }
 }

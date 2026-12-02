@@ -14,6 +14,7 @@ import {
   type ActionResponse,
 } from '@/utils/action-response';
 import { createLogger } from '@/utils/logger';
+import { getErrorMessage } from '@/utils/utils';
 
 const logger = createLogger('MidiActions');
 
@@ -100,7 +101,10 @@ export async function adminGetMidiFiles(
         };
       } catch (error) {
         logger.error('获取 MIDI 文件列表失败', error);
-        return { success: false, error: '获取文件列表失败' };
+        return {
+          success: false,
+          error: getErrorMessage(error, '获取文件列表失败'),
+        };
       }
     },
     { rateLimitKey: 'midi' }
@@ -144,8 +148,10 @@ export async function adminDeleteMidiFile(
         return { success: true, data: undefined };
       } catch (error) {
         logger.error('删除 MIDI 文件失败', error, { slug });
-        const msg = error instanceof Error ? error.message : '删除文件失败';
-        return { success: false, error: msg };
+        return {
+          success: false,
+          error: getErrorMessage(error, '删除文件失败'),
+        };
       }
     },
     { rateLimitKey: 'midi' }
@@ -188,8 +194,10 @@ export async function adminRenameMidiFile(
         return { success: true, data: undefined };
       } catch (error) {
         logger.error('重命名 MIDI 文件失败', error, { oldSlug, newName });
-        const msg = error instanceof Error ? error.message : '重命名文件失败';
-        return { success: false, error: msg };
+        return {
+          success: false,
+          error: getErrorMessage(error, '重命名文件失败'),
+        };
       }
     },
     { rateLimitKey: 'midi' }

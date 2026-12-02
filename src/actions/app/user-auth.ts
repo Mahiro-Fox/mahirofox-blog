@@ -62,7 +62,7 @@ export async function userLogin(
 > {
   try {
     if (!username || !password) {
-      return { success: false, error: 'Username and password required' };
+      return { success: false, error: 'CREDENTIALS_REQUIRED' };
     }
     const ip = await clientIp();
     // 人机验证：密码登录是暴力破解的主要入口（同流程已验过则认票）
@@ -83,7 +83,7 @@ export async function userLogin(
     if (!rateLimit.success || !ipLimit.success) {
       return {
         success: false,
-        error: 'Too many attempts, please try again later',
+        error: 'RATE_LIMITED',
         resetTime: Math.max(rateLimit.resetTime, ipLimit.resetTime),
       };
     }
@@ -98,7 +98,7 @@ export async function userLogin(
           return { success: false, error: 'PASSWORD_NOT_SET' };
         }
         if (err.status === 401) {
-          return { success: false, error: 'Invalid username or password' };
+          return { success: false, error: 'INVALID_CREDENTIALS' };
         }
       }
       throw err;
@@ -106,15 +106,15 @@ export async function userLogin(
 
     return {
       success: true,
-      message: 'Login successful',
+      message: '登录成功',
       user: {
         id: loginRes.account.id,
         username: loginRes.account.username,
       },
     };
   } catch (error) {
-    logger.error('Login failed', error, { username, action: 'userLogin' });
-    return { success: false, error: 'Login failed, please try again later' };
+    logger.error('登录失败', error, { username, action: 'userLogin' });
+    return { success: false, error: 'LOGIN_FAILED' };
   }
 }
 
@@ -204,7 +204,7 @@ export async function startEmailAuth(
 
     return { success: true, exists: false, captchaTicket: human.ticket };
   } catch (error) {
-    logger.error('startEmailAuth failed', error, {
+    logger.error('邮箱优先认证失败，发送验证码失败', error, {
       email: normalized,
       action: 'startEmailAuth',
     });
@@ -252,7 +252,7 @@ export async function verifyEmailCode(
     }
     return { success: true };
   } catch (error) {
-    logger.error('verifyEmailCode failed', error, {
+    logger.error('邮箱优先认证失败，校验验证码失败', error, {
       email: normalized,
       action: 'verifyEmailCode',
     });
@@ -374,7 +374,7 @@ export async function registerWithEmail(input: {
     if (/email.*(take|exist|duplicate)/i.test(msg)) {
       return { success: false, error: 'EMAIL_TAKEN' };
     }
-    logger.error('registerWithEmail failed', error, {
+    logger.error('邮箱优先认证失败，注册失败', error, {
       email,
       action: 'registerWithEmail',
     });
@@ -450,7 +450,7 @@ export async function startPasswordReset(
     }
     return { success: true, captchaTicket: human.ticket };
   } catch (error) {
-    logger.error('startPasswordReset failed', error, {
+    logger.error('邮箱优先认证失败，发送重置密码验证码失败', error, {
       email: normalized,
       action: 'startPasswordReset',
     });
@@ -522,7 +522,7 @@ export async function resetPasswordWithCode(input: {
     if (error instanceof GoApiError && error.status === 404) {
       return { success: false, error: 'ACCOUNT_NOT_FOUND' };
     }
-    logger.error('resetPasswordWithCode failed', error, {
+    logger.error('邮箱优先认证失败，重置密码失败', error, {
       email,
       action: 'resetPasswordWithCode',
     });
@@ -550,7 +550,7 @@ export async function setAccountPassword(
         return { success: false, error: 'LOGIN_REQUIRED' };
       }
     }
-    logger.error('setAccountPassword failed', error, {
+    logger.error('邮箱优先认证失败，设置密码失败', error, {
       action: 'setAccountPassword',
     });
     return { success: false, error: 'PASSWORD_UPDATE_FAILED' };
@@ -574,7 +574,7 @@ export async function unlinkGoogleAccount(): Promise<AccountActionResult> {
         return { success: false, error: 'LOGIN_REQUIRED' };
       }
     }
-    logger.error('unlinkGoogleAccount failed', error, {
+    logger.error('邮箱优先认证失败，解绑 Google 账号失败', error, {
       action: 'unlinkGoogleAccount',
     });
     return { success: false, error: 'GOOGLE_UNLINK_FAILED' };

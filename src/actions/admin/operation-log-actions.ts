@@ -6,6 +6,7 @@ import {
   type ActionResponse,
 } from '@/utils/action-response';
 import { createLogger } from '@/utils/logger';
+import { getErrorMessage } from '@/utils/utils';
 
 const logger = createLogger('OperationLogActions');
 
@@ -46,7 +47,7 @@ export async function adminGetOperationLogs(
       logger.error('获取操作日志失败', error);
       return {
         success: false,
-        error: error instanceof Error ? error.message : '获取操作日志失败',
+        error: getErrorMessage(error, '获取操作日志失败'),
       };
     }
   });

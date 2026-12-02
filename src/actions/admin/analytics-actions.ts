@@ -6,6 +6,7 @@ import {
   type ActionResponse,
 } from '@/utils/action-response';
 import { createLogger } from '@/utils/logger';
+import { getErrorMessage } from '@/utils/utils';
 
 const logger = createLogger('AnalyticsActions');
 
@@ -57,7 +58,7 @@ export async function adminGetAnalyticsLogs(): Promise<
       logger.error('获取访问日志失败', error);
       return {
         success: false,
-        error: error instanceof Error ? error.message : '读取日志失败',
+        error: getErrorMessage(error, '读取日志失败'),
       };
     }
   });
@@ -95,7 +96,7 @@ export async function deleteExpiredAnalyticsLogs(): Promise<
       logger.error('删除过期日志失败', error);
       return {
         success: false,
-        error: error instanceof Error ? error.message : '删除失败',
+        error: getErrorMessage(error, '删除失败'),
       };
     }
   });

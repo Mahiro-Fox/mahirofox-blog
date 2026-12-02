@@ -6,6 +6,7 @@ import {
   type ActionResponse,
 } from '@/utils/action-response';
 import { createLogger } from '@/utils/logger';
+import { getErrorMessage } from '@/utils/utils';
 
 const logger = createLogger('FrontUserActions');
 
@@ -24,7 +25,10 @@ export async function adminGetFrontUsers(): Promise<ActionResponse<Account[]>> {
       return { success: true, data: accounts };
     } catch (error) {
       logger.error('获取前台用户列表失败', error, { adminId: admin.id });
-      return { success: false, error: '获取前台用户列表失败' };
+      return {
+        success: false,
+        error: getErrorMessage(error, '获取前台用户列表失败'),
+      };
     }
   });
 }

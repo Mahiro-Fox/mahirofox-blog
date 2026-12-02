@@ -3,6 +3,7 @@
 import { conversationStore } from '@/store/conversation-store';
 import { verifyUserAuth } from '@/lib/auth/user-auth';
 import { createLogger } from '@/utils/logger';
+import { getErrorMessage } from '@/utils/utils';
 
 const logger = createLogger('ConversationActions');
 
@@ -37,7 +38,10 @@ export async function getMyConversations(): Promise<
     return { success: true, data };
   } catch (error) {
     logger.error('获取对话列表失败', error);
-    return { success: false, error: '获取对话列表失败' };
+    return {
+      success: false,
+      error: getErrorMessage(error, '获取对话列表失败'),
+    };
   }
 }
 
@@ -60,7 +64,7 @@ export async function getConversation(
     return { success: true, data };
   } catch (error) {
     logger.error('读取对话失败', error, { conversationId });
-    return { success: false, error: '读取对话失败' };
+    return { success: false, error: getErrorMessage(error, '读取对话失败') };
   }
 }
 
@@ -88,7 +92,7 @@ export async function renameConversation(
     return { success: true, data: trimmed };
   } catch (error) {
     logger.error('重命名对话失败', error, { conversationId });
-    return { success: false, error: '重命名失败' };
+    return { success: false, error: getErrorMessage(error, '重命名失败') };
   }
 }
 
@@ -106,6 +110,6 @@ export async function deleteConversation(
     return { success: true };
   } catch (error) {
     logger.error('删除对话失败', error, { conversationId });
-    return { success: false, error: '删除失败' };
+    return { success: false, error: getErrorMessage(error, '删除失败') };
   }
 }

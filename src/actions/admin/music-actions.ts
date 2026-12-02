@@ -9,7 +9,7 @@ import {
   type ActionResponse,
 } from '@/utils/action-response';
 import { createLogger } from '@/utils/logger';
-import { resolveAbsoluteUrl } from '@/utils/utils';
+import { getErrorMessage, resolveAbsoluteUrl } from '@/utils/utils';
 
 const logger = createLogger('MusicActions');
 
@@ -19,7 +19,10 @@ export async function getPublicMusic(): Promise<ActionResponse<Music[]>> {
     return { success: true, data: songs };
   } catch (error) {
     logger.error('获取音乐列表失败', error);
-    return { success: false, error: '获取音乐列表失败' };
+    return {
+      success: false,
+      error: getErrorMessage(error, '获取音乐列表失败'),
+    };
   }
 }
 
@@ -30,7 +33,10 @@ export async function adminGetMusic(): Promise<ActionResponse<Music[]>> {
       return { success: true, data: songs };
     } catch (error) {
       logger.error('获取音乐列表失败', error);
-      return { success: false, error: '获取音乐列表失败' };
+      return {
+        success: false,
+        error: getErrorMessage(error, '获取音乐列表失败'),
+      };
     }
   });
 }
@@ -75,7 +81,10 @@ export async function adminCreateMusic(input: {
         return { success: true, data: undefined };
       } catch (error) {
         logger.error('创建音乐失败', error);
-        return { success: false, error: '创建失败，请稍后重试' };
+        return {
+          success: false,
+          error: getErrorMessage(error, '创建失败，请稍后重试'),
+        };
       }
     },
     { rateLimitKey: 'music' }
@@ -126,7 +135,7 @@ export async function adminUpdateMusic(
         return { success: true, data: undefined };
       } catch (error) {
         logger.error('更新音乐失败', error, { songId: id });
-        return { success: false, error: '更新失败' };
+        return { success: false, error: getErrorMessage(error, '更新失败') };
       }
     },
     { rateLimitKey: 'music' }
@@ -153,7 +162,7 @@ export async function adminDeleteMusic(
         return { success: true, data: undefined };
       } catch (error) {
         logger.error('删除音乐失败', error, { songId: id });
-        return { success: false, error: '删除失败' };
+        return { success: false, error: getErrorMessage(error, '删除失败') };
       }
     },
     { rateLimitKey: 'music' }
@@ -253,7 +262,10 @@ export async function adminTestAllMusicUrls(): Promise<
         return { success: true, data: results };
       } catch (error) {
         logger.error('批量测试音乐链接失败', error);
-        return { success: false, error: '测试失败，请稍后重试' };
+        return {
+          success: false,
+          error: getErrorMessage(error, '测试失败，请稍后重试'),
+        };
       }
     },
     { rateLimitKey: 'music-test' }

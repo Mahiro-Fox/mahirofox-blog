@@ -8,6 +8,7 @@ import {
   type ActionResponse,
 } from '@/utils/action-response';
 import { createLogger } from '@/utils/logger';
+import { getErrorMessage } from '@/utils/utils';
 
 const logger = createLogger('MomentsActions');
 
@@ -19,7 +20,10 @@ export async function adminGetMoments(): Promise<ActionResponse<Moment[]>> {
       return { success: true, data: moments };
     } catch (error) {
       logger.error('获取碎碎念列表失败', error);
-      return { success: false, error: '获取碎碎念列表失败' };
+      return {
+        success: false,
+        error: getErrorMessage(error, '获取碎碎念列表失败'),
+      };
     }
   });
 }
@@ -74,7 +78,10 @@ export async function adminCreateMoment(input: {
         return { success: true, data: undefined };
       } catch (error) {
         logger.error('创建碎碎念失败', error);
-        return { success: false, error: '创建失败，请稍后重试' };
+        return {
+          success: false,
+          error: getErrorMessage(error, '创建失败，请稍后重试'),
+        };
       }
     },
     { rateLimitKey: 'moments' }
@@ -124,7 +131,7 @@ export async function adminUpdateMoment(
         return { success: true, data: undefined };
       } catch (error) {
         logger.error('更新碎碎念失败', error, { momentId: id });
-        return { success: false, error: '更新失败' };
+        return { success: false, error: getErrorMessage(error, '更新失败') };
       }
     },
     { rateLimitKey: 'moments' }
@@ -152,7 +159,7 @@ export async function adminDeleteMoment(
         return { success: true, data: undefined };
       } catch (error) {
         logger.error('删除碎碎念失败', error, { momentId: id });
-        return { success: false, error: '删除失败' };
+        return { success: false, error: getErrorMessage(error, '删除失败') };
       }
     },
     { rateLimitKey: 'moments' }
@@ -166,6 +173,9 @@ export async function getPublicMoments(): Promise<ActionResponse<Moment[]>> {
     return { success: true, data: moments };
   } catch (error) {
     logger.error('获取公开碎碎念列表失败', error);
-    return { success: false, error: '获取碎碎念列表失败' };
+    return {
+      success: false,
+      error: getErrorMessage(error, '获取碎碎念列表失败'),
+    };
   }
 }

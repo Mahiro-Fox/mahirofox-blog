@@ -11,7 +11,7 @@ export async function searchContent(query: string, limit: number = 10) {
     const results = await performSearch(query, limit);
     return { success: true, results };
   } catch (error) {
-    console.error('Search error:', error);
-    return { success: false, error: 'Search failed' };
+    console.error('搜索失败:', error);
+    return { success: false, error: 'SEARCH_FAILED' };
   }
 }

@@ -18,6 +18,7 @@ import {
 } from '@/utils/action-response';
 import { validateSlug } from '@/utils/file-utils';
 import { createLogger } from '@/utils/logger';
+import { getErrorMessage } from '@/utils/utils';
 
 const logger = createLogger('GalleryActions');
 
@@ -71,7 +72,10 @@ export async function getPublicGalleries(
     };
   } catch (error) {
     logger.error('获取公开图库列表失败', error);
-    return { success: false, error: '获取图库列表失败' };
+    return {
+      success: false,
+      error: getErrorMessage(error, '获取图库列表失败'),
+    };
   }
 }
 
@@ -94,7 +98,10 @@ export async function getPublicGallery(
     };
   } catch (error) {
     logger.error('获取图库详情失败', error, { slug });
-    return { success: false, error: '获取图库详情失败' };
+    return {
+      success: false,
+      error: getErrorMessage(error, '获取图库详情失败'),
+    };
   }
 }
 
@@ -106,7 +113,10 @@ export async function adminGetGalleries(): Promise<
       return { success: true, data: await listGalleryFiles() };
     } catch (error) {
       logger.error('获取图库文件列表失败', error);
-      return { success: false, error: '获取文件列表失败' };
+      return {
+        success: false,
+        error: getErrorMessage(error, '获取文件列表失败'),
+      };
     }
   });
 }
@@ -119,7 +129,10 @@ export async function adminGetGallery(
       return { success: true, data: await readGalleryDetail(slug) };
     } catch (error) {
       logger.error('获取图库文件失败', error, { slug });
-      return { success: false, error: '文件不存在或读取失败' };
+      return {
+        success: false,
+        error: getErrorMessage(error, '文件不存在或读取失败'),
+      };
     }
   });
 }
@@ -157,8 +170,7 @@ export async function adminCreateGallery(input: {
         return { success: true, data: undefined };
       } catch (error) {
         logger.error('创建图库文件失败', error, { slug: input.slug });
-        const message = error instanceof Error ? error.message : '创建失败';
-        return { success: false, error: message };
+        return { success: false, error: getErrorMessage(error, '创建失败') };
       }
     },
     { rateLimitKey: 'gallery' }
@@ -187,8 +199,7 @@ export async function adminUpdateGallery(
         return { success: true, data: undefined };
       } catch (error) {
         logger.error('更新图库文件失败', error, { slug });
-        const message = error instanceof Error ? error.message : '更新失败';
-        return { success: false, error: message };
+        return { success: false, error: getErrorMessage(error, '更新失败') };
       }
     },
     { rateLimitKey: 'gallery' }
@@ -219,8 +230,7 @@ export async function adminRenameGalleryFile(
         return { success: true, data: undefined };
       } catch (error) {
         logger.error('重命名图库文件失败', error, { slug, newSlug });
-        const message = error instanceof Error ? error.message : '重命名失败';
-        return { success: false, error: message };
+        return { success: false, error: getErrorMessage(error, '重命名失败') };
       }
     },
     { rateLimitKey: 'gallery' }
@@ -245,8 +255,7 @@ export async function adminDeleteGalleryFile(
         return { success: true, data: undefined };
       } catch (error) {
         logger.error('删除图库文件失败', error, { slug });
-        const message = error instanceof Error ? error.message : '删除失败';
-        return { success: false, error: message };
+        return { success: false, error: getErrorMessage(error, '删除失败') };
       }
     },
     { rateLimitKey: 'gallery' }

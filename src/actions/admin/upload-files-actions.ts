@@ -19,6 +19,7 @@ import {
   type ActionResponse,
 } from '@/utils/action-response';
 import { createLogger } from '@/utils/logger';
+import { getErrorMessage } from '@/utils/utils';
 
 const logger = createLogger('UploadFilesActions');
 
@@ -162,7 +163,7 @@ export async function adminUploadFiles(formData: FormData): Promise<
       };
     } catch (error) {
       logger.error('上传文件失败', error);
-      return { success: false, error: '上传失败' };
+      return { success: false, error: getErrorMessage(error, '上传失败') };
     }
   });
 }
@@ -210,7 +211,10 @@ export async function adminGetUploadFiles(
       };
     } catch (error) {
       logger.error('获取文件列表失败', error, { relativePath });
-      return { success: false, error: '获取文件列表失败' };
+      return {
+        success: false,
+        error: getErrorMessage(error, '获取文件列表失败'),
+      };
     }
   });
 }
@@ -244,7 +248,7 @@ export async function createFolder(
       logger.error('创建文件夹失败', error, { relativePath, folderName });
       return {
         success: false,
-        error: error instanceof Error ? error.message : '创建文件夹失败',
+        error: getErrorMessage(error, '创建文件夹失败'),
       };
     }
   });
@@ -271,7 +275,7 @@ export async function deleteFile(
       logger.error('删除失败', error, { filePath });
       return {
         success: false,
-        error: error instanceof Error ? error.message : '删除失败',
+        error: getErrorMessage(error, '删除失败'),
       };
     }
   });
@@ -353,7 +357,7 @@ export async function renameFile(
       logger.error('重命名失败', error, { oldPath, newName });
       return {
         success: false,
-        error: error instanceof Error ? error.message : '重命名失败',
+        error: getErrorMessage(error, '重命名失败'),
       };
     }
   });
@@ -371,7 +375,7 @@ export async function cacheUploadPath(
       return { success: true, data: undefined };
     } catch (error) {
       logger.error('缓存路径失败', error, { path: pathValue });
-      return { success: false, error: '缓存路径失败' };
+      return { success: false, error: getErrorMessage(error, '缓存路径失败') };
     }
   });
 }

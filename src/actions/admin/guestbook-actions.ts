@@ -11,6 +11,7 @@ import {
   type ActionResponse,
 } from '@/utils/action-response';
 import { createLogger } from '@/utils/logger';
+import { getErrorMessage } from '@/utils/utils';
 
 const logger = createLogger('GuestbookActions');
 
@@ -37,7 +38,10 @@ export async function adminGetGuestbookEntries(): Promise<
       return { success: true, data: entries };
     } catch (error) {
       logger.error('获取留言列表失败', error);
-      return { success: false, error: '获取留言列表失败' };
+      return {
+        success: false,
+        error: getErrorMessage(error, '获取留言列表失败'),
+      };
     }
   });
 }
@@ -112,7 +116,10 @@ export async function submitGuestbook(input: {
     return { success: true, data: { id: created.id } };
   } catch (error) {
     logger.error('提交留言失败', error);
-    return { success: false, error: '提交失败，请稍后重试' };
+    return {
+      success: false,
+      error: getErrorMessage(error, '提交失败，请稍后重试'),
+    };
   }
 }
 
@@ -168,7 +175,7 @@ export async function adminUpdateGuestbook(
       return { success: true, data: undefined };
     } catch (error) {
       logger.error('更新留言失败', error, { entryId: id });
-      return { success: false, error: '更新失败' };
+      return { success: false, error: getErrorMessage(error, '更新失败') };
     }
   });
 }
@@ -196,7 +203,7 @@ export async function adminReplyGuestbook(
       return { success: true, data: undefined };
     } catch (error) {
       logger.error('回复留言失败', error, { entryId: id });
-      return { success: false, error: '回复失败' };
+      return { success: false, error: getErrorMessage(error, '回复失败') };
     }
   });
 }
@@ -207,41 +214,46 @@ export async function adminSendReplyNotification(
   comment: { email: string; content: string }
 ): Promise<ActionResponse<void>> {
   return withActionPermission('guestbook:update', async (user) => {
-    const { id, replyContent } = input;
+    try {
+      const { id, replyContent } = input;
 
-    if (!id || !replyContent) {
-      return { success: false, error: '参数缺失' };
-    }
-    if (!comment.email) {
+      if (!id || !replyContent) {
+        return { success: false, error: '参数缺失' };
+      }
+      if (!comment.email) {
+        return { success: true, data: undefined };
+      }
+
+      const result = await notifyReply({
+        toEmail: comment.email,
+        originalMessage: comment.content,
+        replyContent,
+        messageUrl: `${siteConfig.url}guestbook#${id}`,
+      });
+
+      if (!result.success) {
+        logger.error('发送回复通知邮件失败', {
+          id,
+          email: comment.email,
+          error: result.error,
+          adminId: user.id,
+        });
+        return { success: false, error: result.error || '发送失败' };
+      } else {
+        // 回复成功后更新 isRepliedEmail 字段
+        // Go 后端没有专门的接口，通过 reply 端点置位后再单独标记
+        // 这里通过 approve 接口的副作用不合适，简化为只记录日志
+        logger.info('回复通知邮件发送成功', {
+          id,
+          email: comment.email,
+          adminId: user.id,
+        });
+      }
       return { success: true, data: undefined };
+    } catch (error) {
+      logger.error('发送回复通知邮件失败', error);
+      return { success: false, error: getErrorMessage(error, '发送失败') };
     }
-
-    const result = await notifyReply({
-      toEmail: comment.email,
-      originalMessage: comment.content,
-      replyContent,
-      messageUrl: `${siteConfig.url}guestbook#${id}`,
-    });
-
-    if (!result.success) {
-      logger.error('回复通知邮件发送失败', {
-        id,
-        email: comment.email,
-        error: result.error,
-        adminId: user.id,
-      });
-    } else {
-      // 回复成功后更新 isRepliedEmail 字段
-      // Go 后端没有专门的接口，通过 reply 端点置位后再单独标记
-      // 这里通过 approve 接口的副作用不合适，简化为只记录日志
-      logger.info('回复通知邮件发送成功', {
-        id,
-        email: comment.email,
-        adminId: user.id,
-      });
-    }
-
-    return { success: true, data: undefined };
   });
 }
 
@@ -268,7 +280,7 @@ export async function adminApproveGuestbook(
       return { success: true, data: undefined };
     } catch (error) {
       logger.error('审核留言失败', error, { entryId: id });
-      return { success: false, error: '审核失败' };
+      return { success: false, error: getErrorMessage(error, '审核失败') };
     }
   });
 }
@@ -291,7 +303,7 @@ export async function adminDeleteGuestbook(
       return { success: true, data: undefined };
     } catch (error) {
       logger.error('删除留言失败', error, { entryId: id });
-      return { success: false, error: '删除失败' };
+      return { success: false, error: getErrorMessage(error, '删除失败') };
     }
   });
 }
@@ -305,6 +317,9 @@ export async function getPublicGuestbook(): Promise<
     return { success: true, data: entries };
   } catch (error) {
     logger.error('获取公开留言列表失败', error);
-    return { success: false, error: '获取留言列表失败' };
+    return {
+      success: false,
+      error: getErrorMessage(error, '获取留言列表失败'),
+    };
   }
 }
