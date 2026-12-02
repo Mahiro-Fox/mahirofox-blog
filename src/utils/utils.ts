@@ -144,7 +144,7 @@ export function getErrorMessage(
 ): string {
   let message = '';
   if (error instanceof GoApiError) {
-    message = error.body;
+    message = error.code || error.body;
   } else if (error instanceof Error) {
     message = error.message;
   } else {
