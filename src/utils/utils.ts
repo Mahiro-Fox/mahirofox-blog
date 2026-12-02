@@ -1,6 +1,7 @@
 import { APP_URL } from '@/config';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import { GoApiError } from '@/lib/integrations/go-api';
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -141,5 +142,7 @@ export function getErrorMessage(
   error: unknown,
   fallbackMessage?: string
 ): string {
-  return error instanceof Error ? error.message : fallbackMessage || '未知错误';
+  return error instanceof GoApiError
+    ? error.body
+    : fallbackMessage || '未知错误';
 }
