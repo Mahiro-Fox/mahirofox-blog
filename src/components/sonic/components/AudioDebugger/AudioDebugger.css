@@ -170,7 +170,7 @@
   gap: 4px;
 }
 
-.trigger-controls input[type="range"] {
+.trigger-controls input[type='range'] {
   width: 60px;
   height: 4px;
 }
@@ -228,7 +228,11 @@
   font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.12em;
-  transition: transform 80ms linear, background-color 80ms linear, color 80ms linear, box-shadow 80ms linear;
+  transition:
+    transform 80ms linear,
+    background-color 80ms linear,
+    color 80ms linear,
+    box-shadow 80ms linear;
 }
 
 .beat-lamp.is-active {
@@ -331,7 +335,7 @@
   text-align: right;
 }
 
-.detector-sensitivity-control input[type="range"] {
+.detector-sensitivity-control input[type='range'] {
   width: 100%;
   accent-color: #ff3366;
   cursor: pointer;

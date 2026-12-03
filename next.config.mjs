@@ -16,7 +16,12 @@ if (missingPublicEnv.length > 0) {
 const nextConfig = {
   output: 'standalone',
   devIndicators: false,
-  serverExternalPackages: ['@mastra/core', '@mastra/memory', '@mastra/pg', 'redis'],
+  serverExternalPackages: [
+    '@mastra/core',
+    '@mastra/memory',
+    '@mastra/pg',
+    'redis',
+  ],
   typescript: {
     tsconfigPath: 'tsconfig.build.json',
   },

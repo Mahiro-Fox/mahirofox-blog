@@ -2,7 +2,6 @@
 
 import { siteConfig, TURNSTILE_SITE_KEY } from '@/config';
 import { ArrowLeft } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { useCallback, useEffect, useState } from 'react';
 import {
@@ -27,6 +26,7 @@ import { FadeCarousel } from '@/components/shared/fade-carousel';
 import { imageSizes } from '@/components/shared/image-sizes';
 import { OptimizedImage } from '@/components/shared/optimized-image';
 import { TurnstileWidget } from '@/components/turnstile/turnstile-widget';
+import { useLocalizedRouter } from '@/hooks/use-localized-router';
 import { useT } from '@/i18n/dictionary-provider';
 import type { PhotoItem } from '@/lib/content/photos';
 import { trackEvent } from '@/utils/tracker';
@@ -121,7 +121,7 @@ export function AuthModal({
   initialErrorCode,
 }: AuthModalProps) {
   const t = useT();
-  const router = useRouter();
+  const router = useLocalizedRouter();
   const hasPhotos = !!photos?.length;
   const carouselItems = (photos ?? []).map((photo) => ({
     id: photo.id,
@@ -217,7 +217,7 @@ export function AuthModal({
     onSuccess?.({ email });
     onOpenChange(false);
     if (redirectTo) {
-      router.replace(redirectTo);
+      router.localizeReplace(redirectTo);
     } else {
       // 刷新服务端组件，让 header 的登录态、chat 的模式随之更新
       router.refresh();

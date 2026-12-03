@@ -1,5 +1,6 @@
 import { conversationStore } from '@/store/conversation-store';
 import { redirect } from 'next/navigation';
+import { localizePath } from '@/i18n/utils';
 import { getCurrentUser } from '@/lib/auth/user-auth';
 import { ChatClient } from './chat-client';
 
@@ -8,13 +9,13 @@ interface ChatDetailPageProps {
 }
 
 export default async function ChatDetailPage({ params }: ChatDetailPageProps) {
-  const { id } = await params; // React 19 可直接 await Promise params
+  const { lang, id } = await params; // React 19 可直接 await Promise params
   const user = await getCurrentUser();
 
   // 登录态：从服务端 conversationStore 取会话数据
   if (user) {
     const conversation = await conversationStore.get(user.id, id);
-    if (!conversation) redirect('/chat');
+    if (!conversation) redirect(localizePath('/chat', lang));
 
     // key={id}：切换 /chat/[id1] -> /chat/[id2] 时强制重挂载 ChatClient，
     // 让 useChat 用新的 initialMessages（client 组件复用实例时初始消息不会更新）

@@ -1,8 +1,8 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
 import { AuthModal } from '@/components/auth/auth-modal';
+import { useLocalizedRouter } from '@/hooks/use-localized-router';
 import type { PhotoItem } from '@/lib/content/photos';
 import { trackEvent } from '@/utils/tracker';
 
@@ -23,7 +23,7 @@ export function SignInModal({
   googleEnabled,
   initialErrorCode,
 }: SignInModalProps) {
-  const router = useRouter();
+  const router = useLocalizedRouter();
   const [open, setOpen] = useState(true);
   const succeeded = useRef(false);
 
@@ -43,7 +43,7 @@ export function SignInModal({
         trackEvent('close-auth-modal');
         // 用户主动关闭且未登录成功：回首页
         if (!next && !succeeded.current) {
-          router.replace('/');
+          router.localizeReplace('/');
         }
       }}
     />

@@ -26,6 +26,18 @@ func (s *GormStore) ListGuestbook(ctx context.Context, approvedOnly bool) ([]mod
 	return entries, nil
 }
 
+// CountGuestbook 统计 is_approved 等于 approved 的留言数
+func (s *GormStore) CountGuestbook(ctx context.Context, approved bool) (int64, error) {
+	var count int64
+	if err := s.db.WithContext(ctx).
+		Model(&model.GuestbookEntry{}).
+		Where("is_approved = ?", approved).
+		Count(&count).Error; err != nil {
+		return 0, fmt.Errorf("count guestbook: %w", err)
+	}
+	return count, nil
+}
+
 // GetGuestbook 按 ID 查询单条留言
 func (s *GormStore) GetGuestbook(ctx context.Context, id string) (*model.GuestbookEntry, error) {
 	var e model.GuestbookEntry

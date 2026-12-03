@@ -3,7 +3,6 @@
 import { DEFAULT_PROVIDER, PROVIDERS } from '@/config';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport, type UIMessage } from 'ai';
-import { redirect, useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { generateConversationTitle } from '@/actions/app/generate-title';
@@ -15,6 +14,7 @@ import {
   PromptInputTextarea,
 } from '@/components/ai-elements/prompt-input';
 import { useAuthModal } from '@/components/auth/auth-modal-provider';
+import { useLocalizedRouter } from '@/hooks/use-localized-router';
 import { useT } from '@/i18n/dictionary-provider';
 import { useLocale } from '@/i18n/use-locale';
 import { conversationLocalStorage } from '@/lib/ai/conversation-local-storage';
@@ -66,7 +66,7 @@ export function ChatClient({
   const { thinking: configThinking, provider: configProvider } =
     getLocalStorageConfiguration(isUserAuth);
   const t = useT();
-  const router = useRouter();
+  const router = useLocalizedRouter();
   const locale = useLocale();
   const authModal = useAuthModal();
   const [input, setInput] = useState('');
@@ -205,7 +205,7 @@ export function ChatClient({
         setMessages(stored.messages);
         setConversationId(initialId);
       } else {
-        redirect('/chat');
+        router.localizeReplace('/chat');
       }
     }
     // 仅挂载时执行一次；isUserAuth/initialId 以 prop 形式注入，路由切换靠 key 重挂载
@@ -263,7 +263,7 @@ export function ChatClient({
     setInput('');
 
     // 登录态：跳到新对话页 /chat；未登录：本地清空会话
-    if (isUserAuth) router.push('/chat');
+    if (isUserAuth) router.localizePush('/chat');
   }, [isUserAuth, mode, provider, router, setMessages, thinking]);
 
   const handleSelectConversation = useCallback(
@@ -274,7 +274,7 @@ export function ChatClient({
       // 未登录：同样导航到 /chat/[id]，数据由 hydration effect 从 localStorage 恢复，
       // 保证登录/未登录路由行为一致。
       if (conversationId === id) return;
-      router.push(`/chat/${id}`);
+      router.localizePush(`/chat/${id}`);
       setConversationId(id);
       setSidebarOpen(false);
     },
@@ -291,7 +291,7 @@ export function ChatClient({
       trackEvent('chat-delete-current', { id, mode, provider, thinking });
       setMessages([]);
       setConversationId(undefined);
-      if (isUserAuth) router.push('/chat');
+      if (isUserAuth) router.localizePush('/chat');
     },
     [
       isUserAuth,

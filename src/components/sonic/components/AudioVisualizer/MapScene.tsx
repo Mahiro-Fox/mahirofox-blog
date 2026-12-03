@@ -8,12 +8,12 @@ import { OrbitControls } from '@react-three/drei';
 import { extend, ThreeEvent, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
-  type ComponentRef,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type ComponentRef,
 } from 'react';
 import { engine } from '../../lib/audio/AudioEngine';
 import {

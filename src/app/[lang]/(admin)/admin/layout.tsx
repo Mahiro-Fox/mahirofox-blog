@@ -1,11 +1,12 @@
 import { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { adminGetGuestbookEntries } from '@/actions/admin/guestbook-actions';
+import { adminGetPendingGuestbookCount } from '@/actions/admin/guestbook-actions';
 import AdminShell from '@/components/admin/admin-shell';
 import { QueryToast } from '@/components/admin/query-toast';
 import { getDictionary } from '@/i18n/dictionary';
 import { DictionaryProvider } from '@/i18n/dictionary-provider';
+import { localizePath, stripLocalePrefix } from '@/i18n/utils';
 import { verifyAuth } from '@/lib/auth/admin-auth';
 import { requirePermission } from '@/lib/auth/permissions';
 
@@ -41,9 +42,11 @@ export default async function AdminLayout({
     // Get current pathname for redirect
     const headersList = await headers();
     const pathname = headersList.get('x-pathname') || '';
+    // 用当前语言生成规范登录路径，避免 proxy 再补一次语言前缀 307
+    const loginPath = localizePath('/login', lang);
     const redirectUrl = pathname
-      ? `/login?redirect=${encodeURIComponent(pathname)}`
-      : '/login';
+      ? `${loginPath}?redirect=${encodeURIComponent(stripLocalePrefix(pathname))}`
+      : loginPath;
     redirect(redirectUrl);
   }
 
@@ -52,9 +55,8 @@ export default async function AdminLayout({
   // 获取未审核的留言条数
   let guestbookPendingCount = 0;
   if (permissionCheck.allowed && !currentUser.mustChangePassword) {
-    const result = await adminGetGuestbookEntries();
-    const entries = result.success ? result.data : [];
-    guestbookPendingCount = entries.filter((entry) => !entry.isApproved).length;
+    const result = await adminGetPendingGuestbookCount();
+    guestbookPendingCount = result.success ? result.data : 0;
   }
 
   return (

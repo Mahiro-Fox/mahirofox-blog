@@ -94,9 +94,10 @@ describe('probeHlsSources', () => {
     vi.stubGlobal('localStorage', {
       store: {} as Record<string, string>,
       getItem(key: string) {
-        return (this as unknown as { store: Record<string, string> }).store[
-          key
-        ] ?? null;
+        return (
+          (this as unknown as { store: Record<string, string> }).store[key] ??
+          null
+        );
       },
       setItem(key: string, value: string) {
         (this as unknown as { store: Record<string, string> }).store[key] =

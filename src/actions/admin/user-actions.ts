@@ -4,8 +4,8 @@ import path from 'path';
 import { userStore } from '@/store/user-store';
 import { verifyAuth } from '@/lib/auth/admin-auth';
 import { validatePasswordLength } from '@/lib/auth/password-policy';
-import { goFetch, withGoAuth } from '@/lib/integrations/go-api';
 import { requirePermission } from '@/lib/auth/permissions';
+import { goFetch, withGoAuth } from '@/lib/integrations/go-api';
 import { uploadAssetFile } from '@/lib/storage/upload-file';
 import { deleteUploadFile, resolveUploadKey } from '@/lib/storage/uploads';
 import {

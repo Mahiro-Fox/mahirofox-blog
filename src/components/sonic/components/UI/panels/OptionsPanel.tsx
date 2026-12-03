@@ -10,7 +10,10 @@ import {
   type PresetTransferPackage,
 } from '../../../lib/api/presetTransfer';
 import { t, useLanguage } from '../../../lib/i18n/i18n';
-import { type ClockSettings, type DisplaySettings } from '../../../lib/settings/displaySettings';
+import {
+  type ClockSettings,
+  type DisplaySettings,
+} from '../../../lib/settings/displaySettings';
 import { type StoredGroundEqSettings } from '../../../lib/settings/groundEqSettings';
 import {
   DEFAULT_MAX_CHARS_PER_LINE,
@@ -19,10 +22,10 @@ import {
   MAX_CHARS_PER_LINE_MIN,
   SPATIAL_ORBIT_OFFSET_MAX,
   SPATIAL_ORBIT_OFFSET_MIN,
-  type LyricStyleConfig,
   type LyricsPosition,
   type LyricsSettings,
   type LyricsTriggerBand,
+  type LyricStyleConfig,
 } from '../../../lib/settings/lyricsSettings';
 import { type PlaybackQualitySettings } from '../../../lib/settings/playbackQuality';
 import {
@@ -470,7 +473,9 @@ export function OptionsPanel({
                         className="w-full rounded-sm border border-white/10 bg-black/40 px-3 py-2 text-[12px] text-white/80 outline-none focus:border-white/30"
                         value={currentStyleConfig.position}
                         onChange={(e) =>
-                          updateConfig({ position: e.target.value as LyricsPosition })
+                          updateConfig({
+                            position: e.target.value as LyricsPosition,
+                          })
                         }
                       >
                         <option value="top-left">
@@ -508,7 +513,9 @@ export function OptionsPanel({
                         className="w-full rounded-sm border border-white/10 bg-black/40 px-3 py-2 text-[12px] text-white/80 outline-none focus:border-white/30"
                         value={currentStyleConfig.triggerBand}
                         onChange={(e) =>
-                          updateConfig({ triggerBand: e.target.value as LyricsTriggerBand })
+                          updateConfig({
+                            triggerBand: e.target.value as LyricsTriggerBand,
+                          })
                         }
                       >
                         <option value="subBass">
@@ -1072,7 +1079,10 @@ export function OptionsPanel({
                       onClick={() =>
                         onDisplaySettingsChange((s) => ({
                           ...s,
-                          clock: { ...s.clock, position: pos as ClockSettings['position'] },
+                          clock: {
+                            ...s.clock,
+                            position: pos as ClockSettings['position'],
+                          },
                         }))
                       }
                     >

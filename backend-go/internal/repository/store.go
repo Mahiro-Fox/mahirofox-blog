@@ -46,6 +46,8 @@ type SongStore interface {
 // GuestbookStore 留言墙
 type GuestbookStore interface {
 	ListGuestbook(ctx context.Context, approvedOnly bool) ([]model.GuestbookEntry, error)
+	// CountGuestbook 统计 is_approved 等于 approved 的留言数
+	CountGuestbook(ctx context.Context, approved bool) (int64, error)
 	GetGuestbook(ctx context.Context, id string) (*model.GuestbookEntry, error)
 	CreateGuestbook(ctx context.Context, e *model.GuestbookEntry) error
 	UpdateGuestbook(ctx context.Context, id string, patch *model.GuestbookPatch) error

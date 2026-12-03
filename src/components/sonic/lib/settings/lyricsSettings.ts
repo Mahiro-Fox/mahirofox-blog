@@ -121,7 +121,8 @@ function normalizeStyleConfig(
     ),
     fontColor: (v?.fontColor as string) ?? fallback.fontColor,
     glowColor: (v?.glowColor as string) ?? fallback.glowColor,
-    followThemeGlow: (v?.followThemeGlow as boolean) ?? fallback.followThemeGlow,
+    followThemeGlow:
+      (v?.followThemeGlow as boolean) ?? fallback.followThemeGlow,
     karaokeColor: (v?.karaokeColor as string) ?? fallback.karaokeColor,
     followThemeKaraoke:
       (v?.followThemeKaraoke as boolean) ?? fallback.followThemeKaraoke,

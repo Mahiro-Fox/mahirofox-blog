@@ -1,6 +1,7 @@
 'use client';
 
-import { useRouter, useSearchParams } from 'next/navigation';
+import { ADMIN_JUST_LOGGED_OUT_KEY } from '@/constant';
+import { useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { Suspense, useEffect, useState } from 'react';
 import { checkLogin, login } from '@/actions/admin/auth';
@@ -14,12 +15,16 @@ import {
 } from '@/components/shadcn-ui/card';
 import { Input } from '@/components/shadcn-ui/input';
 import { Label } from '@/components/shadcn-ui/label';
+import { useLocalizedRouter } from '@/hooks/use-localized-router';
 import { useT } from '@/i18n/dictionary-provider';
 
 function LoginForm() {
   const t = useT();
-  const router = useRouter();
+  const router = useLocalizedRouter();
   const searchParams = useSearchParams();
+  // 统一生成规范路径，避免 proxy 再做一次语言前缀 307
+  const resolveTarget = () =>
+    router.localizeHref(searchParams.get('redirect') || '/admin');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -43,13 +48,17 @@ function LoginForm() {
 
   // 检查是否已经登录
   useEffect(() => {
+    // 刚登出时直接跳过校验，省掉一次注定失败的 Go 请求
+    if (sessionStorage.getItem(ADMIN_JUST_LOGGED_OUT_KEY) === '1') {
+      sessionStorage.removeItem(ADMIN_JUST_LOGGED_OUT_KEY);
+      return;
+    }
     const checkAuth = async () => {
       try {
         const result = await checkLogin();
         if (result.success) {
           // 已登录，跳转到管理后台
-          const redirect = searchParams.get('redirect') || '/admin';
-          router.replace(redirect);
+          router.localizeReplace(resolveTarget());
         }
       } catch {
         // 未登录，留在登录页
@@ -57,6 +66,8 @@ function LoginForm() {
     };
 
     checkAuth();
+    // resolveTarget 内部读取 searchParams，变化时重新校验即可
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router, searchParams]);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -71,9 +82,10 @@ function LoginForm() {
         toast.error(result.error || t('login.login_failed'));
       } else {
         toast.success(t('login.login_success'));
-        // 登录成功，跳转到原目标页面或管理后台
-        const redirect = searchParams.get('redirect') || '/admin';
-        router.push(redirect);
+        // 登录成功，先预热目标 RSC，再跳转；replace 避免回退又回到登录页
+        const target = resolveTarget();
+        router.prefetch(target);
+        router.localizeReplace(target);
       }
     } catch {
       toast.error(t('login.login_failed_retry'));

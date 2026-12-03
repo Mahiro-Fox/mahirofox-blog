@@ -30,4 +30,3 @@ export function setDictionary(dict: Dictionary | null | undefined): void {
     }
   });
 }
-

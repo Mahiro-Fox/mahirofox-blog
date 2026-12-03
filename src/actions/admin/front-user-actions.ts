@@ -1,7 +1,7 @@
 'use server';
 
-import { validatePasswordLength } from '@/lib/auth/password-policy';
 import { accountStore } from '@/store/account-store';
+import { validatePasswordLength } from '@/lib/auth/password-policy';
 import {
   withActionPermission,
   type ActionResponse,

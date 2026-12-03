@@ -52,7 +52,10 @@ function writeCache(cache: ProbeCache) {
     const entries = Object.entries(cache)
       .sort((a, b) => b[1].t - a[1].t)
       .slice(0, CACHE_MAX_ENTRIES);
-    localStorage.setItem(CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
+    localStorage.setItem(
+      CACHE_KEY,
+      JSON.stringify(Object.fromEntries(entries))
+    );
   } catch {
     // localStorage 写满或被禁用时静默放弃缓存，探测结果本身仍然可用
   }
@@ -96,9 +99,7 @@ export async function probeHlsSource(url: string): Promise<SourceProbeResult> {
     const { value } = await reader.read();
     await reader.cancel().catch(() => {});
 
-    const head = value
-      ? new TextDecoder().decode(value.subarray(0, 512))
-      : '';
+    const head = value ? new TextDecoder().decode(value.subarray(0, 512)) : '';
     const isHls = isHlsPlaylistHead(head);
 
     return {

@@ -44,9 +44,7 @@ export const APP_URL = requiredUrl(
  * uploads 静态资源的外部域名（Cloudflare R2）。
  * 合法取值为空字符串：表示不做 /uploads/* 的 301，由 Next 本地目录兜底。
  */
-export const UPLOADS_ORIGIN = normalize(
-  process.env.NEXT_PUBLIC_UPLOADS_ORIGIN
-);
+export const UPLOADS_ORIGIN = normalize(process.env.NEXT_PUBLIC_UPLOADS_ORIGIN);
 
 /**
  * Cloudflare Turnstile 站点密钥（公开值）。

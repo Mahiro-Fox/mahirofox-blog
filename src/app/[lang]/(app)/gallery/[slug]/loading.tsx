@@ -8,7 +8,7 @@ import { Skeleton, SkeletonLines } from '@/components/shared/skeleton';
  */
 export default function GalleryDetailLoading() {
   return (
-    <div className="flex animate-pulse flex-1 flex-col">
+    <div className="flex flex-1 animate-pulse flex-col">
       <div className="container-wrapper">
         <div className="container">
           <div className="py-4">

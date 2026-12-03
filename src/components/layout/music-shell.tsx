@@ -1,6 +1,6 @@
+import { MusicProvider } from '@/context/music-provider';
 import { getPublicMusic } from '@/actions/admin/music-actions';
 import { GlobalMusicPlayer } from '@/components/layout/global-music-player';
-import { MusicProvider } from '@/context/music-provider';
 
 /**
  * 全局音乐播放器的数据壳。
@@ -15,7 +15,8 @@ import { MusicProvider } from '@/context/music-provider';
 export async function MusicShell() {
   const musicRes = await getPublicMusic();
   const songs = musicRes.success ? musicRes.data : [];
-  const randomIndex = songs.length > 0 ? Math.floor(Math.random() * songs.length) : 0;
+  const randomIndex =
+    songs.length > 0 ? Math.floor(Math.random() * songs.length) : 0;
 
   return (
     <MusicProvider playlist={songs} initialIndex={randomIndex}>

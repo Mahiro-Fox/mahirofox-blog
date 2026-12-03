@@ -1,9 +1,8 @@
 'use client';
 
 import { adminRoutesConfig } from '@/config';
-import { MAX_FILE_SIZE } from '@/constant';
+import { ADMIN_JUST_LOGGED_OUT_KEY, MAX_FILE_SIZE } from '@/constant';
 import { Loader2, LogOut, Menu, RefreshCw, Shield, Upload } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { useState } from 'react';
 import { adminLogout } from '@/actions/admin/logout';
@@ -12,7 +11,6 @@ import {
   adminUpdateOwnPassword,
   adminUploadAvatar,
 } from '@/actions/admin/user-actions';
-import { validatePasswordLength } from '@/lib/auth/password-policy';
 import { Badge } from '@/components/shadcn-ui/badge';
 import { Button } from '@/components/shadcn-ui/button';
 import {
@@ -38,8 +36,10 @@ import { LanguageSwitcher } from '@/components/shared/language-switcher';
 import { Link } from '@/components/shared/link';
 import { OptimizedImage } from '@/components/shared/optimized-image';
 import { ThemeSwitcher } from '@/components/shared/theme-switcher';
+import { useLocalizedRouter } from '@/hooks/use-localized-router';
 import { useT } from '@/i18n/dictionary-provider';
 import { usePathnameWithoutLocale } from '@/i18n/use-pathname-without-locale';
+import { validatePasswordLength } from '@/lib/auth/password-policy';
 
 interface CurrentUser {
   id: string;
@@ -446,7 +446,7 @@ export default function AdminShell({
   guestbookPendingCount?: number;
 }) {
   const t = useT();
-  const router = useRouter();
+  const router = useLocalizedRouter();
   const pathname = usePathnameWithoutLocale();
 
   const [currentUser, setCurrentUser] = useState<CurrentUser>(initialUser);
@@ -484,7 +484,8 @@ export default function AdminShell({
     } catch {
       // 忽略错误
     }
-    router.push('/login');
+    sessionStorage.setItem(ADMIN_JUST_LOGGED_OUT_KEY, '1');
+    router.localizeReplace('/login');
     toast.success('已登出');
   };
 

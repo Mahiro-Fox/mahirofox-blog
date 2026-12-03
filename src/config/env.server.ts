@@ -37,10 +37,7 @@ export function requiredEnv(name: string): string {
 export function optionalEnv(name: string): string | undefined {
   const value = readEnv(name);
   if (!value) {
-    warnOnce(
-      name,
-      `[env] 未配置可选环境变量 ${name}，相关功能将不可用`
-    );
+    warnOnce(name, `[env] 未配置可选环境变量 ${name}，相关功能将不可用`);
   }
   return value;
 }

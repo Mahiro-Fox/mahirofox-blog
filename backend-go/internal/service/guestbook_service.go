@@ -22,6 +22,11 @@ func ListApprovedGuestbook(ctx context.Context, store repository.Store) ([]model
 	return store.ListGuestbook(ctx, true)
 }
 
+// CountPendingGuestbook 待审核留言数（管理后台角标用，避免拉全量列表）
+func CountPendingGuestbook(ctx context.Context, store repository.Store) (int64, error) {
+	return store.CountGuestbook(ctx, false)
+}
+
 // ListAllGuestbook 管理后台：返回全部
 func ListAllGuestbook(ctx context.Context, store repository.Store) ([]model.GuestbookEntry, error) {
 	return store.ListGuestbook(ctx, false)

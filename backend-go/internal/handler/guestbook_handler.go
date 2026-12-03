@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 
@@ -53,6 +54,19 @@ func GetPublicGuestbookHandler(store repository.Store) gin.HandlerFunc {
 			return
 		}
 		c.JSON(http.StatusOK, e)
+	}
+}
+
+// CountPendingGuestbookHandler GET /api/admin/guestbook/pending-count
+func CountPendingGuestbookHandler(store repository.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		count, err := service.CountPendingGuestbook(c.Request.Context(), store)
+		if err != nil {
+			log.Printf("count pending guestbook error: %v", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "统计留言失败"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"count": count})
 	}
 }
 

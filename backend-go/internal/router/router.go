@@ -150,6 +150,8 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB, cfg *config.Config, redisClient 
 	guestbookAdmin := api.Group("/admin/guestbook", adminOnly()...)
 	{
 		guestbookAdmin.GET("", middleware.RequirePermission(store, "guestbook:read"), handler.ListAllGuestbookHandler(store))
+		// 静态路径放在 /:id 之前，避免被参数路由吞掉
+		guestbookAdmin.GET("/pending-count", middleware.RequirePermission(store, "guestbook:read"), handler.CountPendingGuestbookHandler(store))
 		guestbookAdmin.GET("/:id", middleware.RequirePermission(store, "guestbook:read"), handler.GetGuestbookHandler(store))
 		guestbookAdmin.PUT("/:id", middleware.RequirePermission(store, "guestbook:update"), handler.UpdateGuestbookHandler(store))
 		guestbookAdmin.PATCH("/:id/approve", middleware.RequirePermission(store, "guestbook:approve"), handler.ApproveGuestbookHandler(store))

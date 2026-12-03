@@ -46,6 +46,27 @@ export async function adminGetGuestbookEntries(): Promise<
   });
 }
 
+// GET - 待审核留言数（后台角标，避免拉全量列表）
+export async function adminGetPendingGuestbookCount(): Promise<
+  ActionResponse<number>
+> {
+  return withActionPermission('guestbook:read', async (_user, ctx) => {
+    try {
+      const res = await goFetch<{ count: number }>(
+        '/api/admin/guestbook/pending-count',
+        withGoAuth(ctx)
+      );
+      return { success: true, data: res.count };
+    } catch (error) {
+      logger.error('获取待审核留言数失败', error);
+      return {
+        success: false,
+        error: getErrorMessage(error, '获取待审核留言数失败'),
+      };
+    }
+  });
+}
+
 // POST - 访客提交留言（无需登录）
 export async function submitGuestbook(input: {
   nickname: string;

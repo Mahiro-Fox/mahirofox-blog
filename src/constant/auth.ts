@@ -11,3 +11,6 @@ export const ADMIN_SESSION_COOKIE = 'admin-session';
 
 /** 前台用户会话 Cookie 名 */
 export const USER_SESSION_COOKIE = 'user-session';
+
+/** 登出后的一次性标记：登录页据此跳过 checkLogin 的额外 Go 校验 */
+export const ADMIN_JUST_LOGGED_OUT_KEY = 'admin:just-logged-out';

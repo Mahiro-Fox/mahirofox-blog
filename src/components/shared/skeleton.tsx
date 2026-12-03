@@ -38,7 +38,10 @@ interface SkeletonCardGridProps {
  *
  * 默认列数与 `page/blog/[page]`、`page/gallery/[page]`、标签详情页一致。
  */
-export function SkeletonCardGrid({ count = 6, className }: SkeletonCardGridProps) {
+export function SkeletonCardGrid({
+  count = 6,
+  className,
+}: SkeletonCardGridProps) {
   return (
     <div
       className={cn(

@@ -11,11 +11,7 @@ import type { ActionResponse } from '@/utils/action-response';
  * 页面只需提供 server actions 和表单渲染逻辑。
  */
 
-interface UseCrudConfig<
-  T,
-  CreateInput,
-  UpdateInput = Partial<CreateInput>,
-> {
+interface UseCrudConfig<T, CreateInput, UpdateInput = Partial<CreateInput>> {
   // === Server Actions ===
   /** 获取列表（必填） */
   getList: () => Promise<ActionResponse<T[]>>;
@@ -63,11 +59,7 @@ interface UseCrudConfig<
   initialData?: T[];
 }
 
-interface UseCrudReturn<
-  T,
-  CreateInput,
-  UpdateInput = Partial<CreateInput>,
-> {
+interface UseCrudReturn<T, CreateInput, UpdateInput = Partial<CreateInput>> {
   // === State ===
   items: T[];
   loading: boolean;

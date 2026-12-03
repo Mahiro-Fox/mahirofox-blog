@@ -219,52 +219,52 @@ export default function MusicClient({
                         : 'hover:bg-accent/50'
                     }`}
                   >
-                  <div className="h-12 w-12 flex-shrink-0 overflow-hidden rounded-lg">
-                    {song.cover ? (
-                      <OptimizedImage
-                        src={song.cover}
-                        alt={song.name}
-                        fill
-                        className="object-cover"
-                      />
-                    ) : (
-                      <div className="bg-muted flex h-full w-full items-center justify-center">
-                        <Music className="text-muted-foreground h-6 w-6" />
-                      </div>
-                    )}
-                  </div>
+                    <div className="h-12 w-12 flex-shrink-0 overflow-hidden rounded-lg">
+                      {song.cover ? (
+                        <OptimizedImage
+                          src={song.cover}
+                          alt={song.name}
+                          fill
+                          className="object-cover"
+                        />
+                      ) : (
+                        <div className="bg-muted flex h-full w-full items-center justify-center">
+                          <Music className="text-muted-foreground h-6 w-6" />
+                        </div>
+                      )}
+                    </div>
 
-                  <div className="min-w-0 flex-1">
-                    <h3 className="truncate font-medium">{song.name}</h3>
-                    <p className="text-muted-foreground truncate text-sm">
-                      {song.artist}
-                    </p>
-                    {invalid && (
-                      <p
-                        className="truncate text-xs text-red-600"
-                        title={invalid}
-                      >
-                        链接无效: {invalid}
+                    <div className="min-w-0 flex-1">
+                      <h3 className="truncate font-medium">{song.name}</h3>
+                      <p className="text-muted-foreground truncate text-sm">
+                        {song.artist}
                       </p>
-                    )}
-                  </div>
+                      {invalid && (
+                        <p
+                          className="truncate text-xs text-red-600"
+                          title={invalid}
+                        >
+                          链接无效: {invalid}
+                        </p>
+                      )}
+                    </div>
 
-                  <div className="flex gap-2">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => openEditDialog(song)}
-                    >
-                      <Edit className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => openDeleteDialog(song)}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  </div>
+                    <div className="flex gap-2">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => openEditDialog(song)}
+                      >
+                        <Edit className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => openDeleteDialog(song)}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
                   </div>
                 );
               })}

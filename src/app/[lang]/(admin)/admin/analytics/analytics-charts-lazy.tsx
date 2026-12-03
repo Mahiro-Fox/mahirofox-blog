@@ -22,6 +22,10 @@ function ChartsSkeleton() {
   );
 }
 
-export default function AnalyticsChartsLazy({ logs }: { logs: AnalyticsLog[] }) {
+export default function AnalyticsChartsLazy({
+  logs,
+}: {
+  logs: AnalyticsLog[];
+}) {
   return <AnalyticsCharts logs={logs} />;
 }

@@ -11,9 +11,9 @@ import { usePhotos } from '@/hooks/use-photos';
 import { cn } from '@/utils/utils';
 import { PassageControls } from './passage-controls';
 import {
+  paramsForPreset,
   PASSAGE_DEFAULTS,
   PASSAGE_PRESETS,
-  paramsForPreset,
   type PassageLabels,
   type PassageParams,
   type PassagePresetId,

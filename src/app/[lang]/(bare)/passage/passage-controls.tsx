@@ -94,14 +94,14 @@ export function PassageControls({
         side="right"
         // 遮罩压得很淡：调参数时还要看得见隧道本身
         overlayClassName="bg-black/20 backdrop-blur-[1px]"
-        className="w-full gap-0 border-border p-0 sm:max-w-[368px]"
+        className="border-border w-full gap-0 p-0 sm:max-w-[368px]"
       >
-        <SheetHeader className="gap-1.5 border-b border-border px-5 py-4 pr-12">
-          <SheetTitle className="flex items-center gap-2 text-sm font-medium text-foreground">
-            <SlidersHorizontal className="size-3.5 text-muted-foreground" />
+        <SheetHeader className="border-border gap-1.5 border-b px-5 py-4 pr-12">
+          <SheetTitle className="text-foreground flex items-center gap-2 text-sm font-medium">
+            <SlidersHorizontal className="text-muted-foreground size-3.5" />
             {labels.title}
           </SheetTitle>
-          <SheetDescription className="text-xs leading-relaxed text-muted-foreground">
+          <SheetDescription className="text-muted-foreground text-xs leading-relaxed">
             {labels.description}
           </SheetDescription>
         </SheetHeader>
@@ -127,7 +127,7 @@ export function PassageControls({
                   >
                     <span
                       aria-hidden
-                      className="size-6 shrink-0 rounded-md ring-1 ring-border"
+                      className="ring-border size-6 shrink-0 rounded-md ring-1"
                       style={{
                         background: `linear-gradient(135deg, ${item.colors[0]}, ${item.colors[1]})`,
                       }}
@@ -177,7 +177,7 @@ export function PassageControls({
 
           <Section
             title={labels.parameters}
-            className="mt-5 border-t border-border pt-5"
+            className="border-border mt-5 border-t pt-5"
           >
             <div className="flex flex-col gap-4">
               {SLIDERS.map((spec) => (
@@ -194,13 +194,13 @@ export function PassageControls({
             </div>
           </Section>
 
-          <div className="mt-5 flex flex-col gap-1 border-t border-border pt-3">
+          <div className="border-border mt-5 flex flex-col gap-1 border-t pt-3">
             {TOGGLES.map((key) => (
               <div
                 key={key}
                 className="flex items-center justify-between gap-4 py-1.5"
               >
-                <span className="text-[13px] text-foreground">
+                <span className="text-foreground text-[13px]">
                   {labels[key]}
                 </span>
                 <Switch
@@ -215,11 +215,11 @@ export function PassageControls({
           </div>
         </div>
 
-        <div className="border-t border-border px-5 py-3">
+        <div className="border-border border-t px-5 py-3">
           <button
             type="button"
             onClick={onReset}
-            className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-xs text-foreground transition-colors hover:border-foreground/20 hover:bg-accent"
+            className="border-border text-foreground hover:border-foreground/20 hover:bg-accent inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs transition-colors"
           >
             <RotateCcw className="size-3.5" />
             {labels.reset}
@@ -244,11 +244,11 @@ function Section({
   return (
     <section className={className}>
       <div className="mb-2 flex items-baseline justify-between gap-3">
-        <h3 className="text-[11px] font-medium tracking-[0.12em] text-muted-foreground uppercase">
+        <h3 className="text-muted-foreground text-[11px] font-medium tracking-[0.12em] uppercase">
           {title}
         </h3>
         {hint ? (
-          <span className="text-[10px] text-muted-foreground/60">{hint}</span>
+          <span className="text-muted-foreground/60 text-[10px]">{hint}</span>
         ) : null}
       </div>
       {children}
@@ -270,8 +270,8 @@ function SliderRow({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-baseline justify-between gap-3">
-        <span className="text-[13px] text-foreground">{label}</span>
-        <span className="text-[11px] text-muted-foreground tabular-nums">
+        <span className="text-foreground text-[13px]">{label}</span>
+        <span className="text-muted-foreground text-[11px] tabular-nums">
           {format(value)}
           {spec.unit ?? ''}
         </span>
@@ -299,12 +299,12 @@ function ColorRow({
 }) {
   return (
     <div className="flex items-center justify-between gap-4">
-      <span className="text-[13px] text-foreground">{label}</span>
+      <span className="text-foreground text-[13px]">{label}</span>
       <div className="flex items-center gap-2">
-        <span className="text-[11px] text-muted-foreground uppercase tabular-nums">
+        <span className="text-muted-foreground text-[11px] uppercase tabular-nums">
           {value}
         </span>
-        <span className="relative size-7 overflow-hidden rounded-md ring-1 ring-border">
+        <span className="ring-border relative size-7 overflow-hidden rounded-md ring-1">
           <span
             aria-hidden
             className="absolute inset-0"
@@ -346,7 +346,7 @@ function Switch({
     >
       <span
         className={cn(
-          'block size-4 rounded-full bg-background shadow-sm ring-1 ring-foreground/10 transition-transform duration-200',
+          'bg-background ring-foreground/10 block size-4 rounded-full shadow-sm ring-1 transition-transform duration-200',
           checked ? 'translate-x-4' : 'translate-x-0'
         )}
       />

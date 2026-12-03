@@ -5,8 +5,8 @@ import { useRouteLoading } from '@/context/route-loading-provider';
 import NextLink, { useLinkStatus } from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useId, type ComponentProps, type MouseEvent } from 'react';
-import { i18nConfig } from '@/i18n/i18n.config';
 import { useLocale } from '@/i18n/use-locale';
+import { localizeHref } from '@/i18n/utils';
 
 type LinkProps = ComponentProps<typeof NextLink>;
 
@@ -28,17 +28,6 @@ function LinkStatusBridge() {
   }, [pending, begin, end, id]);
 
   return null;
-}
-
-function localizeHref(href: string, locale: string): string {
-  // 只处理站内绝对路径，外链、锚点、mailto 等原样返回
-  if (!href.startsWith('/') || href.startsWith('//')) return href;
-
-  // 默认语言不加前缀（因为 middleware 是 rewrite，不需要显式前缀）
-  if (locale === i18nConfig.defaultLang) return href;
-
-  // 非默认语言，拼上前缀（避免 /zh/zh 这种重复拼接）
-  return `/${locale}${href === '/' ? '' : href}`;
 }
 
 /** 去掉末尾斜杠，便于比较路径是否相同 */

@@ -7,9 +7,7 @@ export const fetchOpenRouterFreeModels = async () => {
       data?: { models?: { name?: string; slug?: string }[] };
     };
     return (data.data?.models ?? []).flatMap((model) =>
-      model.name && model.slug
-        ? [{ label: model.name, value: model.slug }]
-        : []
+      model.name && model.slug ? [{ label: model.name, value: model.slug }] : []
     );
   } catch (err) {
     console.log(err);

@@ -30,7 +30,7 @@ export default function VideosLoading() {
       </aside>
 
       <div className="min-w-0 flex-1">
-        <div className="grid auto-rows-[72px] grid-flow-dense grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        <div className="grid grid-flow-dense auto-rows-[72px] grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           {Array.from({ length: 12 }).map((_, index) => (
             <Skeleton
               key={index}

@@ -12,7 +12,6 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useState } from 'react';
-import { validatePasswordLength } from '@/lib/auth/password-policy';
 import {
   adminCreateFrontUser,
   adminDeleteFrontUser,
@@ -44,6 +43,7 @@ import {
 } from '@/components/shadcn-ui/dialog';
 import { Input } from '@/components/shadcn-ui/input';
 import { Label } from '@/components/shadcn-ui/label';
+import { validatePasswordLength } from '@/lib/auth/password-policy';
 import { formatDate } from '@/utils/utils';
 
 interface CurrentUser {

@@ -103,9 +103,7 @@ function normalizeSong(value: unknown): TransferSong | null {
     name,
     artist: String(v?.artist || ''),
     album: String(v?.album || ''),
-    duration: Number.isFinite(Number(v?.duration))
-      ? Number(v.duration)
-      : 0,
+    duration: Number.isFinite(Number(v?.duration)) ? Number(v.duration) : 0,
     fee: Number.isFinite(Number(v?.fee)) ? Number(v.fee) : 0,
   };
 }
@@ -154,8 +152,12 @@ function normalizeActiveCustomThemeId(
 function normalizeTriggerSettings(value: unknown): StoredTriggerSettings {
   const v = value as Record<string, unknown>;
   return {
-    Pulse: normalizeTriggerConfig(v?.Pulse as Parameters<typeof normalizeTriggerConfig>[0]),
-    Meteor: normalizeTriggerConfig(v?.Meteor as Parameters<typeof normalizeTriggerConfig>[0]),
+    Pulse: normalizeTriggerConfig(
+      v?.Pulse as Parameters<typeof normalizeTriggerConfig>[0]
+    ),
+    Meteor: normalizeTriggerConfig(
+      v?.Meteor as Parameters<typeof normalizeTriggerConfig>[0]
+    ),
   };
 }
 
@@ -178,7 +180,9 @@ export function normalizePresetTransferPackage(
       ? data.customThemes
       : [defaultCustomThemeSettings];
   const customThemes = customThemesRaw.map((preset) =>
-    normalizeCustomThemeSettings(preset as Parameters<typeof normalizeCustomThemeSettings>[0])
+    normalizeCustomThemeSettings(
+      preset as Parameters<typeof normalizeCustomThemeSettings>[0]
+    )
   );
   const activeCustomThemeId = normalizeActiveCustomThemeId(
     data.activeCustomThemeId,
@@ -196,7 +200,9 @@ export function normalizePresetTransferPackage(
     data: {
       playlists: normalizeTransferPlaylists(data.playlists),
       triggerSettings: normalizeTriggerSettings(data.triggerSettings),
-      groundEqSettings: normalizeGroundEqSettings(data.groundEqSettings as Parameters<typeof normalizeGroundEqSettings>[0]),
+      groundEqSettings: normalizeGroundEqSettings(
+        data.groundEqSettings as Parameters<typeof normalizeGroundEqSettings>[0]
+      ),
       customThemes,
       activeCustomThemeId,
       activeThemeId: normalizeActiveThemeId(data.activeThemeId),
@@ -207,10 +213,14 @@ export function normalizePresetTransferPackage(
     },
   };
 
-  const cookie = normalizeNeteaseCookie(data.neteaseCookie as string | null | undefined);
+  const cookie = normalizeNeteaseCookie(
+    data.neteaseCookie as string | null | undefined
+  );
   if (cookie) normalized.data.neteaseCookie = cookie;
 
-  const qqCookie = normalizeQQCookie(data.qqCookie as string | null | undefined);
+  const qqCookie = normalizeQQCookie(
+    data.qqCookie as string | null | undefined
+  );
   if (qqCookie) normalized.data.qqCookie = qqCookie;
 
   if (data.displaySettings) {
@@ -230,9 +240,11 @@ export function createPresetTransferPackage(
 ): PresetTransferPackage {
   const customThemes = (
     readJsonStorage(CUSTOM_THEME_STORAGE_KEY) as unknown[] | undefined
-  )?.map((preset) => normalizeCustomThemeSettings(preset as Parameters<typeof normalizeCustomThemeSettings>[0])) || [
-    defaultCustomThemeSettings,
-  ];
+  )?.map((preset) =>
+    normalizeCustomThemeSettings(
+      preset as Parameters<typeof normalizeCustomThemeSettings>[0]
+    )
+  ) || [defaultCustomThemeSettings];
   const activeCustomThemeId = normalizeActiveCustomThemeId(
     typeof window === 'undefined'
       ? ''

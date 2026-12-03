@@ -22,9 +22,7 @@ export default function GuestbookLoading() {
             <Skeleton className="h-3 w-14" />
           </div>
           <SkeletonLines count={index % 2 === 0 ? 3 : 4} />
-          {index % 3 === 0 && (
-            <Skeleton className="mt-4 h-16 w-full rounded" />
-          )}
+          {index % 3 === 0 && <Skeleton className="mt-4 h-16 w-full rounded" />}
         </div>
       ))}
     </div>

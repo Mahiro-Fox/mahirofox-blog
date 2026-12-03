@@ -26,7 +26,9 @@ export default function VerificationCodeEmail({
     <Html lang="zh-CN">
       <Head />
       {/* 收件箱列表里的预览文字，避免客户端自动抓正文 */}
-      <Preview>你的 {siteName} 邮箱验证码是 {code}</Preview>
+      <Preview>
+        你的 {siteName} 邮箱验证码是 {code}
+      </Preview>
       <Body style={main}>
         <Container style={container}>
           <Heading style={heading}>邮箱验证码</Heading>
@@ -40,7 +42,8 @@ export default function VerificationCodeEmail({
           </Section>
 
           <Text style={tip}>
-            验证码 {expiresMinutes} 分钟内有效，请勿泄露给他人。如非本人操作，请忽略本邮件。
+            验证码 {expiresMinutes}{' '}
+            分钟内有效，请勿泄露给他人。如非本人操作，请忽略本邮件。
           </Text>
 
           <Hr style={hr} />

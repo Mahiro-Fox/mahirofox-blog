@@ -7,7 +7,7 @@ import { Skeleton, SkeletonCardGrid } from '@/components/shared/skeleton';
  */
 export function TagDetailSkeleton() {
   return (
-    <div className="flex animate-pulse flex-1 flex-col">
+    <div className="flex flex-1 animate-pulse flex-col">
       {/* 面包屑（桌面端才显示） */}
       <div className="container-wrapper">
         <div className="container">

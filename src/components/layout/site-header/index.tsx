@@ -2,7 +2,6 @@
 
 import { groupedNavRoutes, siteConfig } from '@/config';
 import { ChevronDown, LogOut, Menu, Settings, User } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { useEffect, useState } from 'react';
 import { userLogout } from '@/actions/app/user-auth';
@@ -30,6 +29,7 @@ import { LanguageSwitcher } from '@/components/shared/language-switcher';
 import { Link } from '@/components/shared/link';
 import { SiteLogo } from '@/components/shared/site-logo';
 import { ThemeSwitcher } from '@/components/shared/theme-switcher';
+import { useLocalizedRouter } from '@/hooks/use-localized-router';
 import { useT } from '@/i18n/dictionary-provider';
 import { usePathnameWithoutLocale } from '@/i18n/use-pathname-without-locale';
 import { trackEvent } from '@/utils/tracker';
@@ -64,7 +64,7 @@ const SCROLL_THRESHOLD = 12;
 export function SiteHeader({ initialUserAuth = null }: SiteHeaderProps) {
   const t = useT();
   const pathname = usePathnameWithoutLocale();
-  const router = useRouter();
+  const router = useLocalizedRouter();
   const authModal = useAuthModal();
   const [scrolled, setScrolled] = useState(false);
   const [currentUser, setCurrentUser] = useState<SiteHeaderUser | null>(
@@ -130,7 +130,7 @@ export function SiteHeader({ initialUserAuth = null }: SiteHeaderProps) {
     if (authModal) {
       authModal.openAuthModal();
     } else {
-      router.push('/signin');
+      router.localizePush('/signin');
     }
   };
 

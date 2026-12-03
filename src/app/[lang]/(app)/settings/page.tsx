@@ -1,4 +1,5 @@
 import { redirect } from 'next/navigation';
+import { localizePath } from '@/i18n/utils';
 import { getCurrentUser, getUserAccountViaGo } from '@/lib/auth/user-auth';
 import { isGoogleOAuthEnabled } from '@/lib/integrations/google-oauth';
 import { AccountSettings } from './account-settings';
@@ -17,7 +18,9 @@ export default async function SettingsPage({
 }: SettingsPageProps) {
   const { lang } = await params;
   const query = await searchParams;
-  const signinPath = `/${lang}/signin?redirect=${encodeURIComponent(`/${lang}/settings`)}`;
+  const signinPath = `${localizePath('/signin', lang)}?redirect=${encodeURIComponent(
+    localizePath('/settings', lang)
+  )}`;
 
   const user = await getCurrentUser();
   if (!user) redirect(signinPath);

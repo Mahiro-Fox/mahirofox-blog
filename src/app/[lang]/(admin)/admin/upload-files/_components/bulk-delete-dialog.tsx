@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/shadcn-ui/button';
 import {
   Dialog,
@@ -52,13 +52,15 @@ export function BulkDeleteDialog({
             即将永久删除{folderLabel}
             {folderLabel && fileLabel ? '和' : ''}
             {fileLabel}
-            {folderCount > 0 && '（文件夹内的所有内容将一并删除）'}，此操作无法撤销。
+            {folderCount > 0 && '（文件夹内的所有内容将一并删除）'}
+            ，此操作无法撤销。
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-2 py-4">
           <p className="text-muted-foreground text-sm">
-            请输入 <code className="bg-muted rounded px-1 py-0.5">{CONFIRM_TEXT}</code>{' '}
+            请输入{' '}
+            <code className="bg-muted rounded px-1 py-0.5">{CONFIRM_TEXT}</code>{' '}
             以确认删除：
           </p>
           <Input

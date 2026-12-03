@@ -1,5 +1,6 @@
 'use client';
 
+import { DEFAULT_MOVIE_LIST_LIMIT } from '@/config';
 import { ChevronLeft, ChevronRight, Play, Search } from 'lucide-react';
 import Image from 'next/image';
 import { useSearchParams } from 'next/navigation';
@@ -16,7 +17,6 @@ import {
   SelectValue,
 } from '@/components/shadcn-ui/select';
 import { Link } from '@/components/shared/link';
-import { DEFAULT_MOVIE_LIST_LIMIT } from '@/config';
 import { useT } from '@/i18n/dictionary-provider';
 import { cn } from '@/utils/utils';
 import { MoviesGridSkeleton, MoviesSkeleton } from './movies-skeleton';

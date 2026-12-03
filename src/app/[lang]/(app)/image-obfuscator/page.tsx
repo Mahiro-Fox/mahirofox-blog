@@ -1,4 +1,4 @@
-import ImageObfuscatorClient from "./image-obfuscator-client";
+import ImageObfuscatorClient from './image-obfuscator-client';
 
 interface ImageObfuscatorPageProps {
   searchParams: Promise<{ url?: string | string[] }>;
@@ -9,7 +9,7 @@ export default async function ImageObfuscatorPage({
 }: ImageObfuscatorPageProps) {
   const { url } = await searchParams;
   const initialUrls = (Array.isArray(url) ? url : url ? [url] : []).filter(
-    Boolean,
+    Boolean
   );
 
   return <ImageObfuscatorClient initialUrls={initialUrls} />;

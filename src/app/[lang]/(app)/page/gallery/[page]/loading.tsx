@@ -7,7 +7,7 @@ import { Skeleton, SkeletonCardGrid } from '@/components/shared/skeleton';
  */
 export default function GalleryListLoading() {
   return (
-    <div className="flex animate-pulse flex-1 flex-col">
+    <div className="flex flex-1 animate-pulse flex-col">
       <div className="container-wrapper">
         <div className="container flex flex-col gap-1">
           <section className="container border-b py-6">

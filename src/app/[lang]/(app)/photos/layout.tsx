@@ -1,5 +1,5 @@
-import { ReactNode } from 'react';
 import { ArrowRight } from 'lucide-react';
+import { ReactNode } from 'react';
 import { Link } from '@/components/shared/link';
 import { getDictionary } from '@/i18n/dictionary';
 import { DictionaryProvider } from '@/i18n/dictionary-provider';
