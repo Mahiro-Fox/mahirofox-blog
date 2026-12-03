@@ -1,5 +1,6 @@
 'use server';
 
+import { validatePasswordLength } from '@/lib/auth/password-policy';
 import { accountStore } from '@/store/account-store';
 import {
   withActionPermission,
@@ -44,8 +45,15 @@ export async function adminCreateFrontUser(input: {
       if (!input.username?.trim() || !input.password) {
         return { success: false, error: '用户名和密码不能为空' };
       }
-      if (input.password.length < 6) {
-        return { success: false, error: '密码长度不能少于 6 位' };
+      const passwordError = validatePasswordLength(input.password);
+      if (passwordError) {
+        return {
+          success: false,
+          error:
+            passwordError === 'PASSWORD_TOO_SHORT'
+              ? '密码长度不能少于 8 位'
+              : '密码长度不能超过 72 字节',
+        };
       }
 
       try {
@@ -140,8 +148,15 @@ export async function adminUpdateFrontUserPassword(input: {
       if (!input.password) {
         return { success: false, error: '请提供新密码' };
       }
-      if (input.password.length < 6) {
-        return { success: false, error: '密码长度不能少于 6 位' };
+      const passwordError = validatePasswordLength(input.password);
+      if (passwordError) {
+        return {
+          success: false,
+          error:
+            passwordError === 'PASSWORD_TOO_SHORT'
+              ? '密码长度不能少于 8 位'
+              : '密码长度不能超过 72 字节',
+        };
       }
 
       const ok = await accountStore.updatePassword(

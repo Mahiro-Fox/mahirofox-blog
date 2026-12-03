@@ -36,7 +36,9 @@ func respondAccountError(c *gin.Context, err error) {
 	case errors.Is(err, service.ErrGoogleIdentityInvalid):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Google 身份信息不完整", "code": "GOOGLE_IDENTITY_INVALID"})
 	case errors.Is(err, service.ErrPasswordTooShort):
-		c.JSON(http.StatusBadRequest, gin.H{"error": "密码长度不能少于 6 位", "code": "PASSWORD_TOO_SHORT"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "密码长度不能少于 8 位", "code": "PASSWORD_TOO_SHORT"})
+	case errors.Is(err, service.ErrPasswordTooLong):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "密码长度不能超过 72 字节", "code": "PASSWORD_TOO_LONG"})
 	case errors.Is(err, service.ErrInvalidAccountInput):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "输入内容不合法", "code": "INVALID_ACCOUNT_INPUT"})
 	default:

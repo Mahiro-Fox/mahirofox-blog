@@ -91,7 +91,8 @@ export const verifyAuth = cache(verifyAuthUncached);
  */
 export async function adminLoginViaGo(
   username: string,
-  password: string
+  password: string,
+  clientIp?: string
 ): Promise<
   | {
       success: true;
@@ -114,6 +115,8 @@ export async function adminLoginViaGo(
       method: 'POST',
       body: JSON.stringify({ username, password }),
       parseJson: true,
+      // 透传真实客户端 IP，避免 Go 侧限流把所有请求算到 Next 容器同一个 IP 上
+      headers: clientIp ? { 'X-Forwarded-For': clientIp } : undefined,
     });
     const cookieStore = await cookies();
     setCookie(cookieStore, ADMIN_SESSION_COOKIE, res.token, res.expiresIn);

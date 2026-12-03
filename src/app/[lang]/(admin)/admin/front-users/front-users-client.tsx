@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useState } from 'react';
+import { validatePasswordLength } from '@/lib/auth/password-policy';
 import {
   adminCreateFrontUser,
   adminDeleteFrontUser,
@@ -262,7 +263,7 @@ function CreateAccountDialog({
               type="password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="至少 6 位"
+              placeholder="至少 8 位"
               required
               autoComplete="new-password"
             />
@@ -416,7 +417,7 @@ function EditPasswordDialog({
               type="password"
               value={editPassword}
               onChange={(e) => setEditPassword(e.target.value)}
-              placeholder="至少 6 位"
+              placeholder="至少 8 位"
               required
               disabled={isOAuth}
               autoComplete="new-password"
@@ -637,8 +638,13 @@ export default function FrontUsersClient({
       toast.error('两次输入的密码不一致');
       return;
     }
-    if (editPassword.length < 6) {
-      toast.error('密码长度不能少于 6 位');
+    const passwordError = validatePasswordLength(editPassword);
+    if (passwordError) {
+      toast.error(
+        passwordError === 'PASSWORD_TOO_SHORT'
+          ? '密码长度不能少于 8 位'
+          : '密码长度不能超过 72 字节'
+      );
       return;
     }
 

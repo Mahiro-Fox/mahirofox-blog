@@ -71,6 +71,7 @@ const ERROR_KEYS: Record<string, string> = {
   USERNAME_TOO_SHORT: 'auth.err_username_short',
   USERNAME_TAKEN: 'auth.err_username_taken',
   PASSWORD_TOO_SHORT: 'auth.err_password_short',
+  PASSWORD_TOO_LONG: 'auth.err_password_long',
   EMAIL_TAKEN: 'auth.err_email_taken',
   REGISTER_FAILED: 'auth.err_register_failed',
   VERIFY_FAILED: 'auth.err_verify_failed',

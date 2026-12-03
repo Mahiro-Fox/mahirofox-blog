@@ -18,6 +18,7 @@ import {
 import { Input } from '@/components/shadcn-ui/input';
 import { Label } from '@/components/shadcn-ui/label';
 import { useT } from '@/i18n/dictionary-provider';
+import { validatePasswordLength } from '@/lib/auth/password-policy';
 import type { UserAccountInfo } from '@/lib/auth/user-auth';
 import { trackEvent } from '@/utils/tracker';
 
@@ -56,8 +57,15 @@ export function AccountSettings({
   const handleSavePassword = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setPasswordError('');
-    if (newPassword.length < 6) {
-      setPasswordError(t('settings.err_password_short'));
+    const passwordError = validatePasswordLength(newPassword);
+    if (passwordError) {
+      setPasswordError(
+        t(
+          passwordError === 'PASSWORD_TOO_SHORT'
+            ? 'settings.err_password_short'
+            : 'settings.err_password_long'
+        )
+      );
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -72,6 +80,8 @@ export function AccountSettings({
           setPasswordError(t('settings.err_current_password'));
         } else if (res.error === 'PASSWORD_TOO_SHORT') {
           setPasswordError(t('settings.err_password_short'));
+        } else if (res.error === 'PASSWORD_TOO_LONG') {
+          setPasswordError(t('settings.err_password_long'));
         } else if (res.error === 'LOGIN_REQUIRED') {
           setPasswordError(t('settings.err_login_required'));
         } else {

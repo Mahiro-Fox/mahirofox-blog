@@ -139,10 +139,16 @@ export const verifyUserAuth = cache(async () => {
 
 // —— 给 actions/user-auth.ts 调用的内部辅助 ——
 
-export async function userLoginViaGo(username: string, password: string) {
+export async function userLoginViaGo(
+  username: string,
+  password: string,
+  clientIp?: string
+) {
   const res = await goFetch<UserLoginResponse>('/api/user/auth/login', {
     method: 'POST',
     body: JSON.stringify({ username, password }),
+    // 透传真实客户端 IP，避免 Go 侧限流把所有请求算到 Next 容器同一个 IP 上
+    headers: clientIp ? { 'X-Forwarded-For': clientIp } : undefined,
   });
   const cookieStore = await cookies();
   setCookie(cookieStore, USER_SESSION_COOKIE, res.token, res.expiresIn);

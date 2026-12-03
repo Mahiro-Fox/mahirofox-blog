@@ -44,10 +44,9 @@ export async function login(
     }
 
     // 速率限制仍在 Next 层做：因为它需要把 resetTime 返回给前端 toast
+    const ip = await clientIp();
     const rateLimit = await loginRateLimiter.check(`login:${username}`);
-    const ipLimit = await loginRateLimiter.check(
-      `login-ip:${await clientIp()}`
-    );
+    const ipLimit = await loginRateLimiter.check(`login-ip:${ip}`);
     if (!rateLimit.success || !ipLimit.success) {
       return {
         success: false,
@@ -56,7 +55,7 @@ export async function login(
       };
     }
 
-    const result = await adminLoginViaGo(username, password);
+    const result = await adminLoginViaGo(username, password, ip);
     if (!result.success) {
       // 防止时序攻击：失败小延迟
       await new Promise((resolve) =>

@@ -44,8 +44,8 @@ func CreateAccount(ctx context.Context, store repository.Store, input model.Acco
 	if email == "" {
 		return nil, fmt.Errorf("%w: 邮箱不能为空", ErrInvalidAccountInput)
 	}
-	if len(input.Password) < 6 {
-		return nil, fmt.Errorf("%w: 密码长度不能少于 6 位", ErrPasswordTooShort)
+	if err := validatePassword(input.Password); err != nil {
+		return nil, err
 	}
 
 	// 用户名唯一性检查
@@ -81,25 +81,6 @@ func CreateAccount(ctx context.Context, store repository.Store, input model.Acco
 		return nil, err
 	}
 	return &a, nil
-}
-
-// VerifyAccount 校验用户名密码（登录用）
-func VerifyAccount(ctx context.Context, store repository.Store, input model.AccountLoginInput) (*model.Account, error) {
-	a, err := store.GetAccountByUsername(ctx, input.Username)
-	if err != nil {
-		if errors.Is(err, repository.ErrAccountNotFound) {
-			return nil, fmt.Errorf("%w", ErrInvalidCredentials)
-		}
-		return nil, err
-	}
-	// 兼容弃用的 Google 账户：password_hash 为空时直接失败
-	if a.PasswordHash == "" {
-		return nil, fmt.Errorf("%w", ErrInvalidCredentials)
-	}
-	if err := bcrypt.CompareHashAndPassword([]byte(a.PasswordHash), []byte(input.Password)); err != nil {
-		return nil, fmt.Errorf("%w", ErrInvalidCredentials)
-	}
-	return a, nil
 }
 
 // UpdateAccount 更新前台账户基本信息（用户名 / email）
@@ -162,8 +143,8 @@ func UpdateAccount(ctx context.Context, store repository.Store, id string, input
 
 // UpdateAccountPassword 更新前台账户密码
 func UpdateAccountPassword(ctx context.Context, store repository.Store, id, newPassword string) error {
-	if len(newPassword) < 6 {
-		return fmt.Errorf("%w: 密码长度不能少于 6 位", ErrPasswordTooShort)
+	if err := validatePassword(newPassword); err != nil {
+		return err
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
 	if err != nil {
@@ -196,8 +177,8 @@ func GetAccountSecurity(ctx context.Context, store repository.Store, accountID s
 // - 已设置密码：必须校验当前密码，防止会话被盗后直接改密
 // - 未设置密码（Google 登录创建）：凭有效登录态直接设置，完成两种登录方式打通
 func SetAccountPassword(ctx context.Context, store repository.Store, accountID, currentPassword, newPassword string) error {
-	if len(newPassword) < 6 {
-		return fmt.Errorf("%w: 密码长度不能少于 6 位", ErrPasswordTooShort)
+	if err := validatePassword(newPassword); err != nil {
+		return err
 	}
 	a, err := store.GetAccountByID(ctx, accountID)
 	if err != nil {
@@ -221,8 +202,8 @@ func SetAccountPassword(ctx context.Context, store repository.Store, accountID, 
 // ResetAccountPasswordByEmail 邮箱验证码校验通过后重置密码（由 Next 内部调用）。
 // 重置成功后清理该账户全部会话，强制各端重新登录。
 func ResetAccountPasswordByEmail(ctx context.Context, store repository.Store, email, newPassword string) error {
-	if len(newPassword) < 6 {
-		return fmt.Errorf("%w: 密码长度不能少于 6 位", ErrPasswordTooShort)
+	if err := validatePassword(newPassword); err != nil {
+		return err
 	}
 	a, err := store.GetAccountByEmail(ctx, email)
 	if err != nil {

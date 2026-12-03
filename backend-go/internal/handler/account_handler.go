@@ -23,7 +23,9 @@ func respondAccountWriteError(c *gin.Context, err error) {
 	case errors.Is(err, repository.ErrAccountEmailTaken):
 		c.JSON(http.StatusConflict, gin.H{"error": "邮箱已被占用"})
 	case errors.Is(err, service.ErrPasswordTooShort):
-		c.JSON(http.StatusBadRequest, gin.H{"error": "密码长度不能少于 6 位"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "密码长度不能少于 8 位"})
+	case errors.Is(err, service.ErrPasswordTooLong):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "密码长度不能超过 72 字节"})
 	case errors.Is(err, service.ErrInvalidAccountInput):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "输入内容不合法"})
 	default:
@@ -129,37 +131,6 @@ func CreateAccountHandler(store repository.Store) gin.HandlerFunc {
 		}
 		// 注册接口对外仍返回不含密码哈希的精简 DTO
 		c.JSON(http.StatusCreated, model.PublicAccountDTO{
-			ID:        a.ID,
-			Username:  a.Username,
-			Email:     a.Email,
-			Provider:  a.Provider,
-			CreatedAt: a.CreatedAt,
-		})
-	}
-}
-
-// LoginAccountHandler POST /api/accounts/login
-// 前台登录（不需要 X-Internal-Secret）。保留用于向后兼容；新端点 login-with-session 由 UserAuthHandler 提供。
-func LoginAccountHandler(store repository.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var input model.AccountLoginInput
-		if err := c.ShouldBindJSON(&input); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数无效"})
-			return
-		}
-		a, err := service.VerifyAccount(c.Request.Context(), store, input)
-		if err != nil {
-			if errors.Is(err, service.ErrInvalidCredentials) {
-				// 凭据错误：统一 401 固定文案，不透出内部细节
-				c.JSON(http.StatusUnauthorized, gin.H{"error": "用户名或密码错误"})
-				return
-			}
-			// 其余视为服务端内部错误：只进日志，对外返回通用文案
-			log.Printf("account login internal error: %v", err)
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "登录失败，请稍后重试"})
-			return
-		}
-		c.JSON(http.StatusOK, model.PublicAccountDTO{
 			ID:        a.ID,
 			Username:  a.Username,
 			Email:     a.Email,

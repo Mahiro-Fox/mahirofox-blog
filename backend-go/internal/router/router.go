@@ -50,21 +50,27 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB, cfg *config.Config, redisClient 
 		return []gin.HandlerFunc{
 			middleware.RequireInternalSecret(internalSecret),
 			middleware.RequireSession(store, cfg.JWTSecret, cfg.AdminIssuer),
+			// 初始密码未修改前只允许走 /admin/auth/password 改密，其余管理接口一律拒绝
+			middleware.RequirePasswordChanged(),
 			// 写操作审计：置于会话解析之后，才能拿到操作人身份
 			middleware.OperationLogger(store),
 		}
 	}
 
-	// —— Auth：后台管理员 ——（登录/鉴权/登出都是公开入口；真正的权限通过 JWT+verify 判定）
-	adminAuth := api.Group("/admin/auth")
+	// —— Auth：后台管理员 ——
+	// 登录/校验/登出同样要求内部密钥：Go /api 由 nginx 对外暴露，
+	// 不加则该入口可绕过 Next 侧的 Turnstile 与用户名维度限流。
+	adminAuth := api.Group("/admin/auth", middleware.RequireInternalSecret(internalSecret))
 	{
 		adminAuth.POST("/login", loginLimit, middleware.AllowAnonymous(), handler.AdminLoginHandler(store, cfg))
 		adminAuth.POST("/verify", middleware.AllowAnonymous(), handler.AdminVerifyHandler(store, cfg))
 		adminAuth.POST("/logout", middleware.AllowAnonymous(), handler.AdminLogoutHandler(store, cfg))
+		// 自助改密：只要求会话，不要求已改过初始密码（这正是强制改密的出口）
+		adminAuth.PUT("/password", middleware.RequireSession(store, cfg.JWTSecret, cfg.AdminIssuer), handler.ChangeOwnAdminPasswordHandler(store))
 	}
 
-	// —— Auth：前台访客 ——
-	userAuth := api.Group("/user/auth")
+	// —— Auth：前台访客 ——（同样要求内部密钥）
+	userAuth := api.Group("/user/auth", middleware.RequireInternalSecret(internalSecret))
 	{
 		userAuth.POST("/login", loginLimit, middleware.AllowAnonymous(), handler.UserLoginHandler(store, cfg))
 		userAuth.POST("/verify", middleware.AllowAnonymous(), handler.UserVerifyHandler(store, cfg))
@@ -167,8 +173,8 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB, cfg *config.Config, redisClient 
 	// accounts 路由（前台登录/公开资料）
 	accounts := api.Group("/accounts")
 	{
-		accounts.POST("/login", loginLimit, middleware.AllowAnonymous(), handler.LoginAccountHandler(store))
-		accounts.GET("/exists", emailCheckLimit, middleware.AllowAnonymous(), handler.CheckAccountEmailExistsHandler(store))
+		// 存在性探测会返回邮箱是否注册，只允许 Next 内部调用，避免被直接枚举
+		accounts.GET("/exists", middleware.RequireInternalSecret(internalSecret), emailCheckLimit, middleware.AllowAnonymous(), handler.CheckAccountEmailExistsHandler(store))
 		accounts.GET("/:id", middleware.AllowAnonymous(), handler.GetPublicAccountHandler(store))
 	}
 	// 注册必须经 Next 校验邮箱验证码后转发（X-Internal-Secret），防止绕过验证直接建号。
@@ -188,10 +194,6 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB, cfg *config.Config, redisClient 
 	}
 
 	// admin-users 路由
-	usersLogin := api.Group("/admin/users")
-	{
-		usersLogin.POST("/login", loginLimit, middleware.AllowAnonymous(), handler.LoginAdminUserHandler(store))
-	}
 	usersAdmin := api.Group("/admin/users", adminOnly()...)
 	{
 		usersAdmin.GET("", middleware.RequirePermission(store, "users:read"), handler.ListAdminUsersHandler(store))
@@ -210,8 +212,8 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB, cfg *config.Config, redisClient 
 	{
 		rolePerms.GET("", middleware.AllowAnonymous(), handler.ListRolePermissionsHandler(store))
 		rolePerms.GET("/:role", middleware.AllowAnonymous(), handler.GetRolePermissionsHandler(store))
-		rolePerms.PUT("", middleware.RequireSession(store, cfg.JWTSecret, cfg.AdminIssuer), middleware.OperationLogger(store), middleware.RequirePermission(store, "users:updateRole"), handler.UpdateRolePermissionsHandler(store))
-		rolePerms.DELETE("/:role", middleware.RequireSession(store, cfg.JWTSecret, cfg.AdminIssuer), middleware.OperationLogger(store), middleware.RequirePermission(store, "users:updateRole"), handler.DeleteRolePermissionsHandler(store))
+		rolePerms.PUT("", middleware.RequireSession(store, cfg.JWTSecret, cfg.AdminIssuer), middleware.RequirePasswordChanged(), middleware.OperationLogger(store), middleware.RequirePermission(store, "users:updateRole"), handler.UpdateRolePermissionsHandler(store))
+		rolePerms.DELETE("/:role", middleware.RequireSession(store, cfg.JWTSecret, cfg.AdminIssuer), middleware.RequirePasswordChanged(), middleware.OperationLogger(store), middleware.RequirePermission(store, "users:updateRole"), handler.DeleteRolePermissionsHandler(store))
 	}
 
 	// tags 路由

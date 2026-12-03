@@ -16,29 +16,47 @@ import (
 // ErrUserSessionNotFound 前台会话不存在
 var ErrUserSessionNotFound = errors.New("user session not found")
 
-// CreateUserSession 新建用户会话
+// CreateUserSession 新建用户会话。token 只落哈希。
 func (s *GormStore) CreateUserSession(ctx context.Context, us *model.UserSession) error {
-	if err := s.db.WithContext(ctx).Create(us).Error; err != nil {
+	row := *us
+	row.Token = sessionTokenKey(us.Token)
+	if err := s.db.WithContext(ctx).Create(&row).Error; err != nil {
 		return fmt.Errorf("create user session: %w", err)
 	}
 	return nil
 }
 
-// GetUserSessionByToken 按 token 查询
+// GetUserSessionByToken 按 token 查询；兼容历史明文行并顺带迁移为哈希。
 func (s *GormStore) GetUserSessionByToken(ctx context.Context, token string) (*model.UserSession, error) {
 	var us model.UserSession
-	if err := s.db.WithContext(ctx).First(&us, "token = ?", token).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrUserSessionNotFound
-		}
+	key := sessionTokenKey(token)
+	err := s.db.WithContext(ctx).First(&us, "token = ?", key).Error
+	if err == nil {
+		return &us, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, fmt.Errorf("get user session by token: %w", err)
 	}
-	return &us, nil
+
+	var legacy model.UserSession
+	if legacyErr := s.db.WithContext(ctx).First(&legacy, "token = ?", token).Error; legacyErr != nil {
+		if errors.Is(legacyErr, gorm.ErrRecordNotFound) {
+			return nil, ErrUserSessionNotFound
+		}
+		return nil, fmt.Errorf("get user session by token: %w", legacyErr)
+	}
+	_ = s.db.WithContext(ctx).Model(&model.UserSession{}).
+		Where("token = ?", token).
+		Update("token", key).Error
+	legacy.Token = key
+	return &legacy, nil
 }
 
-// DeleteUserSessionByToken 前台登出：删 token
+// DeleteUserSessionByToken 前台登出：删 token（同时兼容历史明文行）
 func (s *GormStore) DeleteUserSessionByToken(ctx context.Context, token string) error {
-	res := s.db.WithContext(ctx).Where("token = ?", token).Delete(&model.UserSession{})
+	res := s.db.WithContext(ctx).
+		Where("token IN ?", []string{sessionTokenKey(token), token}).
+		Delete(&model.UserSession{})
 	if res.Error != nil {
 		return fmt.Errorf("delete user session by token: %w", res.Error)
 	}
@@ -61,7 +79,7 @@ func (s *GormStore) DeleteUserSessionsByAccountID(ctx context.Context, accountID
 func (s *GormStore) UpdateUserSessionLastUsedAt(ctx context.Context, token string, at time.Time) error {
 	res := s.db.WithContext(ctx).
 		Model(&model.UserSession{}).
-		Where("token = ?", token).
+		Where("token IN ?", []string{sessionTokenKey(token), token}).
 		Update("last_used_at", at)
 	if res.Error != nil {
 		return fmt.Errorf("update user session last used: %w", res.Error)

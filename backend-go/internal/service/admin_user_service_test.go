@@ -80,7 +80,7 @@ func TestCreateAdminUser(t *testing.T) {
 	}{
 		{
 			name:    "empty username",
-			input:   model.AdminUserCreateInput{Username: "   ", Password: "secret1", Role: model.AdminRoleUser},
+			input:   model.AdminUserCreateInput{Username: "   ", Password: "secret123", Role: model.AdminRoleUser},
 			wantErr: ErrInvalidAccountInput,
 		},
 		{
@@ -90,18 +90,18 @@ func TestCreateAdminUser(t *testing.T) {
 		},
 		{
 			name:    "invalid role",
-			input:   model.AdminUserCreateInput{Username: "alice", Password: "secret1", Role: "guest"},
+			input:   model.AdminUserCreateInput{Username: "alice", Password: "secret123", Role: "guest"},
 			wantErr: ErrAdminRoleInvalid,
 		},
 		{
 			name:    "duplicate after trim",
-			input:   model.AdminUserCreateInput{Username: " alice ", Password: "secret1", Role: model.AdminRoleUser},
+			input:   model.AdminUserCreateInput{Username: " alice ", Password: "secret123", Role: model.AdminRoleUser},
 			seed:    &model.AdminUser{ID: "u-1", Username: "alice"},
 			wantErr: ErrAdminUsernameTaken,
 		},
 		{
 			name:       "success trims username and hashes password",
-			input:      model.AdminUserCreateInput{Username: " bob ", Password: "secret1", Role: model.AdminRoleUser},
+			input:      model.AdminUserCreateInput{Username: " bob ", Password: "secret123", Role: model.AdminRoleUser},
 			wantName:   "bob",
 			wantCreate: true,
 		},
@@ -141,7 +141,7 @@ func TestCreateAdminUser(t *testing.T) {
 }
 
 func TestVerifyAdminUser(t *testing.T) {
-	okHash, err := bcrypt.GenerateFromPassword([]byte("secret1"), bcrypt.MinCost)
+	okHash, err := bcrypt.GenerateFromPassword([]byte("secret123"), bcrypt.MinCost)
 	if err != nil {
 		t.Fatalf("GenerateFromPassword() error = %v", err)
 	}
@@ -152,7 +152,7 @@ func TestVerifyAdminUser(t *testing.T) {
 		password string
 		wantErr  error
 	}{
-		{name: "user not found", password: "secret1", wantErr: ErrInvalidCredentials},
+		{name: "user not found", password: "secret123", wantErr: ErrInvalidCredentials},
 		{
 			name:     "wrong password",
 			seed:     &model.AdminUser{ID: "u-1", Username: "alice", PasswordHash: string(okHash)},
@@ -162,7 +162,7 @@ func TestVerifyAdminUser(t *testing.T) {
 		{
 			name:     "success",
 			seed:     &model.AdminUser{ID: "u-1", Username: "alice", PasswordHash: string(okHash)},
-			password: "secret1",
+			password: "secret123",
 		},
 	}
 
@@ -275,6 +275,34 @@ func TestUpdateAdminUser(t *testing.T) {
 	}
 }
 
+func TestChangeOwnAdminPassword(t *testing.T) {
+	t.Run("password too short", func(t *testing.T) {
+		stub := newAdminUserStub()
+		if err := ChangeOwnAdminPassword(context.Background(), stub, "u-1", "short"); !errors.Is(err, ErrPasswordTooShort) {
+			t.Fatalf("error = %v, want %v", err, ErrPasswordTooShort)
+		}
+		if stub.patch != nil {
+			t.Fatal("invalid password should not be persisted")
+		}
+	})
+
+	t.Run("success clears must change flag", func(t *testing.T) {
+		stub := newAdminUserStub()
+		if err := ChangeOwnAdminPassword(context.Background(), stub, "u-1", "secret123"); err != nil {
+			t.Fatalf("ChangeOwnAdminPassword() error = %v", err)
+		}
+		if stub.patch == nil || stub.patch.PasswordHash == nil {
+			t.Fatal("password hash not persisted")
+		}
+		if stub.patch.MustChangePassword == nil || *stub.patch.MustChangePassword {
+			t.Fatal("MustChangePassword should be false")
+		}
+		if stub.sessionDeleteCall != 0 {
+			t.Fatal("self password change should keep current session")
+		}
+	})
+}
+
 func TestUpdateAdminUserPassword(t *testing.T) {
 	t.Run("password too short", func(t *testing.T) {
 		stub := newAdminUserStub()
@@ -290,7 +318,7 @@ func TestUpdateAdminUserPassword(t *testing.T) {
 	t.Run("update failure does not clear sessions", func(t *testing.T) {
 		stub := newAdminUserStub()
 		stub.updateErr = errors.New("db down")
-		err := UpdateAdminUserPassword(context.Background(), stub, "u-1", "secret1")
+		err := UpdateAdminUserPassword(context.Background(), stub, "u-1", "secret123")
 		if err == nil {
 			t.Fatal("UpdateAdminUserPassword() error = nil, want failure")
 		}
@@ -301,7 +329,7 @@ func TestUpdateAdminUserPassword(t *testing.T) {
 
 	t.Run("success clears sessions", func(t *testing.T) {
 		stub := newAdminUserStub()
-		if err := UpdateAdminUserPassword(context.Background(), stub, "u-1", "secret1"); err != nil {
+		if err := UpdateAdminUserPassword(context.Background(), stub, "u-1", "secret123"); err != nil {
 			t.Fatalf("UpdateAdminUserPassword() error = %v", err)
 		}
 		if stub.patch == nil || stub.patch.PasswordHash == nil {
@@ -310,7 +338,7 @@ func TestUpdateAdminUserPassword(t *testing.T) {
 		if stub.patch.MustChangePassword == nil || *stub.patch.MustChangePassword {
 			t.Fatal("MustChangePassword should be false after reset")
 		}
-		if err := bcrypt.CompareHashAndPassword([]byte(*stub.patch.PasswordHash), []byte("secret1")); err != nil {
+		if err := bcrypt.CompareHashAndPassword([]byte(*stub.patch.PasswordHash), []byte("secret123")); err != nil {
 			t.Fatalf("stored hash does not match: %v", err)
 		}
 		if stub.sessionDeleteCall != 1 || stub.deletedSessions[0] != "u-1" {
@@ -321,7 +349,7 @@ func TestUpdateAdminUserPassword(t *testing.T) {
 	t.Run("session cleanup failure is surfaced", func(t *testing.T) {
 		stub := newAdminUserStub()
 		stub.deleteSessionErr = errors.New("db down")
-		err := UpdateAdminUserPassword(context.Background(), stub, "u-1", "secret1")
+		err := UpdateAdminUserPassword(context.Background(), stub, "u-1", "secret123")
 		if err == nil {
 			t.Fatal("UpdateAdminUserPassword() error = nil, want cleanup failure")
 		}

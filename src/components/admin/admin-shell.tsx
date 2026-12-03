@@ -9,9 +9,10 @@ import { useState } from 'react';
 import { adminLogout } from '@/actions/admin/logout';
 import { adminRevalidateAll } from '@/actions/admin/revalidate-all';
 import {
-  adminUpdateUserPassword,
+  adminUpdateOwnPassword,
   adminUploadAvatar,
 } from '@/actions/admin/user-actions';
+import { validatePasswordLength } from '@/lib/auth/password-policy';
 import { Badge } from '@/components/shadcn-ui/badge';
 import { Button } from '@/components/shadcn-ui/button';
 import {
@@ -529,8 +530,13 @@ export default function AdminShell({
   // 首次登录强制修改密码
   const handleForceChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (forcePassword.length < 8) {
-      toast.error('新密码至少 8 位');
+    const passwordError = validatePasswordLength(forcePassword);
+    if (passwordError) {
+      toast.error(
+        passwordError === 'PASSWORD_TOO_SHORT'
+          ? '新密码至少 8 位'
+          : '密码不能超过 72 字节'
+      );
       return;
     }
     if (forcePassword !== forceConfirmPassword) {
@@ -539,8 +545,7 @@ export default function AdminShell({
     }
     setIsChangingPassword(true);
     try {
-      const result = await adminUpdateUserPassword({
-        id: currentUser.id,
+      const result = await adminUpdateOwnPassword({
         password: forcePassword,
       });
       if (!result.success) {

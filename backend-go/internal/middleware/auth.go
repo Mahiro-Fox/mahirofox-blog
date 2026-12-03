@@ -14,10 +14,11 @@ import (
 
 // 鉴权上下文键。下游 handler 可通过 c.Get(CtxKeyUserID) 等取用。
 const (
-	CtxKeyUserID    = "userId"
-	CtxKeyUsername  = "username"
-	CtxKeyRole      = "role"
-	CtxKeySessionID = "sessionId"
+	CtxKeyUserID        = "userId"
+	CtxKeyUsername      = "username"
+	CtxKeyRole          = "role"
+	CtxKeySessionID     = "sessionId"
+	CtxKeyMustChangePwd = "mustChangePassword"
 )
 
 // RequireInternalSecret 校验 X-Internal-Secret 头。
@@ -80,6 +81,22 @@ func RequireSession(store repository.Store, secret, adminIssuer string) gin.Hand
 		c.Set(CtxKeyUsername, user.Username)
 		c.Set(CtxKeyRole, string(user.Role))
 		c.Set(CtxKeySessionID, session.SessionID)
+		c.Set(CtxKeyMustChangePwd, user.MustChangePassword)
+		c.Next()
+	}
+}
+
+// RequirePasswordChanged 拦截仍需修改初始密码的管理员会话。
+// 只放行改密接口（该路由不挂本中间件）与公开登出。
+func RequirePasswordChanged() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.GetBool(CtxKeyMustChangePwd) {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+				"error": "请先修改初始密码",
+				"code":  "PASSWORD_CHANGE_REQUIRED",
+			})
+			return
+		}
 		c.Next()
 	}
 }

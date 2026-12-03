@@ -4,7 +4,7 @@ import { goFetch, withGoAuth } from '@/lib/integrations/go-api';
  * 前台用户（accounts）Store
  *
  * 数据持久化由 Go 后端管理：
- * - 公开端点：POST /api/accounts（注册）、POST /api/accounts/login、GET /api/accounts/:id
+ * - 公开端点：GET /api/accounts/:id
  * - 管理端：GET/POST /api/admin/accounts、GET/PUT/DELETE /api/admin/accounts/:id、PUT /api/admin/accounts/:id/password
  *
  * 本 Store 仅封装管理端调用，供后台「前台用户管理」页面使用。

@@ -9,6 +9,7 @@ import {
   isVerified,
   normalizeEmail,
 } from '@/lib/auth/email-verification';
+import { validatePasswordLength } from '@/lib/auth/password-policy';
 import {
   loginRateLimiter,
   serverActionRateLimiter,
@@ -90,7 +91,7 @@ export async function userLogin(
 
     let loginRes;
     try {
-      loginRes = await userLoginViaGo(username, password);
+      loginRes = await userLoginViaGo(username, password, ip);
     } catch (err) {
       // 类型化错误：401 用户名/密码错误；409 PASSWORD_NOT_SET 表示该账户由 Google 创建
       if (err instanceof GoApiError) {
@@ -171,7 +172,9 @@ export async function startEmailAuth(
     const { exists, hasPassword } = await goFetch<{
       exists: boolean;
       hasPassword?: boolean;
-    }>(`/api/accounts/exists${buildQuery({ email: normalized })}`);
+    }>(`/api/accounts/exists${buildQuery({ email: normalized })}`, {
+      headers: { 'X-Forwarded-For': ip },
+    });
     if (exists) {
       return {
         success: true,
@@ -290,8 +293,9 @@ export async function registerWithEmail(input: {
   if (username.length < 3) {
     return { success: false, error: 'USERNAME_TOO_SHORT' };
   }
-  if (input.password.length < 6) {
-    return { success: false, error: 'PASSWORD_TOO_SHORT' };
+  const passwordError = validatePasswordLength(input.password);
+  if (passwordError) {
+    return { success: false, error: passwordError };
   }
 
   try {
@@ -335,6 +339,7 @@ export async function registerWithEmail(input: {
       {
         method: 'POST',
         body: JSON.stringify({ username, email, password: input.password }),
+        headers: { 'X-Forwarded-For': ip },
       }
     );
     if (!created?.id) {
@@ -346,7 +351,7 @@ export async function registerWithEmail(input: {
 
     // 自动登录（用邮箱登录，Go 登录服务同时支持 username / email）
     try {
-      await userLoginViaGo(email, input.password);
+      await userLoginViaGo(email, input.password, ip);
     } catch (loginErr) {
       logger.error('邮箱注册后自动登录失败', loginErr, {
         email,
@@ -424,7 +429,8 @@ export async function startPasswordReset(
     }
 
     const { exists } = await goFetch<{ exists: boolean }>(
-      `/api/accounts/exists${buildQuery({ email: normalized })}`
+      `/api/accounts/exists${buildQuery({ email: normalized })}`,
+      { headers: { 'X-Forwarded-For': ip } }
     );
     if (!exists) {
       return { success: false, error: 'EMAIL_NOT_FOUND' };
@@ -473,8 +479,9 @@ export async function resetPasswordWithCode(input: {
   if (!EMAIL_PATTERN.test(email)) {
     return { success: false, error: 'INVALID_EMAIL' };
   }
-  if (input.newPassword.length < 6) {
-    return { success: false, error: 'PASSWORD_TOO_SHORT' };
+  const passwordError = validatePasswordLength(input.newPassword);
+  if (passwordError) {
+    return { success: false, error: passwordError };
   }
   try {
     const ip = await clientIp();
@@ -510,7 +517,7 @@ export async function resetPasswordWithCode(input: {
 
     // 自动登录（重置时旧会话已全部清理）
     try {
-      await userLoginViaGo(email, input.newPassword);
+      await userLoginViaGo(email, input.newPassword, ip);
     } catch (loginErr) {
       logger.error('重置密码后自动登录失败', loginErr, {
         email,
@@ -535,8 +542,9 @@ export async function setAccountPassword(
   currentPassword: string,
   newPassword: string
 ): Promise<AccountActionResult> {
-  if (newPassword.length < 6) {
-    return { success: false, error: 'PASSWORD_TOO_SHORT' };
+  const passwordError = validatePasswordLength(newPassword);
+  if (passwordError) {
+    return { success: false, error: passwordError };
   }
   try {
     await setUserPasswordViaGo(currentPassword, newPassword);

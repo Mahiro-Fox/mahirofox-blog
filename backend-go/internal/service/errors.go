@@ -31,6 +31,8 @@ var (
 	ErrEmailNotFound = errors.New("email not found")
 	// ErrPasswordTooShort 密码长度不足
 	ErrPasswordTooShort = errors.New("password too short")
+	// ErrPasswordTooLong 密码超出 bcrypt 可处理的上限（72 字节）
+	ErrPasswordTooLong = errors.New("password too long")
 	// ErrInvalidAccountInput 账户输入的领域校验错误（消息可直接展示给用户）
 	ErrInvalidAccountInput = errors.New("invalid account input")
 	// ErrAdminUsernameTaken 后台用户名已被占用

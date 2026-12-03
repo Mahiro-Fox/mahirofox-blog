@@ -3,6 +3,8 @@
 import path from 'path';
 import { userStore } from '@/store/user-store';
 import { verifyAuth } from '@/lib/auth/admin-auth';
+import { validatePasswordLength } from '@/lib/auth/password-policy';
+import { goFetch, withGoAuth } from '@/lib/integrations/go-api';
 import { requirePermission } from '@/lib/auth/permissions';
 import { uploadAssetFile } from '@/lib/storage/upload-file';
 import { deleteUploadFile, resolveUploadKey } from '@/lib/storage/uploads';
@@ -147,6 +149,43 @@ export async function adminDeleteUser(input: {
     },
     { rateLimitKey: 'user' }
   );
+}
+
+/** 管理员修改自己的密码（强制改密流程使用，不走 users:updatePassword 权限）。 */
+export async function adminUpdateOwnPassword(input: {
+  password: string;
+}): Promise<ActionResponse<void>> {
+  try {
+    const authCheck = await verifyAuth();
+    if (!authCheck.success) {
+      return { success: false, error: 'unauthorized' };
+    }
+    const passwordError = validatePasswordLength(input.password);
+    if (passwordError) {
+      return { success: false, error: passwordError };
+    }
+    const ctx = await getAdminActionContext();
+    await goFetch(
+      '/api/admin/auth/password',
+      withGoAuth(ctx, {
+        method: 'PUT',
+        body: JSON.stringify({ password: input.password }),
+        parseJson: false,
+      })
+    );
+    logger.info('管理员修改自己的密码成功', {
+      adminId: authCheck.userId,
+    });
+    return { success: true, data: undefined };
+  } catch (error) {
+    logger.error('管理员修改自己的密码失败', error, {
+      action: 'adminUpdateOwnPassword',
+    });
+    return {
+      success: false,
+      error: getErrorMessage(error, '修改密码失败'),
+    };
+  }
 }
 
 export async function adminUpdateUserPassword(input: {

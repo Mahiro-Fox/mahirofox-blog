@@ -51,7 +51,7 @@ export default async function AdminLayout({
 
   // 获取未审核的留言条数
   let guestbookPendingCount = 0;
-  if (permissionCheck.allowed) {
+  if (permissionCheck.allowed && !currentUser.mustChangePassword) {
     const result = await adminGetGuestbookEntries();
     const entries = result.success ? result.data : [];
     guestbookPendingCount = entries.filter((entry) => !entry.isApproved).length;

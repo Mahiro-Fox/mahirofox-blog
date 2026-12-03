@@ -200,6 +200,29 @@ func TestRequirePermission(t *testing.T) {
 	}
 }
 
+func TestRequirePasswordChanged(t *testing.T) {
+	cases := []struct {
+		name       string
+		mustChange bool
+		wantStatus int
+		wantCode   string
+	}{
+		{name: "password already changed", mustChange: false, wantStatus: http.StatusOK},
+		{name: "initial password pending", mustChange: true, wantStatus: http.StatusForbidden},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, w := newTestContext("")
+			c.Set(CtxKeyMustChangePwd, tc.mustChange)
+			RequirePasswordChanged()(c)
+			if w.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d", w.Code, tc.wantStatus)
+			}
+		})
+	}
+}
+
 func TestHasPermission(t *testing.T) {
 	store := &stubRoleStore{permissions: map[string][]string{
 		"reader": {"blog:read"},

@@ -52,4 +52,3 @@ type CloudAccount struct {
 	HasCookie        bool   `json:"hasCookie,omitempty"`
 	PlaybackKeyReady bool   `json:"playbackKeyReady,omitempty"`
 }
-

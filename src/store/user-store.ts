@@ -37,23 +37,6 @@ export const userStore = {
     return users.find((u) => u.username === username) || null;
   },
 
-  // 验证用户密码（登录用，由 Go 端校验）
-  // 登录端点无需身份（此时尚未登录），故不接收 ctx
-  async verifyPassword(
-    username: string,
-    password: string
-  ): Promise<UserResponse | null> {
-    try {
-      const result = await goFetch<UserResponse>('/api/admin/users/login', {
-        method: 'POST',
-        body: JSON.stringify({ username, password }),
-      });
-      return result;
-    } catch {
-      return null;
-    }
-  },
-
   // 创建用户
   async create(
     request: CreateUserRequest,

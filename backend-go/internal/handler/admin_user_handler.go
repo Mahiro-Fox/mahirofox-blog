@@ -24,7 +24,9 @@ func respondAdminUserError(c *gin.Context, err error) {
 	case errors.Is(err, service.ErrAdminRoleInvalid):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的角色类型"})
 	case errors.Is(err, service.ErrPasswordTooShort):
-		c.JSON(http.StatusBadRequest, gin.H{"error": "密码长度不能少于 6 位"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "密码长度不能少于 8 位"})
+	case errors.Is(err, service.ErrPasswordTooLong):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "密码长度不能超过 72 字节"})
 	case errors.Is(err, service.ErrInvalidAccountInput):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "输入内容不合法"})
 	default:
@@ -85,31 +87,6 @@ func CreateAdminUserHandler(store repository.Store) gin.HandlerFunc {
 	}
 }
 
-// LoginAdminUserHandler POST /api/admin/users/login
-func LoginAdminUserHandler(store repository.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		var body struct {
-			Username string `json:"username" binding:"required"`
-			Password string `json:"password" binding:"required"`
-		}
-		if err := c.ShouldBindJSON(&body); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数无效"})
-			return
-		}
-		u, err := service.VerifyAdminUser(c.Request.Context(), store, body.Username, body.Password)
-		if err != nil {
-			if errors.Is(err, service.ErrInvalidCredentials) {
-				c.JSON(http.StatusUnauthorized, gin.H{"error": "用户名或密码错误"})
-				return
-			}
-			log.Printf("admin user login internal error: %v", err)
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "登录失败，请稍后重试"})
-			return
-		}
-		c.JSON(http.StatusOK, u)
-	}
-}
-
 // UpdateAdminUserHandler PUT /api/admin/users/:id
 func UpdateAdminUserHandler(store repository.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -143,7 +120,35 @@ func UpdateAdminUserPasswordHandler(store repository.Store) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数无效"})
 			return
 		}
+		// 提权防护：普通角色默认拥有 users:updatePassword（用于改自己），
+		// 但不能借此重置其他管理员（尤其是 super_admin）的密码。
+		if id != c.GetString(middleware.CtxKeyUserID) && !middleware.HasPermission(c, store, "users:update") {
+			c.JSON(http.StatusForbidden, gin.H{"error": "无权限修改其他用户密码"})
+			return
+		}
 		if err := service.UpdateAdminUserPassword(c.Request.Context(), store, id, input.Password); err != nil {
+			respondAdminUserError(c, err)
+			return
+		}
+		c.Status(http.StatusNoContent)
+	}
+}
+
+// ChangeOwnAdminPasswordHandler PUT /api/admin/auth/password
+// 管理员修改自己的密码；也是 mustChangePassword 状态下唯一可用的管理接口。
+func ChangeOwnAdminPasswordHandler(store repository.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var input model.AdminUserPasswordUpdateInput
+		if err := c.ShouldBindJSON(&input); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数无效"})
+			return
+		}
+		userID := c.GetString(middleware.CtxKeyUserID)
+		if userID == "" {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "未登录"})
+			return
+		}
+		if err := service.ChangeOwnAdminPassword(c.Request.Context(), store, userID, input.Password); err != nil {
 			respondAdminUserError(c, err)
 			return
 		}

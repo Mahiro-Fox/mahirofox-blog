@@ -14,6 +14,24 @@ import (
 	"mahirofox-blog/backend-go/internal/repository"
 )
 
+const (
+	// PasswordMinLength 密码最小长度（按字节计）
+	PasswordMinLength = 8
+	// PasswordMaxBytes bcrypt 只处理前 72 字节，超长直接拒绝避免静默截断
+	PasswordMaxBytes = 72
+)
+
+// validatePassword 统一的密码长度校验；返回的领域错误可被 handler 映射为 4xx。
+func validatePassword(password string) error {
+	if len(password) < PasswordMinLength {
+		return fmt.Errorf("%w: 密码长度不能少于 8 位", ErrPasswordTooShort)
+	}
+	if len(password) > PasswordMaxBytes {
+		return fmt.Errorf("%w: 密码长度不能超过 72 字节", ErrPasswordTooLong)
+	}
+	return nil
+}
+
 // ListAdminUsers 列出全部后台用户
 func ListAdminUsers(ctx context.Context, store repository.Store) ([]model.AdminUser, error) {
 	return store.ListAdminUsers(ctx)
@@ -29,8 +47,8 @@ func CreateAdminUser(ctx context.Context, store repository.Store, input model.Ad
 	if strings.TrimSpace(input.Username) == "" {
 		return nil, fmt.Errorf("%w: 用户名不能为空", ErrInvalidAccountInput)
 	}
-	if len(input.Password) < 6 {
-		return nil, fmt.Errorf("%w: 密码长度不能少于 6 位", ErrPasswordTooShort)
+	if err := validatePassword(input.Password); err != nil {
+		return nil, err
 	}
 	if input.Role != model.AdminRoleSuperAdmin && input.Role != model.AdminRoleUser {
 		return nil, ErrAdminRoleInvalid
@@ -120,8 +138,8 @@ func UpdateAdminUser(ctx context.Context, store repository.Store, id string, inp
 
 // UpdateAdminUserPassword 更新后台用户密码
 func UpdateAdminUserPassword(ctx context.Context, store repository.Store, id, newPassword string) error {
-	if len(newPassword) < 6 {
-		return fmt.Errorf("%w: 密码长度不能少于 6 位", ErrPasswordTooShort)
+	if err := validatePassword(newPassword); err != nil {
+		return err
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
 	if err != nil {
@@ -142,6 +160,26 @@ func UpdateAdminUserPassword(ctx context.Context, store repository.Store, id, ne
 		return fmt.Errorf("清理后台用户旧会话: %w", err)
 	}
 	return nil
+}
+
+// ChangeOwnAdminPassword 管理员修改自己的密码（强制改密流程也走这里）。
+// 会话本身已证明身份，因此不要求旧密码；单设备登录下不存在其他会话需要清理。
+func ChangeOwnAdminPassword(ctx context.Context, store repository.Store, userID, newPassword string) error {
+	if err := validatePassword(newPassword); err != nil {
+		return err
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return fmt.Errorf("hash admin password: %w", err)
+	}
+	now := time.Now()
+	mustChange := false
+	hashStr := string(hash)
+	return store.UpdateAdminUser(ctx, userID, &model.AdminUserPatch{
+		PasswordHash:       &hashStr,
+		MustChangePassword: &mustChange,
+		LastUpdated:        &now,
+	})
 }
 
 // DeleteAdminUser 删除后台用户
