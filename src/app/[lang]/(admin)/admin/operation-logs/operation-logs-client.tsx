@@ -291,7 +291,7 @@ export default function OperationLogsClient({
         </Button>
       </div>
 
-      <div className="bg-card overflow-hidden rounded-md border">
+      <div className="bg-card overflow-auto rounded-md border">
         <DataTable
           data={data.items}
           columns={columns}
