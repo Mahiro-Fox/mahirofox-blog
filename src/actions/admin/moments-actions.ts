@@ -61,7 +61,7 @@ export async function adminCreateMoment(input: {
         }
 
         await goFetch(
-          '/api/moments',
+          '/api/admin/moments',
           withGoAuth(ctx, {
             method: 'POST',
             body: JSON.stringify({
@@ -119,7 +119,7 @@ export async function adminUpdateMoment(
         if (location !== undefined) body.location = location.trim();
 
         await goFetch(
-          `/api/moments/${encodeURIComponent(id)}`,
+          `/api/admin/moments/${encodeURIComponent(id)}`,
           withGoAuth(ctx, {
             method: 'PUT',
             body: JSON.stringify(body),
@@ -147,7 +147,7 @@ export async function adminDeleteMoment(
     async (user, ctx) => {
       try {
         await goFetch(
-          `/api/moments/${encodeURIComponent(id)}`,
+          `/api/admin/moments/${encodeURIComponent(id)}`,
           withGoAuth(ctx, {
             method: 'DELETE',
             parseJson: false,

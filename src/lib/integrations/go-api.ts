@@ -83,7 +83,7 @@ export function goAuthHeaders(ctx?: ActionContext): Record<string, string> {
  *
  * 用法：
  * ```ts
- * await goFetch('/api/movies/1', withGoAuth(ctx, { method: 'PUT', body }));
+ * await goFetch('/api/admin/movies/1', withGoAuth(ctx, { method: 'PUT', body }));
  * ```
  */
 export function withGoAuth(

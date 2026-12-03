@@ -37,6 +37,7 @@ const RESOURCE_LABELS: Record<string, string> = {
   'role-permissions': '角色权限',
   analytics: '访问日志',
   'operation-logs': '操作日志',
+  'error-logs': '错误日志',
 };
 
 const ACTION_LABELS: Record<string, string> = {

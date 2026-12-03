@@ -52,6 +52,7 @@ var operationResourceLabels = map[string]string{
 	"role-permissions": "角色权限",
 	"analytics":        "访问日志",
 	"operation-logs":   "操作日志",
+	"error-logs":       "错误日志",
 	"auth":             "登录",
 }
 
@@ -68,19 +69,21 @@ var operationActionLabels = map[string]string{
 }
 
 // DescribeOperation 从 HTTP 方法与路径解析出动作、资源、目标与摘要。
-// 路径形如 /api/admin/bugs/:id/status，资源取 /api/admin/ 后的第一段。
+// 管理端写路由统一挂在 /api/admin/<resource>/... 下（如 /api/admin/guestbook/:id/approve），
+// 其他前缀一律不解析，OperationLogger 会因此跳过记录。
 func DescribeOperation(method, path string) OperationMeta {
 	parts := splitPath(path)
-	resource := ""
-	if len(parts) >= 3 && parts[0] == "api" && parts[1] == "admin" {
-		resource = parts[2]
+	if len(parts) < 3 || parts[0] != "api" || parts[1] != "admin" {
+		return OperationMeta{}
 	}
+	resource := parts[2]
 	targetID := ""
 	if len(parts) >= 4 {
 		targetID = parts[3]
 	}
 
 	action := ""
+	// 资源后至少还有「目标 ID + 动作」两段时，才按末段识别特殊动作
 	if len(parts) >= 5 {
 		switch parts[len(parts)-1] {
 		case "approve":
