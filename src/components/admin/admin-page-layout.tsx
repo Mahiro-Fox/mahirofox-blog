@@ -37,8 +37,8 @@ export function AdminPageLayout({
   loading = false,
 }: AdminPageLayoutProps) {
   return (
-    <Card className="h-full">
-      <CardHeader>
+    <Card className="flex min-h-0 flex-1 flex-col">
+      <CardHeader className="shrink-0">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             {icon}
@@ -76,9 +76,9 @@ export function AdminPageLayout({
 
       {/* Primary Actions Area */}
 
-      <CardContent className="overflow-auto">
+      <CardContent className="flex min-h-0 flex-1 flex-col overflow-auto">
         {loading ? (
-          <div className="flex items-center justify-center py-12">
+          <div className="flex h-full min-h-48 items-center justify-center">
             <Loader2 className="mr-2 h-5 w-5 animate-spin" />
             <span className="text-muted-foreground">加载中...</span>
           </div>

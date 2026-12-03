@@ -156,7 +156,6 @@ export function FileTable({
       virtual={true}
       virtualOptions={{
         estimateSize: 50,
-        maxHeight: '60vh',
       }}
       rowProps={(item) => ({
         className: cn(

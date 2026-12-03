@@ -819,86 +819,81 @@ export default function MoviesClient({
           </Button>,
         ]}
       >
-        <div className="flex flex-col">
-          {/* 多选工具条 */}
-          <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border p-3">
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox
-                checked={allSelected}
-                onCheckedChange={toggleSelectAll}
-              />
-              已选 {selected.size} / 本页 {movies.length}
-            </label>
-            <div className="ml-auto flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={handleBatchProbe}
-                disabled={probing || selected.size === 0}
-              >
-                {probing ? (
-                  <Radar className="mr-1 h-4 w-4 animate-pulse" />
-                ) : (
-                  <Radar className="mr-1 h-4 w-4" />
-                )}
-                {probing ? '检测中…' : '检测选中线路'}
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={handleAskAgent}
-                disabled={selected.size === 0}
-              >
-                <Sparkles className="mr-1 h-4 w-4" />
-                询问 agent
-              </Button>
-            </div>
+        {/* 多选工具条 */}
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border p-3">
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={allSelected} onCheckedChange={toggleSelectAll} />
+            已选 {selected.size} / 本页 {movies.length}
+          </label>
+          <div className="ml-auto flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={handleBatchProbe}
+              disabled={probing || selected.size === 0}
+            >
+              {probing ? (
+                <Radar className="mr-1 h-4 w-4 animate-pulse" />
+              ) : (
+                <Radar className="mr-1 h-4 w-4" />
+              )}
+              {probing ? '检测中…' : '检测选中线路'}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={handleAskAgent}
+              disabled={selected.size === 0}
+            >
+              <Sparkles className="mr-1 h-4 w-4" />
+              询问 agent
+            </Button>
           </div>
+        </div>
 
-          {/* 影视列表 */}
-          <MoviesList
-            movies={movies}
-            loading={loading}
-            selected={selected}
-            onToggleSelect={toggleSelect}
-            probeSummary={probeSummary}
-            onEdit={openEditDialog}
-            onDelete={openDeleteDialog}
-            emptyText={
-              searchKeyword
-                ? '没有匹配的影视，换个关键词试试'
-                : '暂无影视收藏，点击"添加影视"开始添加'
-            }
-          />
+        {/* 影视列表 */}
+        <MoviesList
+          movies={movies}
+          loading={loading}
+          selected={selected}
+          onToggleSelect={toggleSelect}
+          probeSummary={probeSummary}
+          onEdit={openEditDialog}
+          onDelete={openDeleteDialog}
+          emptyText={
+            searchKeyword
+              ? '没有匹配的影视，换个关键词试试'
+              : '暂无影视收藏，点击"添加影视"开始添加'
+          }
+        />
 
-          <div className="flex items-center justify-between pt-4">
-            <span className="text-muted-foreground text-sm">
-              共 {pageMeta.totalItems} 部 · 第 {pageMeta.currentPage} /{' '}
-              {Math.max(1, pageMeta.totalPages)} 页
-            </span>
-            <div className="flex gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={pageMeta.currentPage <= 1 || loading}
-                onClick={() => goToPage(pageMeta.currentPage - 1)}
-              >
-                <ChevronLeft className="mr-1 h-4 w-4" />
-                上一页
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={
-                  pageMeta.currentPage >= Math.max(1, pageMeta.totalPages) ||
-                  loading
-                }
-                onClick={() => goToPage(pageMeta.currentPage + 1)}
-              >
-                下一页
-                <ChevronRight className="ml-1 h-4 w-4" />
-              </Button>
-            </div>
+        <div className="flex items-center justify-between pt-4">
+          <span className="text-muted-foreground text-sm">
+            共 {pageMeta.totalItems} 部 · 第 {pageMeta.currentPage} /{' '}
+            {Math.max(1, pageMeta.totalPages)} 页
+          </span>
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={pageMeta.currentPage <= 1 || loading}
+              onClick={() => goToPage(pageMeta.currentPage - 1)}
+            >
+              <ChevronLeft className="mr-1 h-4 w-4" />
+              上一页
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={
+                pageMeta.currentPage >= Math.max(1, pageMeta.totalPages) ||
+                loading
+              }
+              onClick={() => goToPage(pageMeta.currentPage + 1)}
+            >
+              下一页
+              <ChevronRight className="ml-1 h-4 w-4" />
+            </Button>
           </div>
         </div>
       </AdminPageLayout>

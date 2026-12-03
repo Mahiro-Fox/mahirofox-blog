@@ -417,8 +417,9 @@ export default function TagsClient({ initialTags }: { initialTags: TagsData }) {
         <Tabs
           value={activeTab}
           onValueChange={(v: string) => setActiveTab(v as TagType)}
+          className="flex min-h-0 flex-1 flex-col"
         >
-          <TabsList className="mb-4 flex gap-2">
+          <TabsList className="mb-4 flex shrink-0 gap-2">
             {TAG_TYPES.map((type) => {
               const Icon = type.icon;
               return (
@@ -435,7 +436,11 @@ export default function TagsClient({ initialTags }: { initialTags: TagsData }) {
           </TabsList>
 
           {TAG_TYPES.map((type) => (
-            <TabsContent key={type.id} value={type.id}>
+            <TabsContent
+              key={type.id}
+              value={type.id}
+              className="flex min-h-0 flex-col"
+            >
               <DataTable
                 data={Object.values(tags[type.id])}
                 columns={getColumns(type.id)}
@@ -449,7 +454,6 @@ export default function TagsClient({ initialTags }: { initialTags: TagsData }) {
                 virtual={true}
                 virtualOptions={{
                   estimateSize: 50,
-                  maxHeight: '60vh',
                 }}
               />
             </TabsContent>

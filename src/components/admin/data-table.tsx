@@ -43,7 +43,6 @@ interface DataTableProps<T> {
   virtual?: boolean;
   virtualOptions?: {
     estimateSize?: number;
-    maxHeight?: string;
     overscan?: number;
   };
 }
@@ -64,11 +63,7 @@ export function DataTable<T>({
 }: DataTableProps<T>) {
   const parentRef = useRef<HTMLDivElement>(null);
 
-  const {
-    estimateSize = 50,
-    maxHeight = '70vh',
-    overscan = 10,
-  } = virtualOptions;
+  const { estimateSize = 50, overscan = 10 } = virtualOptions;
 
   const virtualizer = useVirtualizer({
     count: data.length,
@@ -80,7 +75,7 @@ export function DataTable<T>({
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center py-12">
+      <div className="flex min-h-48 flex-1 items-center justify-center">
         <Loader2 className="mr-2 h-5 w-5 animate-spin" />
         <span className="text-muted-foreground">{loadingText}</span>
       </div>
@@ -89,7 +84,9 @@ export function DataTable<T>({
 
   if (data.length === 0) {
     return (
-      <div className="text-muted-foreground py-12 text-center">{emptyText}</div>
+      <div className="text-muted-foreground flex min-h-48 flex-1 items-center justify-center text-center">
+        {emptyText}
+      </div>
     );
   }
 
@@ -106,9 +103,9 @@ export function DataTable<T>({
         : 0;
 
     return (
-      <div className="bg-card overflow-hidden rounded-lg border">
-        <div ref={parentRef} className="overflow-auto" style={{ maxHeight }}>
-          <Table>
+      <div className="bg-card flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border">
+        <div ref={parentRef} className="min-h-0 flex-1 overflow-auto">
+          <Table containerClassName="overflow-visible">
             <TableHeader className="bg-background sticky top-0 z-10 shadow-sm">
               <TableRow>
                 {columns.map((col) => (
@@ -202,10 +199,10 @@ export function DataTable<T>({
     );
   }
 
-  // 普通模式
+  // 普通模式：由外层 CardContent 统一滚动，表头吸顶
   return (
-    <Table>
-      <TableHeader>
+    <Table containerClassName="overflow-visible">
+      <TableHeader className="bg-card sticky top-0 z-10">
         <TableRow>
           {columns.map((col) => (
             <TableHead

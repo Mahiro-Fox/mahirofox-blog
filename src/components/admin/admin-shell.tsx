@@ -578,7 +578,7 @@ export default function AdminShell({
   };
 
   return (
-    <div className="bg-muted/30 flex min-h-screen">
+    <div className="bg-muted/30 flex h-screen overflow-hidden">
       {/* 侧边导航栏 - PC */}
       <Sidebar
         currentUser={currentUser}
@@ -588,8 +588,8 @@ export default function AdminShell({
       />
 
       {/* 主内容区域 */}
-      <div className="max-w-screen flex-1 lg:pl-64">
-        <header className="bg-background sticky top-0 z-20 flex w-full items-center justify-between gap-3 border-b p-4">
+      <div className="flex min-w-0 flex-1 flex-col lg:pl-64">
+        <header className="bg-background z-20 flex w-full shrink-0 items-center justify-between gap-3 border-b p-4">
           <div className="flex items-center gap-3">
             {/* 导航菜单 - 移动端 */}
             <MobileNavSheet
@@ -617,7 +617,9 @@ export default function AdminShell({
             <LanguageSwitcher />
           </div>
         </header>
-        <main className="p-4 lg:p-6">{children}</main>
+        <main className="min-h-0 flex-1 overflow-y-auto">
+          <div className="flex h-full flex-col p-4 lg:p-6">{children}</div>
+        </main>
       </div>
 
       {/* 首次登录强制修改密码 */}

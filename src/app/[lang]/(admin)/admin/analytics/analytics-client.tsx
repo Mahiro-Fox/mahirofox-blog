@@ -222,7 +222,6 @@ export default function AnalyticsClient({
           virtual={true}
           virtualOptions={{
             estimateSize: 50,
-            maxHeight: '60vh',
           }}
         />
         <p className="h-6" />

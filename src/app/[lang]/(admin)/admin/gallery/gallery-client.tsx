@@ -483,7 +483,6 @@ export default function GalleryClient({
           virtual={true}
           virtualOptions={{
             estimateSize: 50,
-            maxHeight: '60vh',
           }}
         />
       </AdminPageLayout>
