@@ -9,6 +9,12 @@ import (
 	"mahirofox-blog/backend-go/internal/service"
 )
 
+// qqCookieFromRequest 读取前端随请求携带的 QQ 音乐 cookie。
+// cookie 由浏览器 localStorage 持有，后端不再保存站点级副本。
+func qqCookieFromRequest(c *gin.Context) string {
+	return service.NormalizeQQCookieInput(c.GetHeader("X-Cloud-Cookie"))
+}
+
 // QQSearchHandler GET /api/cloudmusic/qq/search?keywords=&limit=
 func QQSearchHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -28,7 +34,7 @@ func QQSongURLHandler() gin.HandlerFunc {
 		mid := c.Query("mid")
 		mediaMid := c.Query("mediaMid")
 		quality := c.Query("quality")
-		result := service.QQSongURL(c.Request.Context(), cloudClient(), mid, mediaMid, quality, service.GetQQCookie())
+		result := service.QQSongURL(c.Request.Context(), cloudClient(), mid, mediaMid, quality, qqCookieFromRequest(c))
 		c.JSON(http.StatusOK, result)
 	}
 }
@@ -36,14 +42,14 @@ func QQSongURLHandler() gin.HandlerFunc {
 // QQProfileHandler GET /api/cloudmusic/qq/profile
 func QQProfileHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.JSON(http.StatusOK, service.QQProfile(service.GetQQCookie()))
+		c.JSON(http.StatusOK, service.QQProfile(qqCookieFromRequest(c)))
 	}
 }
 
 // QQUserPlaylistsHandler GET /api/cloudmusic/qq/user/playlists
 func QQUserPlaylistsHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		result := service.QQUserPlaylists(c.Request.Context(), cloudClient(), service.GetQQCookie())
+		result := service.QQUserPlaylists(c.Request.Context(), cloudClient(), qqCookieFromRequest(c))
 		status := http.StatusOK
 		if !result.LoggedIn {
 			status = http.StatusUnauthorized
@@ -57,7 +63,7 @@ func QQPlaylistTracksHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := c.Query("id")
 		limit := parseLimit(c, "limit", 200)
-		result := service.QQPlaylistTracks(c.Request.Context(), cloudClient(), id, limit, service.GetQQCookie())
+		result := service.QQPlaylistTracks(c.Request.Context(), cloudClient(), id, limit, qqCookieFromRequest(c))
 		status := http.StatusOK
 		if !result.LoggedIn {
 			status = http.StatusUnauthorized
@@ -71,7 +77,7 @@ func QQLyricHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		mid := c.Query("mid")
 		id := c.Query("id")
-		result := service.QQLyric(c.Request.Context(), cloudClient(), mid, id, service.GetQQCookie())
+		result := service.QQLyric(c.Request.Context(), cloudClient(), mid, id, qqCookieFromRequest(c))
 		c.JSON(http.StatusOK, result)
 	}
 }
@@ -117,7 +123,7 @@ func QQCoverHandler() gin.HandlerFunc {
 // QQAudioHandler GET /api/cloudmusic/qq/audio?mid=&mediaMid=&quality=
 func QQAudioHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		result := service.QQSongURL(c.Request.Context(), cloudClient(), c.Query("mid"), c.Query("mediaMid"), c.Query("quality"), service.GetQQCookie())
+		result := service.QQSongURL(c.Request.Context(), cloudClient(), c.Query("mid"), c.Query("mediaMid"), c.Query("quality"), qqCookieFromRequest(c))
 		if !result.Playable || result.URL == "" {
 			c.JSON(http.StatusNotFound, gin.H{"error": "No playable QQ url for this song", "message": result.Message})
 			return

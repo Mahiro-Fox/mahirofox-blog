@@ -4,6 +4,7 @@
  */
 import type { CloudSong } from '@/actions/sonic/cloudmusic-actions';
 import {
+  neteaseAccountAction,
   neteaseDailyAction,
   neteaseLyricAction,
   neteasePlayableAction,
@@ -12,10 +13,10 @@ import {
   neteaseSearchAction,
   qqLyricAction,
   qqPlaylistTracksAction,
+  qqProfileAction,
   qqSearchAction,
   qqSongUrlAction,
   qqUserPlaylistsAction,
-  saveCloudCookie,
 } from '@/actions/sonic/cloudmusic-actions';
 import type {
   CloudPlaylistSummary as NeteasePlaylistSummary,
@@ -96,7 +97,7 @@ function getQueryParam(url: string, key: string): string {
 export async function loadCloudPayload<T = SongListPayload>(
   url: string,
   provider: string,
-  _cookie?: string
+  cookie = ''
 ): Promise<ApiResponse<T>> {
   const path = url.split('?')[0];
   const id = getQueryParam(url, 'id');
@@ -105,7 +106,7 @@ export async function loadCloudPayload<T = SongListPayload>(
     path.endsWith('/netease/playlists') ||
     (provider === 'netease' && url.includes('/netease/playlists'))
   ) {
-    const res = await neteasePlaylistsAction();
+    const res = await neteasePlaylistsAction(cookie);
     return res.ok
       ? asApiResponse({
           playlists: toPlaylistSummary(res.playlists),
@@ -116,7 +117,7 @@ export async function loadCloudPayload<T = SongListPayload>(
     path.endsWith('/qq/user/playlists') ||
     (provider === 'qq' && url.includes('/qq/user/playlists'))
   ) {
-    const res = await qqUserPlaylistsAction();
+    const res = await qqUserPlaylistsAction(cookie);
     return res.ok
       ? asApiResponse({
           playlists: toPlaylistSummary(res.playlists),
@@ -124,20 +125,20 @@ export async function loadCloudPayload<T = SongListPayload>(
       : failedResponse<T>({ error: res.errors } as unknown as T);
   }
   if (path.includes('/netease/daily-recommend')) {
-    const res = await neteaseDailyAction(50);
+    const res = await neteaseDailyAction(50, cookie);
     return res.ok
       ? asApiResponse({ songs: toSongList(res.songs) } as unknown as T)
       : failedResponse<T>({ error: res.errors } as unknown as T);
   }
   if (path.includes('/netease/liked')) {
     // 无独立「喜欢」action，回退到每日推荐
-    const res = await neteaseDailyAction(50);
+    const res = await neteaseDailyAction(50, cookie);
     return res.ok
       ? asApiResponse({ songs: toSongList(res.songs) } as unknown as T)
       : failedResponse<T>({ error: res.errors } as unknown as T);
   }
   if (path.includes('/qq/playlist/tracks') && id) {
-    const res = await qqPlaylistTracksAction(id, 100);
+    const res = await qqPlaylistTracksAction(id, 100, cookie);
     return res.ok
       ? asApiResponse({
           songs: toSongList(res.songs),
@@ -147,7 +148,7 @@ export async function loadCloudPayload<T = SongListPayload>(
       : failedResponse<T>({ error: res.errors } as unknown as T);
   }
   if (path.includes('/netease/playlist') && id) {
-    const res = await neteasePlaylistAction(id, 100);
+    const res = await neteasePlaylistAction(id, 100, cookie);
     return res.ok
       ? asApiResponse({
           songs: toSongList(res.songs),
@@ -181,26 +182,26 @@ export async function logoutQQProxy() {
 export async function searchCloudMusic(
   provider: string,
   keywords: string,
-  _cookie: string
+  cookie: string
 ): Promise<ApiResponse<SongListPayload>> {
   if (provider === 'qq') {
-    const res = await qqSearchAction(keywords, 30);
+    const res = await qqSearchAction(keywords, 30, cookie);
     return res.ok
       ? asApiResponse({ songs: toSongList(res.songs), rawCount: res.rawCount })
       : failedResponse<SongListPayload>({ error: res.errors });
   }
-  const res = await neteaseSearchAction(keywords, 30);
+  const res = await neteaseSearchAction(keywords, 30, cookie);
   return res.ok
     ? asApiResponse({ songs: toSongList(res.songs), rawCount: res.rawCount })
     : failedResponse<SongListPayload>({ error: res.errors });
 }
 
-// ── Cookie 同步（经 server action，内部密钥鉴权）──
+// ── Cookie 校验（cookie 仍只存在浏览器 localStorage，请求时透传给 Go）──
 export async function syncNeteaseProxyCookie(
   cookie: string
 ): Promise<ApiResponse<{ valid?: boolean }>> {
-  const res = await saveCloudCookie('netease', cookie);
-  const valid = Boolean((res as { valid?: boolean }).valid);
+  const res = await neteaseAccountAction(cookie);
+  const valid = res.ok && Boolean(res.valid);
   return res.ok
     ? asApiResponse({ valid })
     : failedResponse<{ valid?: boolean }>({ valid: false });
@@ -209,8 +210,8 @@ export async function syncNeteaseProxyCookie(
 export async function syncQQProxyCookie(
   cookie: string
 ): Promise<ApiResponse<{ loggedIn?: boolean }>> {
-  const res = await saveCloudCookie('qq', cookie);
-  const loggedIn = Boolean((res as { loggedIn?: boolean }).loggedIn);
+  const res = await qqProfileAction(cookie);
+  const loggedIn = res.ok && Boolean(res.loggedIn);
   return res.ok
     ? asApiResponse({ loggedIn })
     : failedResponse<{ loggedIn?: boolean }>({ loggedIn: false });
@@ -219,8 +220,8 @@ export async function syncQQProxyCookie(
 // ── 歌词 ──
 export async function loadSongLyrics(
   song: NeteaseSong,
-  _neteaseCookie: string,
-  _qqCookie: string
+  neteaseCookie: string,
+  qqCookie: string
 ): Promise<
   ApiResponse<{
     lyric?: string;
@@ -232,12 +233,12 @@ export async function loadSongLyrics(
   const provider = song.provider || 'netease';
   if (provider === 'qq') {
     const mid = song.mid || song.songmid || String(song.id);
-    const res = await qqLyricAction(mid, String(song.qqId || ''));
+    const res = await qqLyricAction(mid, String(song.qqId || ''), qqCookie);
     return res.ok
       ? asApiResponse({ lyric: res.lyric, tlyric: res.tlyric, qrc: res.qrc })
       : failedResponse({ lyric: '', translatedLyric: '' });
   }
-  const res = await neteaseLyricAction(song.id);
+  const res = await neteaseLyricAction(song.id, neteaseCookie);
   return res.ok
     ? asApiResponse({ lyric: res.lyric, translatedLyric: res.translatedLyric })
     : failedResponse({ lyric: '', translatedLyric: '' });
@@ -247,15 +248,15 @@ export async function loadSongLyrics(
 export async function loadSongPlaybackResources(
   song: NeteaseSong,
   settings: PlaybackQualitySettings,
-  _neteaseCookie: string,
-  _qqCookie: string
+  neteaseCookie: string,
+  qqCookie: string
 ) {
   const provider = song.provider || 'netease';
   if (provider === 'qq') {
     const mid = song.mid || song.songmid || String(song.id);
     const [playback, lyricData] = await Promise.all([
-      qqSongUrlAction(mid, song.mediaMid || '', settings.qqQuality),
-      loadSongLyrics(song, '', '') as Promise<
+      qqSongUrlAction(mid, song.mediaMid || '', settings.qqQuality, qqCookie),
+      loadSongLyrics(song, neteaseCookie, qqCookie) as Promise<
         ApiResponse<{
           lyric?: string;
           translatedLyric?: string;
@@ -275,8 +276,8 @@ export async function loadSongPlaybackResources(
     };
   }
   const [playback, lyricData] = await Promise.all([
-    neteasePlayableAction(song.id, settings.neteaseBitrate),
-    loadSongLyrics(song, '', '') as Promise<
+    neteasePlayableAction(song.id, settings.neteaseBitrate, neteaseCookie),
+    loadSongLyrics(song, neteaseCookie, qqCookie) as Promise<
       ApiResponse<{
         lyric?: string;
         translatedLyric?: string;

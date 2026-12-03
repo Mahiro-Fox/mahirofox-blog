@@ -25,6 +25,7 @@ import { CMS_SOURCES } from '@/lib/movies/cms-sources';
 import { searchCms } from '@/lib/movies/collect';
 import { probeHlsUrl } from '@/lib/movies/probe';
 import { mapLimit } from '@/lib/shared/async';
+import { readCappedText, safeFetch } from '@/lib/shared/safe-fetch';
 
 // ---------------------------------------------------------------------------
 // web_fetch：抓网页 → 可读纯文本
@@ -96,64 +97,27 @@ export function htmlToText(html: string): string {
   return collapseLines(decodeEntities(withBreaks.replace(/<[^>]+>/g, '')));
 }
 
-/** 只读前 N 字节：大页面读到上限就断开，别把整个 body 拉下来 */
-async function readCapped(response: Response, limit: number): Promise<string> {
-  const reader = response.body?.getReader();
-  if (!reader) return '';
-
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  while (size < limit) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    size += value.byteLength;
-  }
-  await reader.cancel().catch(() => {});
-
-  const merged = new Uint8Array(Math.min(size, limit));
-  let offset = 0;
-  for (const chunk of chunks) {
-    const rest = Math.min(chunk.byteLength, merged.byteLength - offset);
-    if (rest <= 0) break;
-    merged.set(chunk.subarray(0, rest), offset);
-    offset += rest;
-  }
-  return new TextDecoder('utf-8').decode(merged);
-}
-
 async function runWebFetch(rawUrl: string) {
   const url = rawUrl.trim();
-  let parsed: URL;
   try {
-    parsed = new URL(url);
-  } catch {
-    throw new Error(`URL 不合法：${url}`);
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(`仅支持 http/https URL，收到：${parsed.protocol}`);
-  }
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), WEB_TIMEOUT_MS);
-  try {
-    const response = await fetch(url, {
+    const { response, finalUrl } = await safeFetch(url, {
       headers: { 'User-Agent': WEB_USER_AGENT, Accept: '*/*' },
-      signal: controller.signal,
-      redirect: 'follow',
-      cache: 'no-store',
+      timeoutMs: WEB_TIMEOUT_MS,
     });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error(`HTTP ${response.status}`);
+    }
 
     const contentType = response.headers.get('content-type') ?? '';
-    const raw = await readCapped(response, WEB_MAX_BYTES);
+    const raw = await readCappedText(response, WEB_MAX_BYTES);
     // JSON / 纯文本原样给模型；HTML 才去标签，否则会把 JSON 结构也吃掉
     const body = /json|text\/plain/i.test(contentType)
       ? raw.trim()
       : htmlToText(raw);
 
     return {
-      url,
+      url: finalUrl,
       content_type: contentType,
       text: body.slice(0, WEB_MAX_CHARS),
     };
@@ -162,8 +126,6 @@ async function runWebFetch(rawUrl: string) {
       throw new Error(`抓取超时（${WEB_TIMEOUT_MS / 1000}s）：${url}`);
     }
     throw error;
-  } finally {
-    clearTimeout(timer);
   }
 }
 

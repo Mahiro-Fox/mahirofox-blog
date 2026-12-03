@@ -39,7 +39,10 @@ export default function RootLayout({ children }: RootLayoutProps) {
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        <Script id="theme-init-script">{themeInitScript}</Script>
+        {/* beforeInteractive 确保在页面水合后执行 */}
+        <Script id="theme-init-script" strategy="beforeInteractive">
+          {themeInitScript}
+        </Script>
       </head>
       <body
         className={cn(

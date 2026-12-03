@@ -120,6 +120,11 @@ export async function getR18CollectionPhotosAction(
   );
 }
 
+/** 登录弹窗左侧写真轮播：客户端首次打开弹窗时按需拉取 */
+export async function getAuthModalPhotos(): Promise<PhotoItem[] | null> {
+  return getAllPhotos({ ratio: 'portrait' });
+}
+
 export const getAllPhotos = cache(
   async ({
     ratio = 'landscape',

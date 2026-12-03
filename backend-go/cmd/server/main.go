@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -42,6 +43,16 @@ func main() {
 	if err != nil {
 		log.Fatalf("连接数据库失败: %v", err)
 	}
+	sqlDB, err := gormDB.DB()
+	if err != nil {
+		log.Fatalf("获取数据库连接失败: %v", err)
+	}
+	// 退出时最后关闭连接池：先注册、后执行，保证清理 goroutine 已停止
+	defer func() {
+		if err := sqlDB.Close(); err != nil {
+			log.Printf("关闭数据库连接失败: %v", err)
+		}
+	}()
 
 	if err := autoMigrate(gormDB); err != nil {
 		log.Fatalf("数据库迁移失败: %v", err)
@@ -85,22 +96,29 @@ func main() {
 		WriteTimeout: 30 * time.Second,
 	}
 
+	serveErr := make(chan error, 1)
 	go func() {
 		log.Printf("服务启动在 :%s", cfg.HTTPPort)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("服务启动失败: %v", err)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serveErr <- err
 		}
 	}()
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
-	log.Println("正在关闭服务...")
+
+	// 不用 log.Fatalf：正常退出也要让 defer 里的清理（停 goroutine、关连接池）跑完
+	select {
+	case <-quit:
+		log.Println("正在关闭服务...")
+	case err := <-serveErr:
+		log.Printf("服务异常退出: %v", err)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
-		log.Fatalf("服务关闭异常: %v", err)
+		log.Printf("服务关闭异常: %v", err)
 	}
 	log.Println("服务已退出")
 }
@@ -136,7 +154,7 @@ func startSessionCleaner(store repository.Store, t time.Duration) func() {
 		for {
 			select {
 			case <-ctx.Done():
-				once()
+				// 停机时不再执行 once：基于已取消 ctx 派生的超时上下文必然失败
 				return
 			case <-ticker.C:
 				once()
@@ -175,7 +193,7 @@ func startErrorLogCleaner(store repository.Store, t time.Duration) func() {
 		for {
 			select {
 			case <-ctx.Done():
-				once()
+				// 停机时不再执行 once：基于已取消 ctx 派生的超时上下文必然失败
 				return
 			case <-ticker.C:
 				once()

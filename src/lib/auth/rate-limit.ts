@@ -1,24 +1,35 @@
-interface RateLimitStore {
-  [key: string]: {
-    count: number;
-    resetTime: number;
-  };
+interface RateLimitRecord {
+  count: number;
+  resetTime: number;
 }
 
-const store: RateLimitStore = {};
+// 进程内限流表；用 Map 保证插入顺序，容量超限时可按最旧记录淘汰
+const store = new Map<string, RateLimitRecord>();
+const MAX_ENTRIES = 10_000;
 
 // 清理过期的记录
 function cleanup() {
   const now = Date.now();
-  for (const key in store) {
-    if (store[key].resetTime < now) {
-      delete store[key];
+  for (const [key, record] of store) {
+    if (record.resetTime < now) {
+      store.delete(key);
     }
   }
 }
 
-// 每5分钟清理一次
-setInterval(cleanup, 5 * 60 * 1000);
+// 容量兜底：先清过期项，仍超限则淘汰最早插入的记录，避免 identifier 无界增长
+function evictIfNeeded() {
+  if (store.size < MAX_ENTRIES) return;
+  cleanup();
+  while (store.size >= MAX_ENTRIES) {
+    const oldest = store.keys().next();
+    if (oldest.done) break;
+    store.delete(oldest.value);
+  }
+}
+
+// 每5分钟清理一次（unref 避免阻塞进程退出）
+setInterval(cleanup, 5 * 60 * 1000).unref?.();
 
 interface RateLimitOptions {
   windowMs: number; // 时间窗口（毫秒）
@@ -33,14 +44,15 @@ export function createRateLimiter(options: RateLimitOptions) {
       identifier: string
     ): Promise<{ success: boolean; remaining: number; resetTime: number }> => {
       const now = Date.now();
-      const record = store[identifier];
+      const record = store.get(identifier);
 
       if (!record || record.resetTime < now) {
         // 新窗口或窗口已过期
-        store[identifier] = {
+        evictIfNeeded();
+        store.set(identifier, {
           count: 1,
           resetTime: now + windowMs,
-        };
+        });
         return {
           success: true,
           remaining: max - 1,
@@ -83,4 +95,10 @@ export const apiRateLimiter = createRateLimiter({
 export const serverActionRateLimiter = createRateLimiter({
   windowMs: 60 * 1000, // 1分钟
   max: 60,
+});
+
+// 图片处理接口限制：1分钟内最多20次（防 Sharp CPU/内存耗尽）
+export const imageProcessRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 20,
 });

@@ -106,8 +106,12 @@ export async function processImageBuffer(
       );
     }
 
-    // 验证质量参数范围
-    if (options.quality < 1 || options.quality > 100) {
+    // 验证质量参数范围（拦截 NaN / Infinity）
+    if (
+      !Number.isFinite(options.quality) ||
+      options.quality < 1 ||
+      options.quality > 100
+    ) {
       throw new ImageProcessError(
         '质量参数必须在 1-100 之间',
         'INVALID_QUALITY'

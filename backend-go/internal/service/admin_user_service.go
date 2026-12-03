@@ -36,8 +36,9 @@ func CreateAdminUser(ctx context.Context, store repository.Store, input model.Ad
 		return nil, ErrAdminRoleInvalid
 	}
 
-	// 用户名唯一性
-	if _, err := store.GetAdminUserByUsername(ctx, input.Username); err == nil {
+	// 用户名唯一性（按 trim 后的值查重，避免存入值与查重值不一致）
+	username := strings.TrimSpace(input.Username)
+	if _, err := store.GetAdminUserByUsername(ctx, username); err == nil {
 		return nil, ErrAdminUsernameTaken
 	} else if !errors.Is(err, repository.ErrAdminUserNotFound) {
 		return nil, err
@@ -50,7 +51,7 @@ func CreateAdminUser(ctx context.Context, store repository.Store, input model.Ad
 
 	u := model.AdminUser{
 		ID:           uuid.NewString(),
-		Username:     strings.TrimSpace(input.Username),
+		Username:     username,
 		Avatar:       "/uploads/images/avatar/default-avatar.webp",
 		PasswordHash: string(hash),
 		Role:         input.Role,
@@ -87,6 +88,18 @@ func UpdateAdminUser(ctx context.Context, store repository.Store, id string, inp
 	patch := &model.AdminUserPatch{LastUpdated: &now}
 	if input.Username != nil {
 		t := strings.TrimSpace(*input.Username)
+		if t == "" {
+			return nil, fmt.Errorf("%w: 用户名不能为空", ErrInvalidAccountInput)
+		}
+		// 改名校验：命中其他用户视为重名；排除自身，允许大小写/空格差异之外的原地保存
+		existing, err := store.GetAdminUserByUsername(ctx, t)
+		if err == nil {
+			if existing.ID != id {
+				return nil, ErrAdminUsernameTaken
+			}
+		} else if !errors.Is(err, repository.ErrAdminUserNotFound) {
+			return nil, err
+		}
 		patch.Username = &t
 	}
 	if input.Avatar != nil {
@@ -117,11 +130,18 @@ func UpdateAdminUserPassword(ctx context.Context, store repository.Store, id, ne
 	now := time.Now()
 	mustChange := false
 	hashStr := string(hash)
-	return store.UpdateAdminUser(ctx, id, &model.AdminUserPatch{
+	if err := store.UpdateAdminUser(ctx, id, &model.AdminUserPatch{
 		PasswordHash:       &hashStr,
 		MustChangePassword: &mustChange,
 		LastUpdated:        &now,
-	})
+	}); err != nil {
+		return err
+	}
+	// 改密后立刻失效该用户的全部旧会话，避免旧 token 继续可用
+	if _, err := store.DeleteAdminSessionsByAdminUserID(ctx, id); err != nil {
+		return fmt.Errorf("清理后台用户旧会话: %w", err)
+	}
+	return nil
 }
 
 // DeleteAdminUser 删除后台用户

@@ -18,8 +18,12 @@ interface RolePermissionRow {
   permissions: Permission[];
 }
 
-// 内存缓存
-let cachedRolePermissions: Record<UserRole, Permission[]> | null = null;
+// 内存缓存（带 TTL；Go 不可用时的默认值只返回、不写入缓存，避免污染）
+const ROLE_PERMISSIONS_CACHE_TTL = 60_000;
+let cachedRolePermissions: {
+  data: Record<UserRole, Permission[]>;
+  at: number;
+} | null = null;
 
 /**
  * 从 Go 后端加载全部角色权限
@@ -46,16 +50,20 @@ async function loadFromGo(): Promise<Record<UserRole, Permission[]>> {
  * 读取角色权限配置（带内存缓存）
  */
 async function readRolePermissions(): Promise<Record<UserRole, Permission[]>> {
-  if (cachedRolePermissions) {
-    return cachedRolePermissions;
+  if (
+    cachedRolePermissions &&
+    Date.now() - cachedRolePermissions.at < ROLE_PERMISSIONS_CACHE_TTL
+  ) {
+    return cachedRolePermissions.data;
   }
   try {
-    cachedRolePermissions = await loadFromGo();
+    const data = await loadFromGo();
+    cachedRolePermissions = { data, at: Date.now() };
+    return data;
   } catch {
-    // Go 后端不可用时回退默认值
-    cachedRolePermissions = structuredClone(DEFAULT_ROLE_PERMISSIONS);
+    // Go 后端暂时不可用：只回退默认值，不写缓存，恢复后能重新读到真实配置
+    return structuredClone(DEFAULT_ROLE_PERMISSIONS);
   }
-  return cachedRolePermissions;
 }
 
 /**

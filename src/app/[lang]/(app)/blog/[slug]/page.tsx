@@ -39,10 +39,7 @@ export const generateMetadata = async ({
   params: Promise<{ slug: string }>;
 }) => {
   const { slug } = await params;
-  const [postResult] = await Promise.all([
-    getPublicBlog(slug),
-    tagStore.getByType('blog'),
-  ]);
+  const postResult = await getPublicBlog(slug);
 
   if (!postResult.success) {
     return {};

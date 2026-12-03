@@ -23,8 +23,9 @@ interface GoTagRow {
   lastUpdated: string;
 }
 
-// 内存缓存
-let cachedTags: TagsData | null = null;
+// 内存缓存（带 TTL；Go 不可用时的默认值只返回、不写入缓存，避免污染）
+const TAGS_CACHE_TTL = 60_000;
+let cachedTags: { data: TagsData; at: number } | null = null;
 
 // 将扁平的 Go 行数组转为嵌套的 TagsData 结构
 function rowsToTagsData(rows: GoTagRow[]): TagsData {
@@ -50,16 +51,17 @@ async function loadFromGo(): Promise<TagsData> {
 }
 
 async function readTags(): Promise<TagsData> {
-  if (cachedTags) {
-    return cachedTags;
+  if (cachedTags && Date.now() - cachedTags.at < TAGS_CACHE_TTL) {
+    return cachedTags.data;
   }
   try {
-    cachedTags = await loadFromGo();
+    const data = await loadFromGo();
+    cachedTags = { data, at: Date.now() };
+    return data;
   } catch {
-    // Go 后端不可用时回退默认值
-    cachedTags = getDefaultTags();
+    // Go 后端暂时不可用：只回退默认值，不写缓存，恢复后能重新读到真实数据
+    return getDefaultTags();
   }
-  return cachedTags;
 }
 
 export const tagStore = {

@@ -18,12 +18,15 @@ function internalSecret(): string {
 
 export async function proxyGoStream(
   path: string,
-  request: NextRequest
+  request: NextRequest,
+  cookie = ''
 ): Promise<NextResponse> {
   const upstream = `${baseUrl()}${path}`;
   const headers: Record<string, string> = {
     'X-Internal-Secret': internalSecret(),
   };
+  // 云音乐 cookie 由浏览器 localStorage 持有，经 ck 参数带到这里再转成请求头
+  if (cookie) headers['X-Cloud-Cookie'] = cookie;
 
   // 转发浏览器 Range 头（音频拖动 / <audio> seek）与其它下游需要的头
   const range = request.headers.get('range');

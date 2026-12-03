@@ -13,45 +13,56 @@ import (
 	"mahirofox-blog/backend-go/internal/model"
 )
 
-// Store 全部持久化操作的门面接口。
-// service 层只依赖本接口而非具体 *gorm.DB，因此可以注入 mock 实现。
-type Store interface {
-	// movies
+// 领域子接口：按模块拆分，便于 service 依赖最小能力集合、单测按需 mock。
+// 组合后的 Store 仍是完整门面，现有调用方无需改动。
+
+// MovieStore 电影
+type MovieStore interface {
 	ListMovies(ctx context.Context, q model.MovieQuery) (*model.MoviePage, error)
 	GetMovie(ctx context.Context, id string) (*model.Movie, error)
 	CreateMovie(ctx context.Context, m *model.Movie) error
 	UpdateMovie(ctx context.Context, id string, patch *model.MoviePatch) error
 	DeleteMovie(ctx context.Context, id string) error
+}
 
-	// moments
+// MomentStore 碎碎念
+type MomentStore interface {
 	ListMoments(ctx context.Context) ([]model.Moment, error)
 	GetMoment(ctx context.Context, id string) (*model.Moment, error)
 	CreateMoment(ctx context.Context, m *model.Moment) error
 	UpdateMoment(ctx context.Context, id string, patch *model.MomentPatch) error
 	DeleteMoment(ctx context.Context, id string) error
+}
 
-	// songs (music)
+// SongStore 音乐
+type SongStore interface {
 	ListSongs(ctx context.Context) ([]model.Song, error)
 	GetSong(ctx context.Context, id string) (*model.Song, error)
 	CreateSong(ctx context.Context, s *model.Song) error
 	UpdateSong(ctx context.Context, id string, patch *model.SongPatch) error
 	DeleteSong(ctx context.Context, id string) error
+}
 
-	// guestbook
+// GuestbookStore 留言墙
+type GuestbookStore interface {
 	ListGuestbook(ctx context.Context, approvedOnly bool) ([]model.GuestbookEntry, error)
 	GetGuestbook(ctx context.Context, id string) (*model.GuestbookEntry, error)
 	CreateGuestbook(ctx context.Context, e *model.GuestbookEntry) error
 	UpdateGuestbook(ctx context.Context, id string, patch *model.GuestbookPatch) error
 	DeleteGuestbook(ctx context.Context, id string) error
+}
 
-	// bugs
+// BugStore BUG 报告
+type BugStore interface {
 	ListBugs(ctx context.Context) ([]model.BugReport, error)
 	GetBug(ctx context.Context, id string) (*model.BugReport, error)
 	CreateBug(ctx context.Context, b *model.BugReport) error
 	UpdateBugStatus(ctx context.Context, id string, status model.BugStatus) error
 	DeleteBug(ctx context.Context, id string) error
+}
 
-	// accounts (前台用户)
+// AccountStore 前台用户
+type AccountStore interface {
 	ListAccounts(ctx context.Context) ([]model.Account, error)
 	GetAccountByID(ctx context.Context, id string) (*model.Account, error)
 	GetAccountByUsername(ctx context.Context, username string) (*model.Account, error)
@@ -61,56 +72,72 @@ type Store interface {
 	UpdateAccount(ctx context.Context, id string, patch *model.AccountPatch) error
 	ClearAccountGoogleSub(ctx context.Context, id string) error
 	DeleteAccount(ctx context.Context, id string) error
+}
 
-	// admin users (后台用户)
+// AdminUserStore 后台用户
+type AdminUserStore interface {
 	ListAdminUsers(ctx context.Context) ([]model.AdminUser, error)
 	GetAdminUserByID(ctx context.Context, id string) (*model.AdminUser, error)
 	GetAdminUserByUsername(ctx context.Context, username string) (*model.AdminUser, error)
 	CreateAdminUser(ctx context.Context, u *model.AdminUser) error
 	UpdateAdminUser(ctx context.Context, id string, patch *model.AdminUserPatch) error
 	DeleteAdminUser(ctx context.Context, id string) error
+}
 
-	// role permissions
+// RolePermissionStore 角色权限
+type RolePermissionStore interface {
 	ListRolePermissions(ctx context.Context) ([]model.RolePermission, error)
 	GetRolePermissions(ctx context.Context, role string) (*model.RolePermission, error)
 	UpsertRolePermissions(ctx context.Context, rp *model.RolePermission) error
 	DeleteRolePermissions(ctx context.Context, role string) error
+}
 
-	// tags
+// TagStore 标签
+type TagStore interface {
 	ListTags(ctx context.Context, tagType string) ([]model.Tag, error)
 	GetTag(ctx context.Context, id string, tagType string) (*model.Tag, error)
 	CreateTag(ctx context.Context, t *model.Tag) error
 	UpdateTag(ctx context.Context, id, tagType string, patch *model.TagPatch) error
 	DeleteTag(ctx context.Context, id, tagType string) error
+}
 
-	// admin sessions
+// AdminSessionStore 后台会话
+type AdminSessionStore interface {
 	CreateAdminSession(ctx context.Context, s *model.AdminSession) error
 	GetAdminSessionByToken(ctx context.Context, token string) (*model.AdminSession, error)
 	DeleteAdminSessionByToken(ctx context.Context, token string) error
 	DeleteAdminSessionsByAdminUserID(ctx context.Context, userID string) (int64, error)
 	UpdateAdminSessionLastUsedAt(ctx context.Context, token string, at time.Time) error
 	DeleteExpiredAdminSessions(ctx context.Context, now time.Time) (int64, error)
+}
 
-	// user sessions
+// UserSessionStore 前台会话
+type UserSessionStore interface {
 	CreateUserSession(ctx context.Context, s *model.UserSession) error
 	GetUserSessionByToken(ctx context.Context, token string) (*model.UserSession, error)
 	DeleteUserSessionByToken(ctx context.Context, token string) error
 	DeleteUserSessionsByAccountID(ctx context.Context, accountID string) (int64, error)
 	UpdateUserSessionLastUsedAt(ctx context.Context, token string, at time.Time) error
 	DeleteExpiredUserSessions(ctx context.Context, now time.Time) (int64, error)
+}
 
-	// analytics logs（埋点）
+// AnalyticsStore 埋点
+type AnalyticsStore interface {
 	CreateAnalyticsLog(ctx context.Context, l *model.AnalyticsLog) error
 	ListAnalyticsLogs(ctx context.Context, limit int) ([]model.AnalyticsLog, error)
 	CountAnalyticsLogs(ctx context.Context) (int64, error)
 	CountExpiredAnalyticsLogs(ctx context.Context, before time.Time) (int64, error)
 	DeleteExpiredAnalyticsLogs(ctx context.Context, before time.Time) (int64, error)
+}
 
-	// operation logs（管理端操作审计）
+// OperationLogStore 管理端操作审计
+type OperationLogStore interface {
 	CreateOperationLog(ctx context.Context, l *model.OperationLog) error
 	ListOperationLogs(ctx context.Context, q model.OperationLogQuery) (*model.OperationLogPage, error)
+}
 
-	// error logs（后端错误记录）
+// ErrorLogStore 后端错误记录
+type ErrorLogStore interface {
 	CreateErrorLog(ctx context.Context, l *model.ErrorLog) error
 	FindRecentErrorLogByFingerprint(ctx context.Context, fingerprint string, since time.Time) (*model.ErrorLog, error)
 	IncrementErrorLogCount(ctx context.Context, id string, lastSeen time.Time) error
@@ -119,13 +146,35 @@ type Store interface {
 	DeleteErrorLog(ctx context.Context, id string) (int64, error)
 	DeleteErrorLogs(ctx context.Context, ids []string) (int64, error)
 	DeleteErrorLogsBefore(ctx context.Context, before time.Time) (int64, error)
+}
 
-	// conversations（AI 对话存储：前端保留 AI 逻辑，本层仅负责落盘与读取）
+// ConversationStore AI 对话存储（前端保留 AI 逻辑，本层仅负责落盘与读取）
+type ConversationStore interface {
 	UpsertConversation(ctx context.Context, c *model.Conversation) error
 	GetConversationByID(ctx context.Context, userID, kind, id string) (*model.Conversation, error)
 	ListConversationSummariesByUser(ctx context.Context, userID, kind string) ([]model.ConversationSummary, error)
 	DeleteConversation(ctx context.Context, userID, kind, id string) (int64, error)
 	UpdateConversationTitle(ctx context.Context, userID, kind, id, title string) error
+}
+
+// Store 全部持久化操作的门面接口（各领域子接口组合）。
+// service 层只依赖本接口而非具体 *gorm.DB，因此可以注入 mock 实现。
+type Store interface {
+	MovieStore
+	MomentStore
+	SongStore
+	GuestbookStore
+	BugStore
+	AccountStore
+	AdminUserStore
+	RolePermissionStore
+	TagStore
+	AdminSessionStore
+	UserSessionStore
+	AnalyticsStore
+	OperationLogStore
+	ErrorLogStore
+	ConversationStore
 }
 
 // GormStore 基于 *gorm.DB 的默认实现。

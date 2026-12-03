@@ -88,7 +88,7 @@ export async function POST(req: Request) {
   // ai@7 的 streamText 是单步的（工具调用后不再生成文本），多步自动循环需用
   // ToolLoopAgent：它自动执行“模型→工具→模型...”直到模型不再请求工具。
   const agent = new ToolLoopAgent({
-    model: getModel(body.provider, body.model),
+    model: getModel(selectedProvider, body.model),
     ...(selectedProvider === 'deepseek' ? { tools: agentTools } : {}),
   });
 

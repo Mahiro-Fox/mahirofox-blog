@@ -17,7 +17,12 @@ export async function GET(request: NextRequest) {
   const qs = new URLSearchParams({ mid });
   const mediaMid = searchParams.get('mediaMid') || '';
   const quality = searchParams.get('quality') || '';
+  const cookie = searchParams.get('ck') || '';
   if (mediaMid) qs.set('mediaMid', mediaMid);
   if (quality) qs.set('quality', quality);
-  return proxyGoStream(`/api/cloudmusic/qq/audio?${qs.toString()}`, request);
+  return proxyGoStream(
+    `/api/cloudmusic/qq/audio?${qs.toString()}`,
+    request,
+    cookie
+  );
 }

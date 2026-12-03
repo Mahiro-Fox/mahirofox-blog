@@ -1,11 +1,14 @@
-import { MAX_FILE_SIZE } from '@/constant';
+import { MAX_FILE_SIZE, MAX_FILES_COUNT, MAX_TOTAL_SIZE } from '@/constant';
 import { NextRequest, NextResponse } from 'next/server';
+import { imageProcessRateLimiter } from '@/lib/auth/rate-limit';
 import {
   bufferToBase64,
   getMimeType,
   ImageProcessOptions,
   ProcessedImageMetadata,
-  processImagesGenerator,
+  processImageBuffer,
+  ResizeFit,
+  TargetFormat,
 } from '@/lib/media/image-processor';
 
 /**
@@ -54,24 +57,162 @@ const DEFAULT_OPTIONS: ImageProcessOptions = {
   convertAnimation: false,
 };
 
+const VALID_FORMATS = new Set<TargetFormat>(['webp', 'png', 'jpeg', 'avif']);
+const VALID_RESIZE_FITS = new Set<ResizeFit>(['cover', 'contain', 'inside']);
+const MAX_RESIZE_DIMENSION = 10_000;
+
+function errorJson(
+  error: string,
+  status: number,
+  headers?: HeadersInit
+): NextResponse<ProcessImageResponse> {
+  return NextResponse.json(
+    {
+      success: false,
+      results: [],
+      total: 0,
+      successCount: 0,
+      failureCount: 0,
+      error,
+    },
+    { status, headers }
+  );
+}
+
+function getClientIp(request: NextRequest): string {
+  return (
+    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    request.headers.get('x-real-ip') ||
+    'unknown'
+  );
+}
+
+function isValidResizeDimension(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= MAX_RESIZE_DIMENSION
+  );
+}
+
+function parseAndValidateOptions(
+  raw: unknown
+): { ok: true; options: ImageProcessOptions } | { ok: false; error: string } {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: '配置选项必须为 JSON 对象' };
+  }
+
+  const parsed = raw as Record<string, unknown>;
+  const targetFormat =
+    parsed.targetFormat !== undefined
+      ? parsed.targetFormat
+      : DEFAULT_OPTIONS.targetFormat;
+  if (
+    typeof targetFormat !== 'string' ||
+    !VALID_FORMATS.has(targetFormat as TargetFormat)
+  ) {
+    return {
+      ok: false,
+      error: '不支持的目标格式，请使用 webp、png、jpeg 或 avif',
+    };
+  }
+
+  const quality =
+    parsed.quality !== undefined ? parsed.quality : DEFAULT_OPTIONS.quality;
+  if (
+    typeof quality !== 'number' ||
+    !Number.isFinite(quality) ||
+    quality < 1 ||
+    quality > 100
+  ) {
+    return { ok: false, error: '质量参数必须在 1-100 之间' };
+  }
+
+  const keepMetadata =
+    parsed.keepMetadata !== undefined
+      ? parsed.keepMetadata
+      : DEFAULT_OPTIONS.keepMetadata;
+  const convertAnimation =
+    parsed.convertAnimation !== undefined
+      ? parsed.convertAnimation
+      : DEFAULT_OPTIONS.convertAnimation;
+  if (
+    typeof keepMetadata !== 'boolean' ||
+    typeof convertAnimation !== 'boolean'
+  ) {
+    return { ok: false, error: '布尔配置参数格式无效' };
+  }
+
+  let resize: ImageProcessOptions['resize'];
+  if (parsed.resize !== undefined) {
+    if (
+      parsed.resize === null ||
+      typeof parsed.resize !== 'object' ||
+      Array.isArray(parsed.resize)
+    ) {
+      return { ok: false, error: '调整尺寸配置格式无效' };
+    }
+    const r = parsed.resize as Record<string, unknown>;
+    if (r.width !== undefined && !isValidResizeDimension(r.width)) {
+      return {
+        ok: false,
+        error: `调整宽度必须为 1-${MAX_RESIZE_DIMENSION} 的整数`,
+      };
+    }
+    if (r.height !== undefined && !isValidResizeDimension(r.height)) {
+      return {
+        ok: false,
+        error: `调整高度必须为 1-${MAX_RESIZE_DIMENSION} 的整数`,
+      };
+    }
+    if (
+      r.fit !== undefined &&
+      (typeof r.fit !== 'string' || !VALID_RESIZE_FITS.has(r.fit as ResizeFit))
+    ) {
+      return { ok: false, error: '不支持的裁剪适配模式' };
+    }
+    resize = {
+      width: r.width as number | undefined,
+      height: r.height as number | undefined,
+      fit: r.fit as ResizeFit | undefined,
+    };
+  }
+
+  return {
+    ok: true,
+    options: {
+      targetFormat: targetFormat as TargetFormat,
+      quality: Math.round(quality),
+      keepMetadata,
+      convertAnimation,
+      resize,
+    },
+  };
+}
+
 /**
  * POST /next-api/image/process
  *
  * 接收 multipart/form-data 表单数据，处理单张或多张图片
- *
- * 请求格式：
- * - Content-Type: multipart/form-data
- * - files: 图片文件（支持多张）
- * - options: JSON 字符串格式的配置选项（可选）
- *
- * 响应格式：
- * - Content-Type: application/json
- * - 返回处理结果数组，包含每张图片的处理状态、元数据和 Base64 数据
  */
 export async function POST(
   request: NextRequest
 ): Promise<NextResponse<ProcessImageResponse>> {
   try {
+    const rateLimit = await imageProcessRateLimiter.check(
+      `image-process:${getClientIp(request)}`
+    );
+    if (!rateLimit.success) {
+      const retryAfter = Math.max(
+        1,
+        Math.ceil((rateLimit.resetTime - Date.now()) / 1000)
+      );
+      return errorJson('请求过于频繁，请稍后再试', 429, {
+        'Retry-After': String(retryAfter),
+      });
+    }
+
     // 解析 multipart/form-data
     const formData = await request.formData();
 
@@ -85,152 +226,87 @@ export async function POST(
       }
     });
 
-    // 验证是否有文件上传
     if (files.length === 0) {
-      return NextResponse.json(
-        {
-          success: false,
-          results: [],
-          total: 0,
-          successCount: 0,
-          failureCount: 0,
-          error: '未检测到上传的图片文件',
-        },
-        { status: 400 }
-      );
+      return errorJson('未检测到上传的图片文件', 400);
+    }
+    if (files.length > MAX_FILES_COUNT) {
+      return errorJson(`单次最多处理 ${MAX_FILES_COUNT} 张图片`, 400);
     }
 
-    // 提取配置选项
+    // 提取并严格校验配置选项
     let options: ImageProcessOptions = DEFAULT_OPTIONS;
-    const optionsString = formData.get('options') as string | null;
+    const optionsString = formData.get('options');
 
-    if (optionsString) {
+    if (typeof optionsString === 'string' && optionsString.length > 0) {
+      let parsedJson: unknown;
       try {
-        const parsedOptions = JSON.parse(
-          optionsString
-        ) as Partial<ImageProcessOptions>;
-        // 合并默认配置和用户配置
-        options = {
-          ...DEFAULT_OPTIONS,
-          ...parsedOptions,
-        };
+        parsedJson = JSON.parse(optionsString);
       } catch {
-        return NextResponse.json(
-          {
-            success: false,
-            results: [],
-            total: 0,
-            successCount: 0,
-            failureCount: 0,
-            error: '配置选项 JSON 格式错误',
-          },
-          { status: 400 }
-        );
+        return errorJson('配置选项 JSON 格式错误', 400);
       }
+      const validated = parseAndValidateOptions(parsedJson);
+      if (!validated.ok) {
+        return errorJson(validated.error, 400);
+      }
+      options = validated.options;
     }
 
-    // 验证配置选项
-    if (
-      !options.targetFormat ||
-      !['webp', 'png', 'jpeg', 'avif'].includes(options.targetFormat)
-    ) {
-      return NextResponse.json(
-        {
-          success: false,
-          results: [],
-          total: 0,
-          successCount: 0,
-          failureCount: 0,
-          error: '不支持的目标格式，请使用 webp、png、jpeg 或 avif',
-        },
-        { status: 400 }
-      );
-    }
-
-    if (options.quality < 1 || options.quality > 100) {
-      return NextResponse.json(
-        {
-          success: false,
-          results: [],
-          total: 0,
-          successCount: 0,
-          failureCount: 0,
-          error: '质量参数必须在 1-100 之间',
-        },
-        { status: 400 }
-      );
-    }
-
-    // 检查文件大小
+    // 检查单文件与总大小，防止超大请求体
+    let totalSize = 0;
     for (const file of files) {
+      if (file.size === 0) {
+        return errorJson(`文件 ${file.name} 为空`, 400);
+      }
       if (file.size > MAX_FILE_SIZE) {
-        return NextResponse.json(
-          {
-            success: false,
-            results: [],
-            total: 0,
-            successCount: 0,
-            failureCount: 0,
-            error: `文件 ${file.name} 超过 20MB 限制`,
-          },
-          { status: 400 }
+        return errorJson(
+          `文件 ${file.name} 超过 ${MAX_FILE_SIZE / 1024 / 1024}MB 限制`,
+          400
+        );
+      }
+      totalSize += file.size;
+      if (totalSize > MAX_TOTAL_SIZE) {
+        return errorJson(
+          `总文件大小超过 ${MAX_TOTAL_SIZE / 1024 / 1024}MB 限制`,
+          400
         );
       }
     }
 
-    // 将 File 对象转换为 Buffer 数组
-    const imageBuffers: Buffer[] = [];
-    const fileNames: string[] = [];
-
-    for (const file of files) {
-      const arrayBuffer = await file.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
-      imageBuffers.push(buffer);
-      fileNames.push(file.name);
-    }
-
-    // 创建流式响应
+    // 创建流式响应：逐个转换 Buffer 并交给 Sharp，避免并发把所有文件全量读入内存
     const encoder = new TextEncoder();
+    const mimeType = getMimeType(options.targetFormat);
     const stream = new ReadableStream({
       async start(controller) {
         try {
-          // 发送开始信号
           controller.enqueue(
             encoder.encode(
               JSON.stringify({ type: 'start', total: files.length }) + '\n'
             )
           );
 
-          // 批量处理图片（生成器模式）
-          for await (const { index, result } of processImagesGenerator(
-            imageBuffers,
-            options
-          )) {
-            const originalName = fileNames[index] || `image_${index + 1}`;
+          for (let index = 0; index < files.length; index++) {
+            const file = files[index];
+            const originalName = file.name || `image_${index + 1}`;
             let finalResult: SingleImageResult;
 
-            if (
-              result.metadata.format === 'error' ||
-              result.buffer.length === 0
-            ) {
+            try {
+              const buffer = Buffer.from(await file.arrayBuffer());
+              const result = await processImageBuffer(buffer, options);
+              finalResult = {
+                success: true,
+                metadata: result.metadata,
+                base64: bufferToBase64(result.buffer, mimeType),
+                originalName,
+              };
+            } catch {
               finalResult = {
                 success: false,
                 error: '图片处理失败',
                 errorCode: 'PROCESSING_FAILED',
                 originalName,
               };
-            } else {
-              const mimeType = getMimeType(options.targetFormat);
-              const base64 = bufferToBase64(result.buffer, mimeType);
-              finalResult = {
-                success: true,
-                metadata: result.metadata,
-                base64,
-                originalName,
-              };
             }
 
-            // 发送单条结果
             controller.enqueue(
               encoder.encode(
                 JSON.stringify({ type: 'result', index, result: finalResult }) +
@@ -239,7 +315,6 @@ export async function POST(
             );
           }
 
-          // 发送完成信号
           controller.enqueue(
             encoder.encode(JSON.stringify({ type: 'done' }) + '\n')
           );
@@ -268,19 +343,10 @@ export async function POST(
       },
     });
   } catch (error) {
-    // 处理未知错误
     console.error('图片处理 API 错误:', error);
-
-    return NextResponse.json(
-      {
-        success: false,
-        results: [],
-        total: 0,
-        successCount: 0,
-        failureCount: 0,
-        error: error instanceof Error ? error.message : '服务器内部错误',
-      },
-      { status: 500 }
+    return errorJson(
+      error instanceof Error ? error.message : '服务器内部错误',
+      500
     );
   }
 }

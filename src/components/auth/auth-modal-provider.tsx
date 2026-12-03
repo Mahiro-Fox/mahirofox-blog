@@ -5,8 +5,10 @@ import {
   useCallback,
   useContext,
   useMemo,
+  useRef,
   useState,
 } from 'react';
+import { getAuthModalPhotos } from '@/actions/app/photos';
 import type { PhotoItem } from '@/lib/content/photos';
 import { AuthModal } from './auth-modal';
 
@@ -30,21 +32,27 @@ const AuthModalContext = createContext<AuthModalContextValue | null>(null);
  */
 export function AuthModalProvider({
   children,
-  photos,
   googleEnabled,
 }: {
   children?: React.ReactNode;
-  /** 左侧写真轮播的竖构图图片，透传给弹窗 */
-  photos?: PhotoItem[] | null;
   /** 是否展示「使用 Google 继续」 */
   googleEnabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [options, setOptions] = useState<AuthModalOpenOptions>({});
+  // 写真图只在首次打开弹窗时取一次，避免每个前台页面渲染都扫描图库
+  const [photos, setPhotos] = useState<PhotoItem[] | null>(null);
+  const photosRequested = useRef(false);
 
   const openAuthModal = useCallback((opts: AuthModalOpenOptions = {}) => {
     setOptions(opts);
     setOpen(true);
+    if (!photosRequested.current) {
+      photosRequested.current = true;
+      getAuthModalPhotos()
+        .then(setPhotos)
+        .catch(() => setPhotos(null));
+    }
   }, []);
 
   const closeAuthModal = useCallback(() => setOpen(false), []);

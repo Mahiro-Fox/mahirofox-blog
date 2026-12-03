@@ -13,6 +13,12 @@ func cloudClient() *http.Client {
 	return service.SharedClient()
 }
 
+// neteaseCookieFromRequest 读取前端随请求携带的网易云 cookie。
+// cookie 由浏览器 localStorage 持有，后端不再保存站点级副本。
+func neteaseCookieFromRequest(c *gin.Context) string {
+	return service.NormalizeNeteaseCookie(c.GetHeader("X-Cloud-Cookie"))
+}
+
 // parseLimit 解析 limit 查询参数，非法数值返回默认值
 func parseLimit(c *gin.Context, key string, def int) int {
 	raw := c.Query(key)
@@ -31,7 +37,7 @@ func NeteaseSearchHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		keywords := c.Query("keywords")
 		limit := parseLimit(c, "limit", 10)
-		songs := service.NeteaseSearch(c.Request.Context(), cloudClient(), keywords, limit, service.GetNeteaseCookie())
+		songs := service.NeteaseSearch(c.Request.Context(), cloudClient(), keywords, limit, neteaseCookieFromRequest(c))
 		c.JSON(http.StatusOK, gin.H{"songs": songs})
 	}
 }
@@ -41,7 +47,7 @@ func NeteasePlayableHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := c.Query("id")
 		br := c.Query("br")
-		u := service.GetNeteasePlayableURL(c.Request.Context(), cloudClient(), id, service.GetNeteaseCookie(), br)
+		u := service.GetNeteasePlayableURL(c.Request.Context(), cloudClient(), id, neteaseCookieFromRequest(c), br)
 		c.JSON(http.StatusOK, gin.H{"url": u})
 	}
 }
@@ -49,7 +55,7 @@ func NeteasePlayableHandler() gin.HandlerFunc {
 // NeteaseAccountHandler GET /api/cloudmusic/netease/account
 func NeteaseAccountHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		account := service.NeteaseAccount(c.Request.Context(), cloudClient(), service.GetNeteaseCookie())
+		account := service.NeteaseAccount(c.Request.Context(), cloudClient(), neteaseCookieFromRequest(c))
 		c.JSON(http.StatusOK, account)
 	}
 }
@@ -58,7 +64,7 @@ func NeteaseAccountHandler() gin.HandlerFunc {
 func NeteaseDailyHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		limit := parseLimit(c, "limit", 20)
-		_, songs := service.NeteaseDaily(c.Request.Context(), cloudClient(), service.GetNeteaseCookie(), limit)
+		_, songs := service.NeteaseDaily(c.Request.Context(), cloudClient(), neteaseCookieFromRequest(c), limit)
 		c.JSON(http.StatusOK, gin.H{"songs": songs})
 	}
 }
@@ -66,7 +72,7 @@ func NeteaseDailyHandler() gin.HandlerFunc {
 // NeteasePlaylistsHandler GET /api/cloudmusic/netease/playlists
 func NeteasePlaylistsHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		valid, playlists := service.NeteaseUserPlaylists(c.Request.Context(), cloudClient(), service.GetNeteaseCookie())
+		valid, playlists := service.NeteaseUserPlaylists(c.Request.Context(), cloudClient(), neteaseCookieFromRequest(c))
 		if !valid {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "网易云未登录", "playlists": []any{}})
 			return
@@ -80,7 +86,7 @@ func NeteasePlaylistHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := c.Query("id")
 		limit := parseLimit(c, "limit", 200)
-		songs, totalCount, rawTrackCount := service.NeteasePlaylist(c.Request.Context(), cloudClient(), id, service.GetNeteaseCookie(), limit)
+		songs, totalCount, rawTrackCount := service.NeteasePlaylist(c.Request.Context(), cloudClient(), id, neteaseCookieFromRequest(c), limit)
 		c.JSON(http.StatusOK, gin.H{
 			"songs":         songs,
 			"totalCount":    totalCount,
@@ -103,7 +109,7 @@ func NeteaseAudioHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := c.Query("id")
 		br := c.Query("br")
-		u := service.GetNeteasePlayableURL(c.Request.Context(), cloudClient(), id, service.GetNeteaseCookie(), br)
+		u := service.GetNeteasePlayableURL(c.Request.Context(), cloudClient(), id, neteaseCookieFromRequest(c), br)
 		if u == "" {
 			c.JSON(http.StatusNotFound, gin.H{"error": "网易云无可播放地址"})
 			return
@@ -133,16 +139,15 @@ func NeteaseQRKeyHandler() gin.HandlerFunc {
 }
 
 // NeteaseQRCheckHandler GET /api/cloudmusic/netease/qr/check?key=
-// 轮询扫码状态；code=803 时把上游下发的 cookie 写入后端单例并持久化，同时回传规范化后的 cookie，
-// 供前端保存到本地存储以保持界面状态与后续请求一致（与手动粘贴 cookie 的效果相同）。
+// 轮询扫码状态；code=803 时回传规范化后的 cookie，由前端保存到 localStorage，
+// 后续请求随 X-Cloud-Cookie 头带回，后端不保存任何站点级 cookie。
 func NeteaseQRCheckHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		key := c.Query("key")
 		code, cookie, message := service.NeteaseQRCheck(c.Request.Context(), cloudClient(), key)
-		payload := gin.H{"code": code, "message": message, "saved": false}
+		payload := gin.H{"code": code, "message": message}
 		if code == 803 && cookie != "" {
-			payload["cookie"] = service.SetNeteaseCookie(cookie)
-			payload["saved"] = true
+			payload["cookie"] = service.NormalizeNeteaseCookie(cookie)
 		}
 		c.JSON(http.StatusOK, payload)
 	}

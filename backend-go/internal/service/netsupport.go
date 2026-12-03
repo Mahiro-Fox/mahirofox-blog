@@ -98,6 +98,9 @@ type cacheEntry[V any] struct {
 	expiresAt time.Time
 }
 
+// ttlCacheMaxEntries 单个 TTL 缓存的容量上限，防止 key 数量（含用户 cookie 维度）无界增长。
+const ttlCacheMaxEntries = 2048
+
 type ttlCache[K comparable, V any] struct {
 	mu  sync.Mutex
 	ttl time.Duration
@@ -123,7 +126,22 @@ func (c *ttlCache[K, V]) Get(key K) (V, bool) {
 func (c *ttlCache[K, V]) Set(key K, value V) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.m[key] = cacheEntry[V]{value: value, expiresAt: time.Now().Add(c.ttl)}
+	now := time.Now()
+	// 先清过期项；仍满则按 map 迭代顺序淘汰若干项，保证容量有界
+	if len(c.m) >= ttlCacheMaxEntries {
+		for k, entry := range c.m {
+			if now.After(entry.expiresAt) {
+				delete(c.m, k)
+			}
+		}
+		for k := range c.m {
+			if len(c.m) < ttlCacheMaxEntries {
+				break
+			}
+			delete(c.m, k)
+		}
+	}
+	c.m[key] = cacheEntry[V]{value: value, expiresAt: now.Add(c.ttl)}
 }
 
 func (c *ttlCache[K, V]) Clear() {

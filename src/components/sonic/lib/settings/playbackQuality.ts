@@ -87,27 +87,45 @@ export function writePlaybackQualitySettingsStorage(
   );
 }
 
+/**
+ * 音频通过 <audio src> 播放，无法附加自定义请求头，因此把 localStorage 里的
+ * cookie 放进 ck 参数，由 Next 的代理路由取出后转成 X-Cloud-Cookie 再请求 Go。
+ */
+function withCookieParam(params: URLSearchParams, cookie?: string) {
+  const value = (cookie ?? '').replace(/[\r\n]+/g, ' ');
+  if (value.trim()) params.set('ck', value.trim());
+  return params;
+}
+
 export function buildQQPlaybackUrl(
   path: string,
   song: { mid: string; mediaMid?: string },
-  settings: PlaybackQualitySettings
+  settings: PlaybackQualitySettings,
+  cookie = ''
 ) {
-  const params = new URLSearchParams({
-    mid: song.mid,
-    mediaMid: song.mediaMid || '',
-    quality: normalizePlaybackQualitySettings(settings).qqQuality,
-  });
+  const params = withCookieParam(
+    new URLSearchParams({
+      mid: song.mid,
+      mediaMid: song.mediaMid || '',
+      quality: normalizePlaybackQualitySettings(settings).qqQuality,
+    }),
+    cookie
+  );
   return `${path}?${params.toString()}`;
 }
 
 export function buildNeteasePlaybackUrl(
   path: string,
   id: number | string,
-  settings: PlaybackQualitySettings
+  settings: PlaybackQualitySettings,
+  cookie = ''
 ) {
-  const params = new URLSearchParams({
-    id: String(id),
-    br: normalizePlaybackQualitySettings(settings).neteaseBitrate,
-  });
+  const params = withCookieParam(
+    new URLSearchParams({
+      id: String(id),
+      br: normalizePlaybackQualitySettings(settings).neteaseBitrate,
+    }),
+    cookie
+  );
   return `${path}?${params.toString()}`;
 }

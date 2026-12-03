@@ -1263,7 +1263,8 @@ export function UI({
           buildQQPlaybackUrl(
             '/next-api/cloudmusic/qq/audio',
             qqSong,
-            playbackQualitySettings
+            playbackQualitySettings,
+            requestQQCookie
           )
         );
         engine.play();
@@ -1292,7 +1293,8 @@ export function UI({
         buildNeteasePlaybackUrl(
           '/next-api/cloudmusic/netease/audio',
           song.id,
-          playbackQualitySettings
+          playbackQualitySettings,
+          requestCookie
         )
       );
       engine.play();
@@ -1399,7 +1401,8 @@ export function UI({
         buildQQPlaybackUrl(
           '/next-api/cloudmusic/qq/audio',
           { mid, mediaMid },
-          playbackQualitySettings
+          playbackQualitySettings,
+          requestQQCookie
         )
       );
     } else {
@@ -1408,7 +1411,8 @@ export function UI({
         buildNeteasePlaybackUrl(
           '/next-api/cloudmusic/netease/audio',
           song.id,
-          playbackQualitySettings
+          playbackQualitySettings,
+          requestCookie
         )
       );
     }

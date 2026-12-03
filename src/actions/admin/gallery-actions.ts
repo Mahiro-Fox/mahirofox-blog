@@ -1,6 +1,7 @@
 'use server';
 
 import { DEFAULT_GALLERY_LIST_LIMIT } from '@/config';
+import { cache } from 'react';
 import { paginateItems, PaginationResult } from '@/lib/shared/pagination';
 import {
   createGalleryFile,
@@ -79,30 +80,37 @@ export async function getPublicGalleries(
   }
 }
 
+// generateMetadata 与页面组件会在同一请求里各调一次，用 React.cache 复用磁盘读取
+const getPublicGalleryCached = cache(
+  async (slug: string): Promise<ActionResponse<Gallery>> => {
+    try {
+      const detail = await readGalleryDetail(slug);
+      return {
+        success: true,
+        data: {
+          slug,
+          title: detail.title,
+          description: detail.description,
+          thumbnail: detail.thumbnail,
+          isPortrait: detail.isPortrait,
+          lastUpdated: detail.lastUpdated,
+          tags: detail.tags,
+        },
+      };
+    } catch (error) {
+      logger.error('获取图库详情失败', error, { slug });
+      return {
+        success: false,
+        error: getErrorMessage(error, '获取图库详情失败'),
+      };
+    }
+  }
+);
+
 export async function getPublicGallery(
   slug: string
 ): Promise<ActionResponse<Gallery>> {
-  try {
-    const detail = await readGalleryDetail(slug);
-    return {
-      success: true,
-      data: {
-        slug,
-        title: detail.title,
-        description: detail.description,
-        thumbnail: detail.thumbnail,
-        isPortrait: detail.isPortrait,
-        lastUpdated: detail.lastUpdated,
-        tags: detail.tags,
-      },
-    };
-  } catch (error) {
-    logger.error('获取图库详情失败', error, { slug });
-    return {
-      success: false,
-      error: getErrorMessage(error, '获取图库详情失败'),
-    };
-  }
+  return getPublicGalleryCached(slug);
 }
 
 export async function adminGetGalleries(): Promise<

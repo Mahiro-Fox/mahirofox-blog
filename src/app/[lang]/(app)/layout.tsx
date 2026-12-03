@@ -1,7 +1,6 @@
 import { ShaderBackground } from '@/app/[lang]/(app)/_components/shader-background';
 import { APP_URL, siteConfig } from '@/config';
 import { Suspense } from 'react';
-import { getAllPhotos } from '@/actions/app/photos';
 import { AuthModalProvider } from '@/components/auth/auth-modal-provider';
 import { FloatActions } from '@/components/layout/float-actions';
 import { MusicShell } from '@/components/layout/music-shell';
@@ -77,24 +76,21 @@ interface AppLayoutProps {
   params: Promise<{ lang: string }>;
 }
 
+// 用户态单独查询并包在 Suspense 里，避免一次 Go 校验阻塞整页 TTFB
+async function SiteHeaderWithUser() {
+  const frontendUser = await getCurrentUser();
+  return <SiteHeader initialUserAuth={frontendUser} />;
+}
+
 export default async function AppLayout({ children, params }: AppLayoutProps) {
   const { lang } = await params;
-  const [
-    navDictionary,
-    footerDictionary,
-    homeDictionary,
-    loginDictionary,
-    authPhotos,
-    frontendUser,
-  ] = await Promise.all([
-    getDictionary(lang, 'header'),
-    getDictionary(lang, 'footer'),
-    getDictionary(lang, 'home'),
-    getDictionary(lang, 'login'),
-    // 登录弹窗左侧写真轮播（竖构图）
-    getAllPhotos({ ratio: 'portrait' }),
-    getCurrentUser(),
-  ]);
+  const [navDictionary, footerDictionary, homeDictionary, loginDictionary] =
+    await Promise.all([
+      getDictionary(lang, 'header'),
+      getDictionary(lang, 'footer'),
+      getDictionary(lang, 'home'),
+      getDictionary(lang, 'login'),
+    ]);
   return (
     <div className="bg-background relative z-10 flex min-h-svh flex-col">
       {/* 全屏着色器背景 — 作为首个子元素，负 z-index 落在根 div 背景之上、内容之下 */}
@@ -108,13 +104,12 @@ export default async function AppLayout({ children, params }: AppLayoutProps) {
         }}
       >
         {/* 全局登录/注册弹窗：header、chat 等就地打开 */}
-        <AuthModalProvider
-          photos={authPhotos}
-          googleEnabled={isGoogleOAuthEnabled()}
-        >
+        <AuthModalProvider googleEnabled={isGoogleOAuthEnabled()}>
           {/* ── 顶部滚动进度条 ── */}
           {/* <ScrollProgress /> */}
-          <SiteHeader initialUserAuth={frontendUser} />
+          <Suspense fallback={null}>
+            <SiteHeaderWithUser />
+          </Suspense>
           <main className="flex min-h-[calc(100vh-56px)] flex-1 flex-col pt-14 lg:pt-16">
             {children}
           </main>

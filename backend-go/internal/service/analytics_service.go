@@ -113,8 +113,9 @@ func parseDevice(ua string) model.AnalyticsDevice {
 // ============================================================
 
 const (
-	geoCacheTTL     = 10 * time.Hour // 单 IP 解析结果缓存时长
-	geoQueryTimeout = 3 * time.Second
+	geoCacheTTL        = 10 * time.Hour // 单 IP 解析结果缓存时长
+	geoQueryTimeout    = 3 * time.Second
+	geoCacheMaxEntries = 4096 // 防止长期运行下 IP 维度缓存无界增长
 )
 
 // geoCacheEntry 单 IP 的解析结果 + 缓存时间
@@ -176,10 +177,28 @@ func resolveLocation(ctx context.Context, ip string) model.AnalyticsLocation {
 		Region:  orUnknown(payload.RegionName),
 		City:    orUnknown(payload.City),
 	}
-	geoCacheState.mu.Lock()
-	geoCacheState.m[clean] = geoCacheEntry{loc: loc, at: time.Now()}
-	geoCacheState.mu.Unlock()
+	setGeoCache(clean, loc, time.Now())
 	return loc
+}
+
+// setGeoCache 写入单 IP 解析结果；容量达到上限时先清过期项，仍满则淘汰旧项。
+func setGeoCache(ip string, loc model.AnalyticsLocation, now time.Time) {
+	geoCacheState.mu.Lock()
+	defer geoCacheState.mu.Unlock()
+	if len(geoCacheState.m) >= geoCacheMaxEntries {
+		for k, e := range geoCacheState.m {
+			if now.Sub(e.at) >= geoCacheTTL {
+				delete(geoCacheState.m, k)
+			}
+		}
+		for k := range geoCacheState.m {
+			if len(geoCacheState.m) < geoCacheMaxEntries {
+				break
+			}
+			delete(geoCacheState.m, k)
+		}
+	}
+	geoCacheState.m[ip] = geoCacheEntry{loc: loc, at: now}
 }
 
 func orUnknown(s string) string {

@@ -41,12 +41,6 @@ type CloudPlaylistDetail struct {
 	Songs       []CloudSong `json:"songs"`
 }
 
-// CloudCookieRequestBody 保存云音乐 cookie 的请求体
-type CloudCookieRequestBody struct {
-	Provider string `json:"provider" binding:"required"`
-	Cookie   string `json:"cookie"`
-}
-
 // CloudAccount 云音乐账号信息
 type CloudAccount struct {
 	Provider         string `json:"provider"`
@@ -59,8 +53,3 @@ type CloudAccount struct {
 	PlaybackKeyReady bool   `json:"playbackKeyReady,omitempty"`
 }
 
-// CloudCookieStatus 云音乐 cookie 状态（GET /api/cloudmusic/cookie）
-type CloudCookieStatus struct {
-	Netease CloudAccount `json:"netease"`
-	QQ      CloudAccount `json:"qq"`
-}

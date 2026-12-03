@@ -2,6 +2,7 @@
 
 import { DEFAULT_BLOG_LIST_LIMIT } from '@/config';
 import matter from 'gray-matter';
+import { cache } from 'react';
 import { paginateItems, PaginationResult } from '@/lib/shared/pagination';
 import {
   createBlogFile,
@@ -81,33 +82,40 @@ export async function getPublicBlogs(
   }
 }
 
+// generateMetadata 与页面组件会在同一请求里各调一次，用 React.cache 复用文件读取
+const getPublicBlogCached = cache(
+  async (slug: string): Promise<ActionResponse<Blog>> => {
+    try {
+      const content = await readBlogFile(slug);
+      const parsed = matter(content);
+
+      const blog: Blog = {
+        slug,
+        rawContent: content,
+        title: parsed.data.title || '',
+        description: parsed.data.description || '',
+        thumbnail: parsed.data.thumbnail,
+        isPortrait: parsed.data.isPortrait || false,
+        lastUpdated: parsed.data.lastUpdated || '',
+        tags: parsed.data.tags || [],
+        renderContent: parsed.content,
+      };
+
+      return { success: true, data: blog };
+    } catch (error) {
+      logger.error('获取博客详情失败', error, { slug });
+      return {
+        success: false,
+        error: getErrorMessage(error, '获取博客详情失败'),
+      };
+    }
+  }
+);
+
 export async function getPublicBlog(
   slug: string
 ): Promise<ActionResponse<Blog>> {
-  try {
-    const content = await readBlogFile(slug);
-    const parsed = matter(content);
-
-    const blog: Blog = {
-      slug,
-      rawContent: content,
-      title: parsed.data.title || '',
-      description: parsed.data.description || '',
-      thumbnail: parsed.data.thumbnail,
-      isPortrait: parsed.data.isPortrait || false,
-      lastUpdated: parsed.data.lastUpdated || '',
-      tags: parsed.data.tags || [],
-      renderContent: parsed.content,
-    };
-
-    return { success: true, data: blog };
-  } catch (error) {
-    logger.error('获取博客详情失败', error, { slug });
-    return {
-      success: false,
-      error: getErrorMessage(error, '获取博客详情失败'),
-    };
-  }
+  return getPublicBlogCached(slug);
 }
 
 export async function adminGetBlogs(): Promise<ActionResponse<AdminBlog[]>> {

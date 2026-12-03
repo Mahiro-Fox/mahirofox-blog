@@ -54,6 +54,22 @@ interface PlaylistPayload {
   error?: string;
 }
 
+/**
+ * cookie 由浏览器 localStorage 持有，每次请求随 X-Cloud-Cookie 头透传给 Go，
+ * 后端不再保存站点级副本（避免匿名请求篡改全站 cookie）。
+ * 头值不能包含换行，这里先把多行粘贴内容压成单行。
+ */
+function cookieOptions(cookie?: string): {
+  headers?: Record<string, string>;
+} {
+  const value = (cookie ?? '')
+    .split(/[\r\n]+/)
+    .map((line) => line.trim().replace(/;+$/, ''))
+    .filter(Boolean)
+    .join('; ');
+  return value ? { headers: { 'X-Cloud-Cookie': value } } : {};
+}
+
 function asNumber(v: any): number {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
@@ -82,11 +98,16 @@ function mapSongs(raw: any[] | undefined): CloudSong[] {
 
 // —— 网易云 ——
 
-export async function neteaseSearchAction(keywords: string, limit = 30) {
+export async function neteaseSearchAction(
+  keywords: string,
+  limit = 30,
+  cookie = ''
+) {
   const query = buildQuery({ keywords, limit: String(limit) });
   try {
     const data = await goFetch<CloudSearchPayload>(
-      `/api/cloudmusic/netease/search${query}`
+      `/api/cloudmusic/netease/search${query}`,
+      cookieOptions(cookie)
     );
     return {
       ok: true,
@@ -99,11 +120,16 @@ export async function neteaseSearchAction(keywords: string, limit = 30) {
   }
 }
 
-export async function neteasePlayableAction(id: string | number, br = '') {
+export async function neteasePlayableAction(
+  id: string | number,
+  br = '',
+  cookie = ''
+) {
   const query = buildQuery({ id: String(id), br: br || undefined });
   try {
     const data = await goFetch<{ url?: string }>(
-      `/api/cloudmusic/netease/playable${query}`
+      `/api/cloudmusic/netease/playable${query}`,
+      cookieOptions(cookie)
     );
     return { ok: true, url: data.url ?? '' };
   } catch (e) {
@@ -112,13 +138,13 @@ export async function neteasePlayableAction(id: string | number, br = '') {
   }
 }
 
-export async function neteaseAccountAction() {
+export async function neteaseAccountAction(cookie = '') {
   try {
     const data = await goFetch<{
       valid?: boolean;
       userId?: any;
       nickname?: string;
-    }>('/api/cloudmusic/netease/account');
+    }>('/api/cloudmusic/netease/account', cookieOptions(cookie));
     return { ok: true, ...data };
   } catch (e) {
     logger.error('neteaseAccountAction failed', e);
@@ -126,11 +152,12 @@ export async function neteaseAccountAction() {
   }
 }
 
-export async function neteaseDailyAction(limit = 30) {
+export async function neteaseDailyAction(limit = 30, cookie = '') {
   const query = buildQuery({ limit: String(limit) });
   try {
     const data = await goFetch<{ songs?: any[] }>(
-      `/api/cloudmusic/netease/daily${query}`
+      `/api/cloudmusic/netease/daily${query}`,
+      cookieOptions(cookie)
     );
     return { ok: true, songs: mapSongs(data.songs) };
   } catch (e) {
@@ -139,10 +166,11 @@ export async function neteaseDailyAction(limit = 30) {
   }
 }
 
-export async function neteasePlaylistsAction() {
+export async function neteasePlaylistsAction(cookie = '') {
   try {
     const data = await goFetch<{ playlists?: CloudPlaylistSummary[] }>(
-      '/api/cloudmusic/netease/playlists'
+      '/api/cloudmusic/netease/playlists',
+      cookieOptions(cookie)
     );
     return { ok: true, playlists: data.playlists ?? [] };
   } catch (e) {
@@ -151,11 +179,16 @@ export async function neteasePlaylistsAction() {
   }
 }
 
-export async function neteasePlaylistAction(id: string | number, limit = 100) {
+export async function neteasePlaylistAction(
+  id: string | number,
+  limit = 100,
+  cookie = ''
+) {
   const query = buildQuery({ id: String(id), limit: String(limit) });
   try {
     const data = await goFetch<PlaylistPayload>(
-      `/api/cloudmusic/netease/playlist${query}`
+      `/api/cloudmusic/netease/playlist${query}`,
+      cookieOptions(cookie)
     );
     return {
       ok: true,
@@ -174,11 +207,12 @@ export async function neteasePlaylistAction(id: string | number, limit = 100) {
   }
 }
 
-export async function neteaseLyricAction(id: string | number) {
+export async function neteaseLyricAction(id: string | number, cookie = '') {
   const query = buildQuery({ id: String(id) });
   try {
     const data = await goFetch<{ lyric?: string; translatedLyric?: string }>(
-      `/api/cloudmusic/netease/lyric${query}`
+      `/api/cloudmusic/netease/lyric${query}`,
+      cookieOptions(cookie)
     );
     return {
       ok: true,
@@ -262,11 +296,16 @@ export async function neteaseQrCheckAction(key: string) {
 
 // —— QQ 音乐 ——
 
-export async function qqSearchAction(keywords: string, limit = 12) {
+export async function qqSearchAction(
+  keywords: string,
+  limit = 12,
+  cookie = ''
+) {
   const query = buildQuery({ keywords, limit: String(limit) });
   try {
     const data = await goFetch<CloudSearchPayload>(
-      `/api/cloudmusic/qq/search${query}`
+      `/api/cloudmusic/qq/search${query}`,
+      cookieOptions(cookie)
     );
     return {
       ok: true,
@@ -282,7 +321,8 @@ export async function qqSearchAction(keywords: string, limit = 12) {
 export async function qqSongUrlAction(
   mid: string,
   mediaMid = '',
-  quality = ''
+  quality = '',
+  cookie = ''
 ) {
   const query = buildQuery({
     mid,
@@ -296,7 +336,7 @@ export async function qqSongUrlAction(
       level?: string;
       quality?: string;
       message?: string;
-    }>(`/api/cloudmusic/qq/songurl${query}`);
+    }>(`/api/cloudmusic/qq/songurl${query}`, cookieOptions(cookie));
     return {
       ok: true,
       url: data.url ?? '',
@@ -316,7 +356,7 @@ export async function qqSongUrlAction(
   }
 }
 
-export async function qqProfileAction() {
+export async function qqProfileAction(cookie = '') {
   try {
     const data = await goFetch<{
       provider?: string;
@@ -326,7 +366,7 @@ export async function qqProfileAction() {
       avatar?: string;
       hasCookie?: boolean;
       playbackKeyReady?: boolean;
-    }>('/api/cloudmusic/qq/profile');
+    }>('/api/cloudmusic/qq/profile', cookieOptions(cookie));
     return { ok: true, ...data };
   } catch (e) {
     logger.error('qqProfileAction failed', e);
@@ -334,10 +374,11 @@ export async function qqProfileAction() {
   }
 }
 
-export async function qqUserPlaylistsAction() {
+export async function qqUserPlaylistsAction(cookie = '') {
   try {
     const data = await goFetch<{ playlists?: CloudPlaylistSummary[] }>(
-      '/api/cloudmusic/qq/user/playlists'
+      '/api/cloudmusic/qq/user/playlists',
+      cookieOptions(cookie)
     );
     return { ok: true, playlists: data.playlists ?? [] };
   } catch (e) {
@@ -346,11 +387,16 @@ export async function qqUserPlaylistsAction() {
   }
 }
 
-export async function qqPlaylistTracksAction(id: string | number, limit = 50) {
+export async function qqPlaylistTracksAction(
+  id: string | number,
+  limit = 50,
+  cookie = ''
+) {
   const query = buildQuery({ id: String(id), limit: String(limit) });
   try {
     const data = await goFetch<PlaylistPayload>(
-      `/api/cloudmusic/qq/playlist/tracks${query}`
+      `/api/cloudmusic/qq/playlist/tracks${query}`,
+      cookieOptions(cookie)
     );
     return {
       ok: true,
@@ -369,7 +415,7 @@ export async function qqPlaylistTracksAction(id: string | number, limit = 50) {
   }
 }
 
-export async function qqLyricAction(mid: string, id = '') {
+export async function qqLyricAction(mid: string, id = '', cookie = '') {
   const query = buildQuery({ mid, id: id || undefined });
   try {
     const data = await goFetch<{
@@ -377,7 +423,7 @@ export async function qqLyricAction(mid: string, id = '') {
       tlyric?: string;
       qrc?: string;
       roma?: string;
-    }>(`/api/cloudmusic/qq/lyric${query}`);
+    }>(`/api/cloudmusic/qq/lyric${query}`, cookieOptions(cookie));
     return {
       ok: true,
       lyric: data.lyric ?? '',
@@ -391,43 +437,6 @@ export async function qqLyricAction(mid: string, id = '') {
   }
 }
 
-// —— cookie（读写均需内部密钥，经 goFetch 自动携带）——
-
-export async function saveCloudCookie(
-  provider: 'netease' | 'qq',
-  cookie: string
-) {
-  try {
-    const data = await goFetch<{
-      provider?: string;
-      valid?: boolean;
-      loggedIn?: boolean;
-      userId?: any;
-      nickname?: string;
-      saved?: boolean;
-    }>('/api/cloudmusic/cookie', {
-      method: 'PUT',
-      body: JSON.stringify({ provider, cookie }),
-    });
-    return { ok: true, ...data };
-  } catch (e) {
-    logger.error('saveCloudCookie failed', e, { provider });
-    return { ok: false, errors: (e as Error).message };
-  }
-}
-
-export async function cloudCookieStatus() {
-  try {
-    const data = await goFetch<{ netease?: any; qq?: any }>(
-      '/api/cloudmusic/cookie'
-    );
-    return { ok: true, ...data };
-  } catch (e) {
-    logger.error('cloudCookieStatus failed', e);
-    return { ok: false, errors: (e as Error).message };
-  }
-}
-
 // —— 播放资源组装（复用云接口）——
 
 /**
@@ -436,14 +445,15 @@ export async function cloudCookieStatus() {
  */
 export async function resolveSongPlayback(
   song: CloudSong,
-  opts: { quality?: string } = {}
+  opts: { quality?: string; cookie?: string } = {}
 ) {
   const provider = song.provider || 'netease';
+  const cookie = opts.cookie || '';
   if (provider === 'qq') {
     const mid = song.mid || song.songmid || String(song.id);
     const [urlRes, lyricRes] = await Promise.all([
-      qqSongUrlAction(mid, song.mediaMid || '', opts.quality || ''),
-      qqLyricAction(mid, String(song.qqId || '')),
+      qqSongUrlAction(mid, song.mediaMid || '', opts.quality || '', cookie),
+      qqLyricAction(mid, String(song.qqId || ''), cookie),
     ]);
     return {
       provider,
@@ -454,8 +464,8 @@ export async function resolveSongPlayback(
     };
   }
   const [urlRes, lyricRes] = await Promise.all([
-    neteasePlayableAction(song.id),
-    neteaseLyricAction(song.id),
+    neteasePlayableAction(song.id, '', cookie),
+    neteaseLyricAction(song.id, cookie),
   ]);
   return {
     provider,

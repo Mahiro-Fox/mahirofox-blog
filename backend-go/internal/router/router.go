@@ -12,7 +12,6 @@ import (
 	"mahirofox-blog/backend-go/internal/handler"
 	"mahirofox-blog/backend-go/internal/middleware"
 	"mahirofox-blog/backend-go/internal/repository"
-	"mahirofox-blog/backend-go/internal/service"
 )
 
 // RegisterRoutes 注册所有路由（接收 Config，让 auth 处理器能读 JWT 相关配置）。
@@ -28,9 +27,6 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB, cfg *config.Config, redisClient 
 	// 全局错误兜底：捕获 panic 与 5xx 响应并异步上报。
 	// 必须早于会话中间件注册，post 阶段才能读到操作人身份。
 	r.Use(middleware.ErrorCapture())
-
-	// 云音乐 cookie 持久化初始化（幂等）
-	service.InitCloudCookie(cfg.DataDir)
 
 	r.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
@@ -264,8 +260,9 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB, cfg *config.Config, redisClient 
 		conversations.DELETE("/:id", middleware.AllowAnonymous(), handler.DeleteConversationHandler(store))
 	}
 
-	// —— 云音乐（网易云 / QQ）—— 公开读显式匿名；cookie 读写为站点级配置，
-	// 由 Next Server Action 转发（内部密钥确认），不绑定具体管理员会话 ——
+	// —— 云音乐（网易云 / QQ）—— 公开读显式匿名。
+	// cookie 由浏览器 localStorage 持有，由 Next 在每次请求的 X-Cloud-Cookie 头里透传，
+	// 后端不保存站点级副本，因此不存在匿名用户篡改全站 cookie 的面。 ——
 	cloudmusic := api.Group("/cloudmusic")
 	{
 		// 网易云公开读
@@ -293,13 +290,10 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB, cfg *config.Config, redisClient 
 			qq.GET("/cover", middleware.AllowAnonymous(), handler.QQCoverHandler())
 			qq.GET("/audio", middleware.AllowAnonymous(), handler.QQAudioHandler())
 		}
-		// cookie 读/写均需内部密钥（对应 Next Server Action 转发）
-		cookieWrite := cloudmusic.Group("", middleware.RequireInternalSecret(internalSecret))
+		// 扫码轮询会回传登录成功的 cookie，只经内部密钥的 Server Action 转发
+		qrCheck := cloudmusic.Group("", middleware.RequireInternalSecret(internalSecret))
 		{
-			cookieWrite.PUT("/cookie", middleware.AllowAnonymous(), handler.PutCloudCookieHandler())
-			cookieWrite.GET("/cookie", middleware.AllowAnonymous(), handler.GetCloudCookieHandler())
-			// 扫码轮询成功后会把 cookie 写入后端，故与 cookie 写操作一样需要内部密钥
-			cookieWrite.GET("/netease/qr/check", middleware.AllowAnonymous(), handler.NeteaseQRCheckHandler())
+			qrCheck.GET("/netease/qr/check", middleware.AllowAnonymous(), handler.NeteaseQRCheckHandler())
 		}
 	}
 }

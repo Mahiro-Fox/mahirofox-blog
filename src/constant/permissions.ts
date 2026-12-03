@@ -420,6 +420,11 @@ export const ALL_PERMISSIONS: {
         label: '查看访问日志',
         description: '查看网站访问日志',
       },
+      {
+        value: 'analytics:delete',
+        label: '清理访问日志',
+        description: '删除超过保留期的访问日志',
+      },
     ],
   },
   {

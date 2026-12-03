@@ -15,10 +15,12 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Missing id' }, { status: 400 });
   }
   const br = searchParams.get('br') || '';
+  const cookie = searchParams.get('ck') || '';
   const qs = new URLSearchParams({ id });
   if (br) qs.set('br', br);
   return proxyGoStream(
     `/api/cloudmusic/netease/audio?${qs.toString()}`,
-    request
+    request,
+    cookie
   );
 }
