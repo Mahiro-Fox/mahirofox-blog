@@ -17,7 +17,7 @@ const PRESET_IDS: PassagePresetId[] = [
 
 export default async function PassagePage({ params }: PassagePageProps) {
   const { lang } = await params;
-  const dictionary = await getDictionary(lang, 'passage');
+  const dictionary = await getDictionary(lang, 'experience/passage');
   const text = (key: string) => String(dictionary[key] ?? '');
 
   /** 预设名单独拼一张表，客户端就不用再拼 i18n key */

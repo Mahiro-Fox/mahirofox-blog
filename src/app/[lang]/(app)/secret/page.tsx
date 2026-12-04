@@ -1,7 +1,5 @@
 import { Metadata } from 'next';
 
-// import { SecretClient } from './secret-client';
-
 export const metadata: Metadata = {
   title: 'Secret - mahirofox',
   description: '一些不为人知的秘密',

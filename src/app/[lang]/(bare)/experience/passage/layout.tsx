@@ -1,17 +1,16 @@
-import type { Metadata } from 'next';
 import { getDictionary } from '@/i18n/dictionary';
 
 export const generateMetadata = async ({
   params,
 }: {
   params: Promise<{ lang: string }>;
-}): Promise<Metadata> => {
+}) => {
   const { lang } = await params;
-  const dictionary = await getDictionary(lang, 'passage');
+  const dict = await getDictionary(lang, 'experience/passage');
   return {
-    title: String(dictionary['passage.title'] ?? ''),
-    description: String(dictionary['passage.description'] ?? ''),
-    keywords: String(dictionary['passage.keywords'] ?? ''),
+    title: dict['passage.title'],
+    description: dict['passage.description'],
+    keywords: dict['passage.keywords'],
   };
 };
 

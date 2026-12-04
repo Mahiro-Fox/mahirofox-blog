@@ -127,7 +127,7 @@ export function SidebarRight({
         )}
 
         <aside
-          className={`side-nav-panel-right pointer-events-auto absolute top-0 right-0 z-[61] flex h-full w-full transition-transform duration-300 ${isRightSidebarOpen ? 'translate-x-0' : 'translate-x-full'}`}
+          className={`side-nav-panel-right pointer-events-auto absolute top-0 right-0 z-[61] flex h-full w-full pt-14 transition-transform duration-300 lg:pt-16 ${isRightSidebarOpen ? 'translate-x-0' : 'translate-x-full'}`}
           style={{
             ...themedPanelStyle(accentHex, isLightSurface ? 0.82 : 0.7),
             borderLeft: `1px solid ${colorWithAlpha(accentHex, isLightSurface ? 0.26 : 0.18)}`,

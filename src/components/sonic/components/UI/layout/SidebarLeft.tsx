@@ -81,7 +81,7 @@ export function SidebarLeft({
         onMouseLeave={() => setIsMobileSideNavOpen(false)}
       >
         <aside
-          className={`side-nav-panel pointer-events-auto absolute top-0 left-0 flex h-full flex-col border-r ${isMobileSideNavOpen ? 'translate-x-0' : '-translate-x-full'} transition-transform duration-300`}
+          className={`side-nav-panel pointer-events-auto absolute top-0 left-0 pt-14 flex h-full flex-col border-r lg:pt-16 ${isMobileSideNavOpen ? 'translate-x-0' : '-translate-x-full'} transition-transform duration-300`}
           style={{
             ...themedPanelStyle(accentHex, isLightSurface ? 0.82 : 0.7),
             borderRightColor: colorWithAlpha(

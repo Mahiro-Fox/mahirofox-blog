@@ -1,0 +1,38 @@
+{
+  "en": {
+    "experience.title": "Interactive Experiences",
+    "experience.description": "Immersive WebGL experiences built with Three.js: a 3D photo passage, a spatial music player and an aurora sky.",
+    "experience.keywords": "webgl, three.js, 3d, interactive, photo passage, music player, aurora",
+    "experience.subtitle": "Immersive scenes built with Three.js — glide through photos, play music in space, or watch the aurora.",
+    "experience.items_title": "All experiences",
+    "experience.badge": "WebGL · 3D",
+    "experience.passage_title": "Photo Passage",
+    "experience.passage_description": "Glide through a 3D tunnel built from your photo gallery.",
+    "experience.passage_tag": "Photo",
+    "experience.sonic_title": "Sonic Player",
+    "experience.sonic_description": "3D audio-visualizer music player with cloud music search and playlists.",
+    "experience.sonic_tag": "Music",
+    "experience.aurora_title": "Aurora",
+    "experience.aurora_description": "A raymarched aurora sky with a draggable view and adjustable parameters.",
+    "experience.aurora_tag": "Shader",
+    "experience.open": "Enter experience"
+  },
+  "cn": {
+    "experience.title": "互动体验",
+    "experience.description": "基于 Three.js 的沉浸式页面：3D 照片长廊、空间音乐播放器与极光夜空。",
+    "experience.keywords": "webgl, three.js, 3d, 互动体验, 照片长廊, 音乐播放器, 极光",
+    "experience.subtitle": "用 Three.js 构建的沉浸式场景——在照片长廊中穿行、在空间里听歌，或看一场流动的极光。",
+    "experience.items_title": "全部体验",
+    "experience.badge": "WebGL · 3D",
+    "experience.passage_title": "照片长廊",
+    "experience.passage_description": "在 3D 照片隧道中穿行，浏览你的图库。",
+    "experience.passage_tag": "照片",
+    "experience.sonic_title": "Sonic 播放器",
+    "experience.sonic_description": "3D 音频可视化音乐播放器，支持云音乐搜索与歌单。",
+    "experience.sonic_tag": "音乐",
+    "experience.aurora_title": "极光",
+    "experience.aurora_description": "光线步进的极光夜空，支持拖拽视角与参数调节。",
+    "experience.aurora_tag": "着色器",
+    "experience.open": "进入体验"
+  }
+}

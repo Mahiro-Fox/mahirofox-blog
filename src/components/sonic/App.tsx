@@ -204,7 +204,7 @@ export default function App() {
 
   return (
     <div
-      className="relative min-h-[calc(100vh-48px)] w-screen overflow-hidden font-sans text-[#94a3b8] transition-colors duration-1000 selection:bg-blue-500/30 md:min-h-[calc(100vh-64px)]"
+      className="relative min-h-screen w-screen overflow-hidden font-sans text-[#94a3b8] transition-colors duration-1000 selection:bg-blue-500/30"
       style={{ backgroundColor: backdropColor }}
     >
       <UI

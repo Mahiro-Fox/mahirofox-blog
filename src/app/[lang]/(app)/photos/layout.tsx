@@ -40,7 +40,7 @@ export default async function PhotosLayout({
               {photoDictionary['photos.description']}
             </p>
             <Link
-              href="/passage"
+              href="/experience/passage"
               className="text-primary mt-1 inline-flex w-fit items-center gap-1 text-sm font-medium hover:underline"
             >
               {photoDictionary['photos.passage_hint']}

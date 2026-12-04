@@ -1,0 +1,12 @@
+{
+  "en": {
+    "sonic.title": "Sonic Player",
+    "sonic.description": "3D audio-visualizer music player with cloud music search and playlists.",
+    "sonic.keywords": "3d, sonic player, three.js, webgl, shader, visualization, music"
+  },
+  "cn": {
+    "sonic.title": "Sonic 播放器",
+    "sonic.description": "3D 音频可视化音乐播放器，支持云音乐搜索与歌单。",
+    "sonic.keywords": "3d, sonic player, three.js, webgl, 着色器, 可视化, 音乐"
+  }
+}

@@ -6,6 +6,7 @@
  */
 import { ListMusic, Mic, Plus, Search, Trash2, Volume2 } from 'lucide-react';
 import React from 'react';
+import { cn } from '@/utils/utils';
 import {
   type AudioInputDevice,
   type AudioInputMode,
@@ -150,12 +151,16 @@ export function FloatingPanels({
   startSystemAudioInput: () => Promise<void>;
 }) {
   const lang = useLanguage();
+  const position = 'top-18 left-4';
   return (
     <>
       {/* Player Panel */}
       {showSearchPanel && (
         <div
-          className="pointer-events-auto absolute top-[40px] left-[100px] z-50 max-h-[70vh] w-[360px] overflow-hidden rounded-sm border backdrop-blur-[20px]"
+          className={cn(
+            'pointer-events-auto absolute z-50 max-h-[70vh] w-[360px] overflow-hidden rounded-sm border backdrop-blur-[20px]',
+            position
+          )}
           style={themedPanelStyle(accentHex, 0.82)}
         >
           <div
@@ -363,7 +368,10 @@ export function FloatingPanels({
 
       {showPlaylistPanel && (
         <div
-          className="pointer-events-auto absolute top-[40px] left-[100px] z-[65] max-h-[74vh] w-[420px] overflow-hidden rounded-sm border backdrop-blur-[20px]"
+          className={cn(
+            'pointer-events-auto absolute z-[65] max-h-[74vh] w-[420px] overflow-hidden rounded-sm border backdrop-blur-[20px]',
+            position
+          )}
           style={themedPanelStyle(accentHex, 0.84)}
         >
           <div
@@ -481,7 +489,10 @@ export function FloatingPanels({
 
       {showAudioInputPanel && (
         <div
-          className="pointer-events-auto absolute top-[40px] left-[100px] z-[67] w-[420px] overflow-hidden rounded-sm border backdrop-blur-[20px]"
+          className={cn(
+            'pointer-events-auto absolute z-[67] w-[420px] overflow-hidden rounded-sm border backdrop-blur-[20px]',
+            position
+          )}
           style={themedPanelStyle(accentHex, 0.86)}
         >
           <div
@@ -596,7 +607,10 @@ export function FloatingPanels({
 
       {showNeteasePanel && (
         <div
-          className="pointer-events-auto absolute top-[40px] left-[100px] z-[66] max-h-[76vh] w-[460px] overflow-hidden rounded-sm border backdrop-blur-[20px]"
+          className={cn(
+            'pointer-events-auto absolute z-[66] max-h-[76vh] w-[460px] overflow-hidden rounded-sm border backdrop-blur-[20px]',
+            position
+          )}
           style={themedPanelStyle(accentHex, 0.86)}
         >
           <div

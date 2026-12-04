@@ -7,8 +7,8 @@ import {
 } from '@/config';
 import {
   Activity,
-  AudioWaveform,
   Bot,
+  Boxes,
   Bug,
   Camera,
   ChevronLeft,
@@ -19,7 +19,6 @@ import {
   FileWarning,
   Film,
   FolderOpen,
-  GalleryHorizontalEnd,
   History,
   Image,
   ImageIcon,
@@ -115,12 +114,12 @@ export const pageRoutesConfig: PageRouteConfig[] = [
     navDescription: 'photos_nav_description',
   },
   {
-    name: 'passage',
-    icon: GalleryHorizontalEnd,
+    name: 'experience',
+    icon: Boxes,
     category: 'content',
-    navHref: '/passage',
-    navLabel: 'passage_nav_label',
-    navDescription: 'passage_nav_description',
+    navHref: '/experience',
+    navLabel: 'experience_nav_label',
+    navDescription: 'experience_nav_description',
   },
   {
     name: 'videos',
@@ -210,14 +209,6 @@ export const pageRoutesConfig: PageRouteConfig[] = [
     adminHref: '/admin/midi',
     adminTitle: 'midi_admin_title',
     adminDescription: 'midi_admin_description',
-  },
-  {
-    name: 'sonic',
-    icon: AudioWaveform,
-    category: 'tools',
-    navHref: '/sonic',
-    navLabel: 'sonic_nav_label',
-    navDescription: 'sonic_nav_description',
   },
   {
     name: 'bilibili_parse',

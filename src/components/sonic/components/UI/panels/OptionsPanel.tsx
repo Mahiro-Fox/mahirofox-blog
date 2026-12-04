@@ -4,6 +4,7 @@
  * 同时负责预设的导入导出。
  */
 import React, { useRef, useState } from 'react';
+import { cn } from '@/utils/utils';
 import {
   createPresetTransferPackage,
   normalizePresetTransferPackage,
@@ -240,8 +241,10 @@ export function OptionsPanel({
     }
   };
 
+  const position = 'top-18 left-4';
+
   return (
-    <div className="pointer-events-auto absolute top-4 left-4 z-[100]">
+    <div className={cn('pointer-events-auto absolute z-[100]', position)}>
       <div
         className="themed-scrollbar max-h-[70vh] w-[min(840px,calc(100vw-140px))] transform overflow-y-auto rounded-sm border p-8 shadow-2xl transition-all"
         style={themedPanelStyle(accentHex, 0.88)}

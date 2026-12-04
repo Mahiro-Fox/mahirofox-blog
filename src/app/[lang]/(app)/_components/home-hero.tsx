@@ -10,7 +10,7 @@ import {
   useTransform,
   type Variants,
 } from 'motion/react';
-import { useRef } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { AuroraText } from '@/components/magicui/aurora-text';
 import { Button } from '@/components/shadcn-ui/button';
 import { FadeCarousel } from '@/components/shared/fade-carousel';
@@ -50,6 +50,18 @@ const itemVariants: Variants = {
     transition: { duration: 0.7, ease: [0.22, 1, 0.36, 1] },
   },
 };
+
+/** 首屏标题里的 aurora：保留渐变动画，同时作为极光页的入口 */
+function AuroraTitleLink({ children }: { children?: ReactNode }) {
+  return (
+    <Link
+      href="/experience/aurora"
+      className="focus-visible:ring-ring rounded-sm transition-opacity hover:opacity-80 focus-visible:ring-2 focus-visible:outline-none"
+    >
+      <AuroraText>{children}</AuroraText>
+    </Link>
+  );
+}
 
 /**
  * 首页首屏：
@@ -93,7 +105,10 @@ export function HomeHero({ photos, initialIndex = 0 }: HomeHeroProps) {
             </m.p>
 
             <h1 className="mt-6 text-[clamp(2rem,4.8vw,4.2rem)] leading-[1.14] font-medium tracking-[-0.03em]">
-              <Trans i18nKey="home.hero.title" components={{ AuroraText }} />
+              <Trans
+                i18nKey="home.hero.title"
+                components={{ AuroraText: AuroraTitleLink }}
+              />
             </h1>
 
             <m.p
