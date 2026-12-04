@@ -2,6 +2,7 @@
 
 import { Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import useSWRInfinite from 'swr/infinite';
 import { getVideosAction } from '@/actions/app/videos';
 import { useT } from '@/i18n/dictionary-provider';
 import type { VideoItem } from '@/lib/content/videos';
@@ -30,29 +31,41 @@ function spanClass(index: number): string {
 
 export function VideosWall({ initialVideos, initialHasMore }: VideosWallProps) {
   const t = useT();
-  const [videos, setVideos] = useState(initialVideos);
-  const [hasMore, setHasMore] = useState(initialHasMore);
-  const [page, setPage] = useState(1);
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
-  const loadMore = useCallback(async () => {
-    if (!hasMore || isLoadingMore) return;
-
-    setIsLoadingMore(true);
-    try {
-      const next = await getVideosAction(page + 1, PAGE_SIZE);
-      setVideos((prev) => [...prev, ...next.videos]);
-      setHasMore(next.pagination.hasMore);
-      setPage(next.pagination.page);
-    } catch {
-      // 分页失败时停止继续触发，已加载内容保持可用
-      setHasMore(false);
-    } finally {
-      setIsLoadingMore(false);
+  // 无限滚动交给 SWR：已加载的页会缓存，回退/重进页面不用重新拉
+  const { data, error, size, setSize, isValidating } = useSWRInfinite(
+    (index) => ['videos', index + 1] as const,
+    ([, page]) => getVideosAction(page, PAGE_SIZE),
+    {
+      fallbackData: [
+        {
+          videos: initialVideos,
+          pagination: {
+            page: 1,
+            limit: PAGE_SIZE,
+            total: initialVideos.length,
+            hasMore: initialHasMore,
+          },
+        },
+      ],
+      revalidateIfStale: false,
+      revalidateOnFocus: false,
+      revalidateFirstPage: false,
+      dedupingInterval: 60_000,
     }
-  }, [hasMore, isLoadingMore, page]);
+  );
+
+  const videos = data ? data.flatMap((page) => page.videos) : initialVideos;
+  const lastPage = data?.[data.length - 1];
+  const hasMore = !error && (lastPage?.pagination.hasMore ?? initialHasMore);
+  const isLoadingMore = isValidating;
+
+  const loadMore = useCallback(() => {
+    if (!hasMore || isValidating) return;
+    void setSize(size + 1);
+  }, [hasMore, isValidating, setSize, size]);
 
   useEffect(() => {
     const node = sentinelRef.current;
@@ -60,7 +73,7 @@ export function VideosWall({ initialVideos, initialHasMore }: VideosWallProps) {
 
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries[0].isIntersecting) void loadMore();
+        if (entries[0].isIntersecting) loadMore();
       },
       { rootMargin: '400px' }
     );

@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, Play, Search } from 'lucide-react';
 import Image from 'next/image';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
+import useSWR from 'swr';
 import { getPublicMovies } from '@/actions/admin/movie-actions';
 import { Badge } from '@/components/shadcn-ui/badge';
 import { Button } from '@/components/shadcn-ui/button';
@@ -18,6 +19,7 @@ import {
 } from '@/components/shadcn-ui/select';
 import { Link } from '@/components/shared/link';
 import { useT } from '@/i18n/dictionary-provider';
+import { actionFetcher } from '@/lib/swr/fetcher';
 import { cn } from '@/utils/utils';
 import { MoviesGridSkeleton, MoviesSkeleton } from './movies-skeleton';
 
@@ -78,12 +80,6 @@ export function MoviesClient() {
   const [query, setQuery] = useState('');
   const [keyword, setKeyword] = useState('');
 
-  const [data, setData] = useState<MoviePage | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
-  // 失败重试：自增即重新触发请求 effect
-  const [retryToken, setRetryToken] = useState(0);
-
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // effect 里不能直接依赖 searchParams（每次渲染都是新对象），用 ref 取挂载时的快照
@@ -100,41 +96,30 @@ export function MoviesClient() {
     setReady(true);
   }, []);
 
-  // 筛选条件一变就重新取数（走 server action，浏览器不直连后端）
-  useEffect(() => {
-    if (!ready) return;
-
-    let cancelled = false;
-    setLoading(true);
-    setFailed(false);
-
-    void (async () => {
-      try {
-        const result = await getPublicMovies({
+  // 筛选条件作为 key：SWR 负责缓存、去重与翻页时保留上一页数据
+  const {
+    data,
+    error,
+    isLoading,
+    isValidating,
+    mutate,
+  } = useSWR(
+    ready ? ['movies', page, tag, query] : null,
+    () =>
+      actionFetcher(() =>
+        getPublicMovies({
           page,
           pageSize: DEFAULT_MOVIE_LIST_LIMIT,
           search: query,
           tag,
-        });
-        if (cancelled) return;
-
-        if (!result.success) {
-          setFailed(true);
-          return;
-        }
-        setData(result.data);
-      } catch {
-        // server action 网络异常不会走 ActionResponse 的失败分支，这里兜底
-        if (!cancelled) setFailed(true);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [ready, page, tag, query, retryToken]);
+        })
+      ),
+    {
+      keepPreviousData: true,
+      revalidateOnFocus: false,
+      dedupingInterval: 60_000,
+    }
+  );
 
   // 卸载时清掉未触发的防抖
   useEffect(() => {
@@ -173,9 +158,9 @@ export function MoviesClient() {
 
   const view = data ?? EMPTY_PAGE;
   const totalPages = Math.max(1, view.totalPages);
-  const firstLoad = data === null && !failed;
-  // 已有数据但正在翻页：保留内容并淡出，不用骨架顶掉（观感更稳）
-  const dimmed = loading && data !== null;
+  const firstLoad = !data && !error;
+  // 已有数据但正在翻页/换标签：保留内容并淡出，不用骨架顶掉（观感更稳）
+  const dimmed = isValidating && !!data;
 
   const goPage = (next: number) => {
     if (next === view.currentPage) return;
@@ -218,22 +203,19 @@ export function MoviesClient() {
 
       {firstLoad ? (
         <MoviesGridSkeleton />
-      ) : failed && data === null ? (
+      ) : error && !data ? (
         <div className="flex flex-col items-center gap-4 py-20">
           <p className="text-muted-foreground text-lg">
             {t('movies.load_failed')}
           </p>
-          <Button
-            variant="outline"
-            onClick={() => setRetryToken((token) => token + 1)}
-          >
+          <Button variant="outline" onClick={() => void mutate()}>
             {t('movies.retry')}
           </Button>
         </div>
       ) : view.items.length === 0 ? (
         <div className="py-20 text-center">
           <p className="text-muted-foreground text-lg">
-            {loading ? t('movies.loading') : t('movies.no_results')}
+            {isLoading ? t('movies.loading') : t('movies.no_results')}
           </p>
         </div>
       ) : (
@@ -317,7 +299,7 @@ export function MoviesClient() {
         </div>
       )}
 
-      {data !== null && (
+      {data !== undefined && (
         <div
           className={cn(
             'mt-12 flex flex-col items-center gap-4 transition-opacity',

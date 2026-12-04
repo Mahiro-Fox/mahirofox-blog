@@ -12,6 +12,7 @@ import {
   Search,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import useSWR from 'swr';
 import { Button } from '@/components/shadcn-ui/button';
 import { Input } from '@/components/shadcn-ui/input';
 import { useMidiPlayer } from '@/hooks/use-midi-player';
@@ -45,15 +46,27 @@ function formatDuration(seconds: number): string {
   return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
 }
 
+/** 拉取 MIDI 列表：供 SWR 使用，失败时抛错交给 error 状态 */
+async function fetchMidiList(page: number, search: string) {
+  const params = new URLSearchParams({
+    page: String(page),
+    limit: String(PAGE_SIZE),
+  });
+  if (search) params.set('search', search);
+
+  const response = await fetch(`/next-api/midi?${params.toString()}`);
+  const json: MidiListResponse = await response.json();
+  if (!json.success || !json.data) {
+    throw new Error(json.error || '加载 MIDI 列表失败');
+  }
+  return json.data;
+}
+
 export function MidiPlayerClient() {
   const t = useT();
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
-  const [files, setFiles] = useState<MidiFile[]>([]);
-  const [pagination, setPagination] = useState<MidiPagination | null>(null);
-  const [isFetching, setIsFetching] = useState(true);
-  const [fetchFailed, setFetchFailed] = useState(false);
   const parentRef = useRef<HTMLDivElement>(null);
 
   // 输入防抖：停止输入 300ms 后才请求，并回到第一页
@@ -65,49 +78,22 @@ export function MidiPlayerClient() {
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  // 列表数据完全由 API 提供，翻页/搜索都重新请求
-  useEffect(() => {
-    let cancelled = false;
-    const controller = new AbortController();
+  // 列表数据交给 SWR：翻页缓存、请求去重，切回上一页不再重复拉
+  const { data, error, isValidating } = useSWR(
+    ['midi', page, search],
+    ([, currentPage, currentSearch]) =>
+      fetchMidiList(currentPage, currentSearch),
+    {
+      keepPreviousData: true,
+      revalidateOnFocus: false,
+      dedupingInterval: 60_000,
+    }
+  );
 
-    const run = async () => {
-      setIsFetching(true);
-      setFetchFailed(false);
-
-      const params = new URLSearchParams({
-        page: String(page),
-        limit: String(PAGE_SIZE),
-      });
-      if (search) params.set('search', search);
-
-      try {
-        const response = await fetch(`/next-api/midi?${params.toString()}`, {
-          signal: controller.signal,
-        });
-        const json: MidiListResponse = await response.json();
-        if (cancelled) return;
-        if (!json.success || !json.data) {
-          setFetchFailed(true);
-          return;
-        }
-        setFiles(json.data.files);
-        setPagination(json.data.pagination);
-      } catch (error) {
-        if (cancelled) return;
-        if (error instanceof DOMException && error.name === 'AbortError')
-          return;
-        setFetchFailed(true);
-      } finally {
-        if (!cancelled) setIsFetching(false);
-      }
-    };
-
-    void run();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [page, search]);
+  const files = useMemo(() => data?.files ?? [], [data]);
+  const pagination = data?.pagination ?? null;
+  const isFetching = isValidating;
+  const fetchFailed = !!error;
 
   const {
     currentPlayingId,

@@ -1,7 +1,8 @@
 'use client';
 
 import { ArrowLeft, Check, ImageOff, Loader2 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import useSWR from 'swr';
 import {
   getObfuscatorCollectionPhotosAction,
   getObfuscatorCollectionsAction,
@@ -79,30 +80,22 @@ function CreatorView({
   onSelect: (collection: PhotoCollection) => void;
 }) {
   const t = useT();
-  const [collections, setCollections] = useState<PhotoCollection[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const {
+    data: collectionsData,
+    error,
+    isLoading,
+  } = useSWR('obfuscator-collections', getObfuscatorCollectionsAction, {
+    revalidateIfStale: false,
+    revalidateOnFocus: false,
+    dedupingInterval: 60_000,
+  });
 
-  useEffect(() => {
-    let active = true;
-
-    getObfuscatorCollectionsAction()
-      .then((data) => {
-        if (active) setCollections(data);
-      })
-      .catch((err) => {
-        if (active) {
-          setError(err instanceof Error ? err.message : 'Unknown error');
-        }
-      })
-      .finally(() => {
-        if (active) setIsLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, []);
+  const collections = collectionsData ?? [];
+  const errorMessage = error
+    ? error instanceof Error
+      ? error.message
+      : 'Unknown error'
+    : null;
 
   return (
     <DialogContent className="flex max-h-[85vh] w-full flex-col gap-4 sm:max-w-5xl">
@@ -118,10 +111,10 @@ function CreatorView({
           <div className="flex min-h-[30vh] items-center justify-center">
             <Loader2 className="text-muted-foreground h-8 w-8 animate-spin" />
           </div>
-        ) : error ? (
+        ) : errorMessage ? (
           <div className="flex min-h-[30vh] items-center justify-center">
             <p className="text-muted-foreground text-sm">
-              {t('common.load_failed')}: {error}
+              {t('common.load_failed')}: {errorMessage}
             </p>
           </div>
         ) : collections.length === 0 ? (
@@ -194,7 +187,11 @@ function CollectionView({
     [collection.id]
   );
   const { images, isLoading, isLoadingMore, error, hasMore, loadMoreRef } =
-    usePhotos({ limit: 12, fetcher });
+    usePhotos({
+      limit: 12,
+      fetcher,
+      cacheKey: `obfuscator:${collection.id}`,
+    });
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
 
   const toggle = (src: string) => {

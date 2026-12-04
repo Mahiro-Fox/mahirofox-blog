@@ -12,7 +12,8 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, m } from 'motion/react';
 import { toast } from 'sonner';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import useSWR, { useSWRConfig } from 'swr';
 import { VideoParseResult } from '@/app/next-api/bilibili-parse/route';
 import { Button } from '@/components/shadcn-ui/button';
 import {
@@ -32,6 +33,18 @@ type HistoryItem = VideoParseResult & {
   url: string;
   timestamp: number;
 };
+
+/** 缓存 key：BV 号 + 分P；直播用房间号；无法识别时退回原始链接 */
+function getBilibiliCacheKey(raw: string): string {
+  const bv = raw.match(/(BV[0-9A-Za-z]{10})/)?.[1];
+  if (bv) {
+    const page = raw.match(/[?&]p=(\d+)/)?.[1] ?? '1';
+    return `${bv}-p${page}`;
+  }
+  const room = raw.match(/live\.bilibili\.com\/(?:blanc\/)?(\d+)/)?.[1];
+  if (room) return `live-${room}`;
+  return raw.trim();
+}
 
 const formatDuration = (ms: number) => {
   const seconds = Math.floor(ms / 1000);
@@ -502,13 +515,13 @@ function ResultCard({
 export default function BilibiliParsePage() {
   const t = useT();
   const [url, setUrl] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<VideoParseResult | null>(null);
-  /** 与 result 对应的原始链接（输入框可能被改写，下载要用解析时的那个） */
   const [sourceUrl, setSourceUrl] = useState('');
-  const [error, setError] = useState('');
+  const [requestKey, setRequestKey] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [showHistory, setShowHistory] = useState(false);
+  // key → 原始链接，避免同一 BV 的不同写法互相覆盖
+  const requestUrlsRef = useRef<Record<string, string>>({});
+  const { mutate: globalMutate } = useSWRConfig();
 
   // Load history from localStorage on mount
   useEffect(() => {
@@ -527,67 +540,83 @@ export default function BilibiliParsePage() {
     localStorage.setItem('bilibili-parse-history', JSON.stringify(history));
   }, [history]);
 
-  const handleParse = async (e: React.FormEvent) => {
+  // 同一 BV（含分P）只解析一次：SWR 按 key 缓存，重复解析直接读缓存
+  const {
+    data: result,
+    error: fetchError,
+    isLoading,
+    isValidating,
+    mutate,
+  } = useSWR(
+    requestKey ? `bilibili:${requestKey}` : null,
+    async (key: string) => {
+      const targetUrl = requestUrlsRef.current[key.replace('bilibili:', '')];
+      const res = await fetch(
+        `/next-api/bilibili-parse?url=${encodeURIComponent(targetUrl)}&json=1`
+      );
+      const data = await res.json();
+      if (!data.success) {
+        throw new Error(data.error || t('bilibili-parse.network_error'));
+      }
+      return data.data as VideoParseResult;
+    },
+    {
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      dedupingInterval: 5 * 60_000,
+      onSuccess: (data, key) => {
+        const parsedUrl =
+          requestUrlsRef.current[key.replace('bilibili:', '')] ?? url;
+        setSourceUrl(parsedUrl);
+
+        const parsedKey = getBilibiliCacheKey(parsedUrl);
+        if (!history.some((item) => getBilibiliCacheKey(item.url) === parsedKey)) {
+          const historyItem: HistoryItem = {
+            ...data,
+            id: Date.now().toString(),
+            url: parsedUrl,
+            timestamp: Date.now(),
+          };
+          setHistory((prev) => [historyItem, ...prev].slice(0, 50));
+          toast.success(t('bilibili-parse.parse_success'));
+        }
+
+        setTimeout(() => {
+          document.getElementById('video-preview')?.scrollIntoView({
+            behavior: 'smooth',
+          });
+        });
+      },
+    }
+  );
+
+  const errorMessage = fetchError
+    ? fetchError instanceof Error
+      ? fetchError.message
+      : t('bilibili-parse.network_error')
+    : '';
+
+  const handleParse = (e: React.FormEvent) => {
     e.preventDefault();
     trackEvent('bilibili-parse', { url });
-    const urlRegex = /^https?:\/\//;
-    if (!url.trim() || !urlRegex.test(url)) {
+
+    if (!url.trim() || !/^https?:\/\//.test(url)) {
       toast.error(t('bilibili-parse.invalid_url'));
       return;
     }
 
-    setLoading(true);
-    setError('');
-    setResult(null);
+    const nextUrl = url.trim();
+    const nextKey = getBilibiliCacheKey(nextUrl);
+    requestUrlsRef.current[nextKey] = nextUrl;
+    // 命中缓存时不会再走 onSuccess，这里先把下载用的链接对齐
+    setSourceUrl(nextUrl);
 
-    try {
-      const res = await fetch(`/next-api/bilibili-parse?url=${url}&json=1`);
-      const data = await res.json();
-
-      if (!data.success) {
-        setError(data.error);
-        return;
-      }
-
-      setResult(data.data);
-      setSourceUrl(url);
-
-      // Add to history
-      const historyItem: HistoryItem = {
-        ...data.data,
-        id: Date.now().toString(),
-        url,
-        timestamp: Date.now(),
-      };
-
-      // Check if item already exists
-      const isExists = history.some((item) => item.url === historyItem.url);
-      if (isExists) return;
-
-      setHistory((prev) => {
-        const newHistory = [historyItem, ...prev];
-        // Keep only last 50 items
-        if (newHistory.length > 50) {
-          return newHistory.slice(0, 50);
-        }
-        return newHistory;
-      });
-      toast.success(t('bilibili-parse.parse_success'));
-      console.log(
-        'video-preview element:',
-        document.getElementById('video-preview')
-      );
-      setTimeout(() => {
-        document.getElementById('video-preview')?.scrollIntoView({
-          behavior: 'smooth', // 平滑滚动效果，若不需要可设为 'auto'
-        });
-      });
-    } catch {
-      setError(t('bilibili-parse.network_error'));
-      toast.error(t('bilibili-parse.parse_failed'));
-    } finally {
-      setLoading(false);
+    // 同一个 key 再次解析视为刷新（直链会过期），否则切换到新的缓存项
+    if (nextKey === requestKey) {
+      void mutate();
+      return;
     }
+    setRequestKey(nextKey);
   };
 
   const handlePaste = async () => {
@@ -610,23 +639,29 @@ export default function BilibiliParsePage() {
   };
 
   const handleLoadFromHistory = (item: HistoryItem) => {
+    const nextKey = getBilibiliCacheKey(item.url);
+    requestUrlsRef.current[nextKey] = item.url;
     setUrl(item.url);
-    setResult(item);
     setSourceUrl(item.url);
+
+    // 先用历史记录填充缓存，避免重新请求
+    void globalMutate(`bilibili:${nextKey}`, item as VideoParseResult, {
+      revalidate: false,
+    }).then(() => setRequestKey(nextKey));
   };
 
   return (
     <div className="space-y-6">
       <ParseForm
         url={url}
-        loading={loading}
+        loading={isLoading || isValidating}
         historyCount={history.length}
         onUrlChange={setUrl}
         onSubmit={handleParse}
         onPaste={handlePaste}
         onToggleHistory={() => setShowHistory(!showHistory)}
       />
-      <ErrorBanner error={error} />
+      <ErrorBanner error={errorMessage} />
       <HistoryPanel
         showHistory={showHistory}
         history={history}
@@ -634,7 +669,7 @@ export default function BilibiliParsePage() {
         onDelete={handleDeleteHistory}
         onClear={handleClearHistory}
       />
-      <ResultCard result={result} sourceUrl={sourceUrl} />
+      <ResultCard result={result ?? null} sourceUrl={sourceUrl} />
     </div>
   );
 }

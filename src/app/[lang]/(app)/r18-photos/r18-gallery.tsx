@@ -2,7 +2,8 @@
 
 import { useImagePreview } from '@/context/image-preview-provider';
 import { Loader2 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import useSWR from 'swr';
 import {
   getR18CollectionPhotosAction,
   getR18CollectionsAction,
@@ -21,33 +22,24 @@ import { trackEvent } from '@/utils/tracker';
  */
 export function R18Gallery() {
   const t = useT();
-  const [collections, setCollections] = useState<PhotoCollection[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
+  const {
+    data: collectionsData,
+    error,
+    isLoading,
+  } = useSWR('r18-collections', getR18CollectionsAction, {
+    revalidateIfStale: false,
+    revalidateOnFocus: false,
+    dedupingInterval: 60_000,
+  });
 
-    getR18CollectionsAction()
-      .then((data) => {
-        if (!active) return;
-        setCollections(data);
-        setActiveId((prev) => prev ?? data[0]?.id ?? null);
-      })
-      .catch((err) => {
-        if (active) {
-          setError(err instanceof Error ? err.message : 'Unknown error');
-        }
-      })
-      .finally(() => {
-        if (active) setIsLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, []);
+  const collections = collectionsData ?? [];
+  const errorMessage = error
+    ? error instanceof Error
+      ? error.message
+      : 'Unknown error'
+    : null;
 
   const handleSelect = useCallback((collectionId: string) => {
     trackEvent('author-select', { collectionId });
@@ -62,11 +54,11 @@ export function R18Gallery() {
     );
   }
 
-  if (error) {
+  if (errorMessage) {
     return (
       <div className="flex min-h-[40vh] flex-col items-center justify-center gap-4">
         <p className="text-muted-foreground">
-          {t('common.load_failed')}: {error}
+          {t('common.load_failed')}: {errorMessage}
         </p>
         <button
           onClick={() => window.location.reload()}
@@ -169,7 +161,7 @@ function CollectionPhotos({ collection }: { collection: string }) {
     [collection]
   );
   const { images, isLoading, isLoadingMore, error, hasMore, loadMoreRef } =
-    usePhotos({ limit: 12, fetcher });
+    usePhotos({ limit: 12, fetcher, cacheKey: `r18:${collection}` });
   const { open } = useImagePreview();
 
   if (isLoading) {
