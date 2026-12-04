@@ -95,7 +95,7 @@ function Tonearm({ isPlaying }: { isPlaying: boolean }) {
     <div className="pointer-events-none absolute inset-0 z-10" aria-hidden>
       <m.div
         className="bg-foreground/70 absolute top-1 right-0 h-1.5 w-[62%] origin-right rounded-full shadow-sm"
-        animate={{ rotate: isPlaying ? 34 : -8 }}
+        animate={{ rotate: isPlaying ? -26 : 16 }}
         transition={TONEARM_SPRING}
       >
         {/* 转轴 */}
@@ -308,7 +308,7 @@ function PlaylistView({
           {playlist.length}
         </span>
       </div>
-      <ul className="flex max-h-[42dvh] flex-col gap-0.5 overflow-y-auto pr-0.5 sm:max-h-[220px]">
+      <ul className="flex max-h-[42dvh] flex-col gap-0.5 overflow-y-auto pr-0.5 sm:max-h-[300px]">
         {playlist.map((song, index) => {
           const active = song.id === currentMusicId;
           return (
@@ -492,7 +492,8 @@ function ExpandedPlayer({
         aria-hidden
       />
 
-      <div className="relative overflow-hidden">
+      {/* pt-6 给抬起的唱臂留出空间，避免被 overflow-hidden 裁掉 */}
+      <div className="relative overflow-hidden pt-6">
         <div
           className="flex transition-transform duration-300 ease-out"
           style={{
