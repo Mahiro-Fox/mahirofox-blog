@@ -74,15 +74,24 @@ importers:
       '@tonejs/midi':
         specifier: ^2.0.28
         version: 2.0.28
+      '@types/aes-js':
+        specifier: ^3.1.4
+        version: 3.1.4
       '@types/three':
         specifier: ^0.186.0
         version: 0.186.0
+      aes-js:
+        specifier: ^3.1.2
+        version: 3.1.2
       ai:
         specifier: ^7.0.52
         version: 7.0.52(zod@4.4.3)
       artplayer:
         specifier: ^5.4.0
         version: 5.4.0
+      audio-tag:
+        specifier: ^0.1.0
+        version: 0.1.0
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -2643,6 +2652,9 @@ packages:
   '@types/acorn@4.0.6':
     resolution: {integrity: sha512-veQTnWP+1D/xbxVrPC3zHnCZRjSrKfhbMUlEA43iMZLu7EsnTtkJklIuwrCPbOi8YkvDQAiW05VQQFvvz9oieQ==}
 
+  '@types/aes-js@3.1.4':
+    resolution: {integrity: sha512-v3D66IptpUqh+pHKVNRxY8yvp2ESSZXe0rTzsGdzUhEwag7ljVfgCllkWv2YgiYXDhWFBrEywll4A5JToyTNFA==}
+
   '@types/chai@5.2.3':
     resolution: {integrity: sha512-Mw558oeA9fFbv65/y4mHtXDs9bPnFMZAL/jxdPFUpOHHIXX91mcgEHbS5Lahr+pwZFR8A7GQleRWeI6cGFC2UA==}
 
@@ -2944,6 +2956,9 @@ packages:
     engines: {node: '>=0.4.0'}
     hasBin: true
 
+  aes-js@3.1.2:
+    resolution: {integrity: sha512-e5pEa2kBnBOgR4Y/p20pskXI74UEz7de8ZGVo58asOtvSVG5YAbJeELPZxOmt+Bnz3rX753YKhfIn4X4l1PPRQ==}
+
   ai@7.0.52:
     resolution: {integrity: sha512-sEgRnYA+ddJ1rJSz1uKBjkGbOXhXdon1nvno49fVk3tabnlf8v5SaceLBpPDMtmDuLKQFztc/YbRsoCQoPzKZw==}
     engines: {node: '>=22'}
@@ -3022,6 +3037,11 @@ packages:
 
   async-mutex@0.5.0:
     resolution: {integrity: sha512-1A94B18jkJ3DYq284ohPxoXbfTA5HsQ7/Mf4DEhcyLx3Bz27Rh59iScbB6EPiP+B+joue6YCxcMXSbFC1tZKwA==}
+
+  audio-tag@0.1.0:
+    resolution: {integrity: sha512-UtdQF5YLSkDwG6VIG8WYBaeX1cRuuodtvWqKrQMryJpEO0N2cIGwxpHcfrFRTr1VZShHci/pf0Db8uV9diUQ0A==}
+    engines: {node: '>=18'}
+    hasBin: true
 
   available-typed-arrays@1.0.7:
     resolution: {integrity: sha512-wvUjBtSGN7+7SjNpq/9M2Tg350UZD3q62IFZLbRAR1bSMlCo1ZaeW+BJ+D090e4hIIZLBcTDWe4Mh4jvUDajzQ==}
@@ -8439,6 +8459,8 @@ snapshots:
     dependencies:
       '@types/estree': 1.0.6
 
+  '@types/aes-js@3.1.4': {}
+
   '@types/chai@5.2.3':
     dependencies:
       '@types/deep-eql': 4.0.2
@@ -8799,6 +8821,8 @@ snapshots:
 
   acorn@8.14.1: {}
 
+  aes-js@3.1.2: {}
+
   ai@7.0.52(zod@4.4.3):
     dependencies:
       '@ai-sdk/gateway': 4.0.41(zod@4.4.3)
@@ -8906,6 +8930,8 @@ snapshots:
   async-mutex@0.5.0:
     dependencies:
       tslib: 2.8.1
+
+  audio-tag@0.1.0: {}
 
   available-typed-arrays@1.0.7:
     dependencies:

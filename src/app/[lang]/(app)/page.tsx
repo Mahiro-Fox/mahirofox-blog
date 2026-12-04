@@ -11,7 +11,7 @@ import { getAllPhotos } from '@/actions/app/photos';
 // 首页各区块的展示条数（服务端截断，避免整表序列化进 RSC payload）
 const HOME_POST_COUNT = 5;
 const HOME_GALLERY_COUNT = 6;
-const HOME_TOOL_COUNT = 6;
+const HOME_TOOL_COUNT = 9;
 // 只解析最新的一批横图，供首屏轮播使用，避免每次渲染扫描整个图库
 const HERO_PHOTO_SCAN_LIMIT = 12;
 

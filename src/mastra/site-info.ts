@@ -58,12 +58,12 @@ const siteInfo: SiteInfo = {
     },
     {
       name: '图片转换压缩',
-      route: '/image-compressor',
+      route: '/image/compressor',
       summary: '在线图片压缩与格式转换工具。',
     },
     {
       name: '图片混淆',
-      route: '/image-obfuscator',
+      route: '/image/obfuscator',
       summary:
         '在浏览器内用密码驱动空间填充曲线置换混淆与还原图片，不上传数据。',
     },

@@ -7,10 +7,12 @@ import type {
   ObfuscationStage,
   RgbaImage,
 } from '@/lib/media/types';
+import { createImageObfuscatorWorker } from '@/lib/media/worker';
 import type {
   ObfuscatorWorkerRequest,
-  ObfuscatorWorkerResponse,
+  ObfuscatorWorkerResult,
 } from '@/lib/media/worker-protocol';
+import { runWorkerTask, type WorkerTaskFailure } from '@/lib/worker/client';
 
 export type JobStatus = 'idle' | 'running' | 'done' | 'error';
 
@@ -31,12 +33,6 @@ export interface RunJobCallbacks {
   onProgress?: (stage: ObfuscationStage, ratio: number) => void;
 }
 
-interface PendingJob {
-  id: number;
-  resolve: (image: RgbaImage) => void;
-  reject: (error: JobFailure) => void;
-}
-
 function createJobFailure(code: string, message: string): JobFailure {
   const error = new Error(message) as JobFailure;
   error.code = code;
@@ -48,7 +44,7 @@ function createJobFailure(code: string, message: string): JobFailure {
  */
 export function useObfuscationJob() {
   const workerRef = useRef<Worker | null>(null);
-  const pendingRef = useRef<PendingJob | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const requestIdRef = useRef(0);
   const mountedRef = useRef(true);
 
@@ -61,9 +57,10 @@ export function useObfuscationJob() {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      abortRef.current?.abort();
+      abortRef.current = null;
       workerRef.current?.terminate();
       workerRef.current = null;
-      pendingRef.current = null;
     };
   }, []);
 
@@ -116,109 +113,90 @@ export function useObfuscationJob() {
       setStage('derive-key');
       setError(null);
 
-      const requestId = requestIdRef.current + 1;
-      requestIdRef.current = requestId;
+      const controller = new AbortController();
+      abortRef.current = controller;
 
       let worker: Worker;
       try {
-        worker = new Worker(
-          new URL('../_workers/image-obfuscator.worker.ts', import.meta.url),
-          { type: 'module' }
-        );
+        worker = createImageObfuscatorWorker();
       } catch {
+        abortRef.current = null;
         return runOnMainThread(input, callbacks);
       }
 
       workerRef.current = worker;
 
-      return new Promise<RgbaImage>((resolve, reject) => {
-        pendingRef.current = { id: requestId, resolve, reject };
+      const request: ObfuscatorWorkerRequest = {
+        id: String((requestIdRef.current += 1)),
+        mode: input.mode,
+        buffer: input.image.data.buffer as ArrayBuffer,
+        width: input.image.width,
+        height: input.image.height,
+        password: input.password,
+        strength: input.strength,
+        enhancement: input.enhancement,
+      };
 
-        const settle = () => {
-          pendingRef.current = null;
-          worker.terminate();
-          if (workerRef.current === worker) {
-            workerRef.current = null;
-          }
-        };
-
-        worker.onmessage = (event: MessageEvent<ObfuscatorWorkerResponse>) => {
-          const message = event.data;
-          if (message.id !== requestId) return;
-
-          if (message.type === 'progress') {
+      try {
+        const result = await runWorkerTask<
+          ObfuscatorWorkerRequest,
+          ObfuscatorWorkerResult
+        >({
+          worker,
+          request,
+          // 使用 transferable 转移像素缓冲区，避免结构化克隆拷贝
+          transfer: [request.buffer],
+          terminateOnSettle: true,
+          signal: controller.signal,
+          onProgress: (ratio, nextStage) => {
+            const resolvedStage = (nextStage ??
+              'derive-key') as ObfuscationStage;
             if (mountedRef.current) {
-              setStage(message.stage);
-              setProgress(message.ratio);
+              setStage(resolvedStage);
+              setProgress(ratio);
             }
-            callbacks?.onProgress?.(message.stage, message.ratio);
-            return;
-          }
+            callbacks?.onProgress?.(resolvedStage, ratio);
+          },
+        });
 
-          if (message.type === 'done') {
-            settle();
-            if (mountedRef.current) {
-              setStatus('done');
-              setProgress(1);
-            }
-            resolve({
-              width: message.width,
-              height: message.height,
-              data: new Uint8ClampedArray(message.buffer),
-            });
-            return;
-          }
+        if (mountedRef.current) {
+          setStatus('done');
+          setProgress(1);
+        }
 
-          settle();
-          const failure = createJobFailure(message.code, message.message);
-          if (mountedRef.current) {
-            setStatus('error');
-            setError(failure);
-          }
-          reject(failure);
+        return {
+          width: result.width,
+          height: result.height,
+          data: new Uint8ClampedArray(result.buffer),
         };
+      } catch (error) {
+        const failure = error as WorkerTaskFailure;
+        const jobFailure = createJobFailure(
+          failure.code ?? 'WORKER_ERROR',
+          failure.message || 'Image worker failed'
+        );
 
-        worker.onerror = () => {
-          settle();
-          const failure = createJobFailure(
-            'WORKER_ERROR',
-            'Image worker failed'
-          );
-          if (mountedRef.current) {
-            setStatus('error');
-            setError(failure);
-          }
-          reject(failure);
-        };
+        // 用户取消时 cancel() 已经把状态重置为 idle，这里不要再报错
+        if (failure.code !== 'ABORTED' && mountedRef.current) {
+          setStatus('error');
+          setError(jobFailure);
+        }
 
-        const request: ObfuscatorWorkerRequest = {
-          id: requestId,
-          mode: input.mode,
-          buffer: input.image.data.buffer as ArrayBuffer,
-          width: input.image.width,
-          height: input.image.height,
-          password: input.password,
-          strength: input.strength,
-          enhancement: input.enhancement,
-        };
-
-        // 使用 transferable 转移像素缓冲区，避免结构化克隆拷贝
-        worker.postMessage(request, [request.buffer]);
-      });
+        throw jobFailure;
+      } finally {
+        if (abortRef.current === controller) abortRef.current = null;
+        if (workerRef.current === worker) workerRef.current = null;
+      }
     },
     [runOnMainThread]
   );
 
   const cancel = useCallback(() => {
-    const pending = pendingRef.current;
-    pendingRef.current = null;
+    abortRef.current?.abort();
+    abortRef.current = null;
 
     workerRef.current?.terminate();
     workerRef.current = null;
-
-    if (pending) {
-      pending.reject(createJobFailure('ABORTED', 'Operation cancelled'));
-    }
 
     if (mountedRef.current) {
       setStatus('idle');

@@ -50,3 +50,6 @@ next-env.d.ts
 # cache
 /.pnpm-store/
 /backend-go/.gocache/
+
+# 本地音视频样本（版权文件，不提交）
+/.fixtures/

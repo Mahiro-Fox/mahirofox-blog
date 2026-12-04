@@ -7,29 +7,37 @@ type LocaleModule = {
 };
 
 // 静态字面量手动映射，方便 bundle 的 tree-shaking
-const loaders: Record<string, () => Promise<LocaleModule>> = {
-  header: () => import('../../public/language/header/locale.json'),
-  footer: () => import('../../public/language/footer/locale.json'),
-  home: () => import('../../public/language/home/locale.json'),
-  page: () => import('../../public/language/page/locale.json'),
-  photos: () => import('../../public/language/photos/locale.json'),
-  passage: () => import('../../public/language/passage/locale.json'),
-  videos: () => import('../../public/language/videos/locale.json'),
-  moments: () => import('../../public/language/moments/locale.json'),
-  guestbook: () => import('../../public/language/guestbook/locale.json'),
-  login: () => import('../../public/language/login/locale.json'),
-  midi: () => import('../../public/language/midi/locale.json'),
-  movies: () => import('../../public/language/movies/locale.json'),
-  chat: () => import('../../public/language/chat/locale.json'),
-  about: () => import('../../public/language/about/locale.json'),
-  'bilibili-parse': () =>
-    import('../../public/language/bilibili-parse/locale.json'),
-  'image-compressor': () =>
-    import('../../public/language/image-compressor/locale.json'),
-  'image-obfuscator': () =>
-    import('../../public/language/image-obfuscator/locale.json'),
-  'r18-photos': () => import('../../public/language/r18-photos/locale.json'),
-};
+const arr = [
+  'header',
+  'footer',
+  'home',
+  'page',
+  'photos',
+  'passage',
+  'videos',
+  'moments',
+  'guestbook',
+  'login',
+  'midi',
+  'movies',
+  'chat',
+  'about',
+  'audio',
+  'audio/ncm',
+  'image',
+  'image/compressor',
+  'image/obfuscator',
+  'bilibili-parse',
+  'r18-photos',
+];
+
+const loaders: Record<string, () => Promise<LocaleModule>> = arr.reduce(
+  (acc, key) => {
+    acc[key] = () => import(`../../public/language/${key}/locale.json`);
+    return acc;
+  },
+  {} as Record<string, () => Promise<LocaleModule>>
+);
 
 function pickLang(localeData: Record<string, Dictionary>, lang: string) {
   return localeData?.[lang] || localeData?.[i18nConfig.defaultLang] || {};

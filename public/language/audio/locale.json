@@ -1,0 +1,26 @@
+{
+  "en": {
+    "audio.title": "Audio Tools",
+    "audio.description": "Browser-based audio utilities that process files entirely on your device.",
+    "audio.keywords": "audio, NCM, MP3, FLAC, unlock, local, browser",
+    "audio.subtitle": "Decrypt and unlock audio files locally, no upload required.",
+    "audio.tools_title": "All tools",
+    "audio.local_badge": "100% local",
+    "audio.ncm_title": "NCM to MP3 / FLAC",
+    "audio.ncm_description": "Unlock NetEase Cloud Music NCM files and keep the original MP3 or FLAC audio, with tags and cover art embedded.",
+    "audio.ncm_tag": "NCM",
+    "audio.open": "Open tool"
+  },
+  "cn": {
+    "audio.title": "音频工具",
+    "audio.description": "全部在浏览器本地运行的音频处理工具。",
+    "audio.keywords": "音频, NCM, MP3, FLAC, 解锁, 本地, 浏览器",
+    "audio.subtitle": "在本地解密与解锁音频文件，无需上传。",
+    "audio.tools_title": "全部工具",
+    "audio.local_badge": "全程本地",
+    "audio.ncm_title": "NCM 转 MP3 / FLAC",
+    "audio.ncm_description": "解锁网易云 NCM 文件，保留原始 MP3 / FLAC 音频，并自动写入标签与封面。",
+    "audio.ncm_tag": "NCM",
+    "audio.open": "打开工具"
+  }
+}

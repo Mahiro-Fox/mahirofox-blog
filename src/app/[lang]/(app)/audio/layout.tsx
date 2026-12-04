@@ -8,25 +8,25 @@ export const generateMetadata = async ({
   params: Promise<{ lang: string }>;
 }) => {
   const { lang } = await params;
-  const dict = await getDictionary(lang, 'image-compressor');
+  const dict = await getDictionary(lang, 'audio');
   return {
-    title: dict['image-compressor.title'],
-    description: dict['image-compressor.description'],
-    keywords: dict['image-compressor.keywords'],
+    title: dict['audio.title'],
+    description: dict['audio.description'],
+    keywords: dict['audio.keywords'],
   };
 };
 
-interface ImageCompressorLayoutProps {
+interface AudioLayoutProps {
   children: ReactNode;
   params: Promise<{ lang: string }>;
 }
 
-export default async function ImageCompressorLayout({
+export default async function AudioLayout({
   children,
   params,
-}: ImageCompressorLayoutProps) {
+}: AudioLayoutProps) {
   const { lang } = await params;
-  const dict = await getDictionary(lang, 'image-compressor');
+  const dict = await getDictionary(lang, 'audio');
 
   return <DictionaryProvider dictionary={dict}>{children}</DictionaryProvider>;
 }

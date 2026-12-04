@@ -8,7 +8,7 @@ export const generateMetadata = async ({
   params: Promise<{ lang: string }>;
 }) => {
   const { lang } = await params;
-  const dict = await getDictionary(lang, 'image-obfuscator');
+  const dict = await getDictionary(lang, 'image/obfuscator');
   return {
     title: dict['image-obfuscator.title'],
     description: dict['image-obfuscator.description'],
@@ -26,7 +26,7 @@ export default async function ImageObfuscatorLayout({
   params,
 }: ImageObfuscatorLayoutProps) {
   const { lang } = await params;
-  const dict = await getDictionary(lang, 'image-obfuscator');
+  const dict = await getDictionary(lang, 'image/obfuscator');
 
   return <DictionaryProvider dictionary={dict}>{children}</DictionaryProvider>;
 }

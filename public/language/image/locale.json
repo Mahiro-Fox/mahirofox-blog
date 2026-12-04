@@ -1,0 +1,32 @@
+{
+  "en": {
+    "image.title": "Image Tools",
+    "image.description": "Browser-based image utilities that process files entirely on your device.",
+    "image.keywords": "image, compress, convert, obfuscate, local, browser",
+    "image.subtitle": "Compress, convert and obfuscate images locally, no upload required.",
+    "image.tools_title": "All tools",
+    "image.local_badge": "100% local",
+    "image.compressor_title": "Image Converter & Compressor",
+    "image.compressor_description": "Compress images and convert between formats with adjustable quality and size.",
+    "image.compressor_tag": "Convert",
+    "image.obfuscator_title": "Image Obfuscator",
+    "image.obfuscator_description": "Password-based pixel permutation to obfuscate and restore images, computed locally.",
+    "image.obfuscator_tag": "Obfuscate",
+    "image.open": "Open tool"
+  },
+  "cn": {
+    "image.title": "图片工具",
+    "image.description": "全部在浏览器本地运行的图片处理工具。",
+    "image.keywords": "图片, 压缩, 转换, 混淆, 本地, 浏览器",
+    "image.subtitle": "在本地压缩、转换与混淆图片，无需上传。",
+    "image.tools_title": "全部工具",
+    "image.local_badge": "全程本地",
+    "image.compressor_title": "图片转换压缩工具",
+    "image.compressor_description": "压缩图片并在格式之间转换，可调节质量与尺寸。",
+    "image.compressor_tag": "转换压缩",
+    "image.obfuscator_title": "图片混淆工具",
+    "image.obfuscator_description": "基于密码的像素置换，混淆与还原图片，全程本地处理。",
+    "image.obfuscator_tag": "混淆还原",
+    "image.open": "打开工具"
+  }
+}

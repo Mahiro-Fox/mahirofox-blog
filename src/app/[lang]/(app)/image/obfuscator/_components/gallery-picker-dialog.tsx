@@ -1,8 +1,8 @@
 'use client';
 
 import { ArrowLeft, Check, ImageOff, Loader2 } from 'lucide-react';
-import { useCallback, useState } from 'react';
 import useSWR from 'swr';
+import { useCallback, useState } from 'react';
 import {
   getObfuscatorCollectionPhotosAction,
   getObfuscatorCollectionsAction,

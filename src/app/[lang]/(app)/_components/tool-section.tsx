@@ -5,9 +5,9 @@ import {
   ArrowUpRight,
   AudioWaveform,
   Bot,
+  FileMusic,
   Image,
   Music,
-  Shuffle,
   Sparkles,
   Video,
   type LucideIcon,
@@ -32,8 +32,8 @@ const TOOL_ICONS: Record<string, LucideIcon> = {
   midi: Music,
   sonic: AudioWaveform,
   bilibili_parse: Video,
-  image_compressor: Image,
-  image_obfuscator: Shuffle,
+  image: Image,
+  audio: FileMusic,
   ai_chat: Bot,
 };
 
@@ -44,6 +44,9 @@ const TOOL_SPANS = [
   'lg:col-span-3',
   'lg:col-span-4',
   'lg:col-span-5',
+  'lg:col-span-4',
+  'lg:col-span-5',
+  'lg:col-span-4',
 ] as const;
 
 /**

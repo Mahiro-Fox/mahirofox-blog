@@ -26,7 +26,7 @@
     "home.journal.view_all": "View All Articles",
     "home.tool.eyebrow": "Tool",
     "home.tool.title": "Things I've Built",
-    "home.tool.description": "Small experiments made for fun — try them right here."
+    "home.tool.description": "Small tools made for fun — try them right here."
   },
   "cn": {
     "home.title": "欢迎来到 mahirofox 的网站喵~",
@@ -55,6 +55,6 @@
     "home.journal.view_all": "查看全部文章",
     "home.tool.eyebrow": "小工具",
     "home.tool.title": "我做的小工具",
-    "home.tool.description": "一些为了好玩而做的小实验，可以直接在这里试试。"
+    "home.tool.description": "一些为了好玩而做的小工具，可以直接在这里试试。"
   }
 }

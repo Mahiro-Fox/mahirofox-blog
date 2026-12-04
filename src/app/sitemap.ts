@@ -93,8 +93,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     '/photos',
     '/moments',
     '/movies',
-    '/image-compressor',
-    '/image-obfuscator',
+    '/audio',
+    '/audio/ncm',
+    '/image',
+    '/image/compressor',
+    '/image/obfuscator',
   ];
   const staticPages: MetadataRoute.Sitemap = staticRoutes.map((route) => ({
     url: `${baseUrl}${route}`,
