@@ -10,6 +10,7 @@ import {
   type NcmWorkerClient,
 } from '@/lib/audio/ncm/worker-client';
 import type { WorkerTaskFailure } from '@/lib/worker/client';
+import { trackEvent } from '@/utils/tracker';
 
 export const MAX_NCM_FILE_SIZE = 150 * 1024 * 1024;
 export const MAX_NCM_BATCH_SIZE = 500 * 1024 * 1024;
@@ -281,6 +282,7 @@ export function useNcmWorkspace() {
   const downloadItem = useCallback((item: NcmItem) => {
     if (!item.result) return;
     triggerDownload(item.result.blob, item.result.fileName);
+    trackEvent('ncm-download-success', { fileName: item.result.fileName });
   }, []);
 
   const downloadAll = useCallback(async () => {
@@ -310,10 +312,14 @@ export function useNcmWorkspace() {
       if (failure.code !== 'ABORTED') {
         toast.error(t('ncm.error_zip'));
       }
+      trackEvent('ncm-zip-download-error', { error: String(error) });
     } finally {
       setIsZipping(false);
       setZipProgress(0);
     }
+    trackEvent('ncm-zip-download-success', {
+      files: doneItems.map((item) => item.result!.fileName),
+    });
   }, [getClient, isZipping, t]);
 
   const summary = useMemo(() => {
