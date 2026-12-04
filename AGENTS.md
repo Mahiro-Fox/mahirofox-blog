@@ -102,7 +102,7 @@ docker compose logs -f backend-go
 - 骨架统一在 `movies-skeleton.tsx`：`loading.tsx`、`page.tsx` 的 Suspense fallback、客户端挂载前三处共用一份，不要再写第二套。
 - 列表接口返回 `{items, currentPage, totalPages, totalItems, tags}`（对齐 `src/lib/shared/pagination.ts`）；`pageSize=0` 表示不分页，后台 / sitemap / agent 依赖该行为。
 
-探活（关系到判定正确性，改动前先读 `src/lib/media/hls-probe.ts` 顶部注释）：
+探活（关系到判定正确性，改动前先读 `src/lib/media/hls/probe.ts` 顶部注释）：
 
 - 只能 `GET` 读首块并校验 `#EXTM3U`。禁止 `HEAD`：实测 35% 可用线路会被 HEAD 判死。
 - 三态语义：`ok` 可播 / `blocked`（401/403/429/451，受限不等于失效）/ `dead`（404/410 或 200 但不是 HLS）/ `unknown`（5xx、超时、网络失败，不拦用户）。缓存只写确定结论。

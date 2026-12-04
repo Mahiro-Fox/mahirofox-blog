@@ -11,7 +11,7 @@ import {
   MAX_SIDE,
   type ObfuscationMode,
   type ObfuscationStage,
-} from '@/lib/media/types';
+} from '@/lib/media/image/obfuscator/types';
 import { trackEvent } from '@/utils/tracker';
 import { formatSize } from '@/utils/utils';
 import {

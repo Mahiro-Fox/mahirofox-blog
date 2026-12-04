@@ -3,7 +3,7 @@ import {
   isSourcePlayable,
   probeHlsSource,
   probeHlsSources,
-} from '@/lib/media/hls-probe';
+} from '@/lib/media/hls/probe';
 
 /** 用真实 Response 提供 body.getReader()，只替换 fetch 本身 */
 function mockFetch(handler: (url: string) => Response | Promise<Response>) {

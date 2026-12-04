@@ -2,7 +2,7 @@
  * 图片混淆 Worker 入口：只做像素运算，不接触 DOM。
  */
 import { createWorkerHandler } from '@/lib/worker/handler';
-import { deobfuscateImageData, obfuscateImageData } from './index';
+import { deobfuscateImageData, obfuscateImageData } from './core';
 import type { ObfuscationProgress } from './types';
 import type {
   ObfuscatorWorkerRequest,

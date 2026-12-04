@@ -5,7 +5,7 @@ import Hls from 'hls.js';
 import { toast } from 'sonner';
 import { useEffect, useRef, useState } from 'react';
 import { useT } from '@/i18n/dictionary-provider';
-import { isSourcePlayable } from '@/lib/media/hls-probe';
+import { isSourcePlayable } from '@/lib/media/hls/probe';
 import { throttle } from '@/utils/utils';
 
 export interface VideoPlayerCoreProps {

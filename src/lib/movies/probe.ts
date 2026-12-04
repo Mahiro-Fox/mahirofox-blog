@@ -3,14 +3,14 @@
  *
  * 注意定位：这里的结果只用于「后台粗筛候选线路」，不能当成用户侧结论。
  * 实测同一批线路从境外服务器请求约 25% 会返回 404，本机浏览器却是 206，
- * 所以前台详情页仍必须在浏览器里自己探测（src/lib/media/hls-probe.ts）。
+ * 所以前台详情页仍必须在浏览器里自己探测（src/lib/media/hls/probe.ts）。
  *
  * 规则与前台完全一致（共用 hls-status.ts）：
  * - 必须 GET 读首块，禁止 HEAD（HEAD 会把 35% 可用线路判死）
  * - 首块必须能以 #EXTM3U 开头，才算真是播放列表
  */
 
-import { classifyHlsStatus, isHlsPlaylistHead } from '@/lib/media/hls-status';
+import { classifyHlsStatus, isHlsPlaylistHead } from '@/lib/media/hls/status';
 import { mapLimit } from '@/lib/shared/async';
 
 const PROBE_TIMEOUT_MS = 6000;

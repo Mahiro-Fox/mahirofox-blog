@@ -9,7 +9,7 @@ import { Badge } from '@/components/shadcn-ui/badge';
 import { Link } from '@/components/shared/link';
 import { useSourceStatuses } from '@/hooks/use-source-statuses';
 import { useT } from '@/i18n/dictionary-provider';
-import { isSourcePlayable } from '@/lib/media/hls-probe';
+import { isSourcePlayable } from '@/lib/media/hls/probe';
 import { cn } from '@/utils/utils';
 
 interface MovieDetailClientProps {

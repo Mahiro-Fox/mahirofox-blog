@@ -9,7 +9,7 @@ import {
   processImageBuffer,
   ResizeFit,
   TargetFormat,
-} from '@/lib/media/image-processor';
+} from '@/lib/media/image/processor';
 
 /**
  * 单张图片处理结果

@@ -1,5 +1,5 @@
-import type { ObfuscationMeta } from '@/lib/media/metadata';
-import type { ObfuscationStage } from '@/lib/media/types';
+import type { ObfuscationMeta } from '@/lib/media/image/obfuscator/metadata';
+import type { ObfuscationStage } from '@/lib/media/image/obfuscator/types';
 import type { OutputFormat } from './image-codec';
 
 export type ImageItemStatus = 'pending' | 'running' | 'done' | 'error';

@@ -43,7 +43,7 @@ import { Input } from '@/components/shadcn-ui/input';
 import { Textarea } from '@/components/shadcn-ui/textarea';
 import { Link } from '@/components/shared/link';
 import { useCrud } from '@/hooks/use-crud';
-import { probeHlsSources } from '@/lib/media/hls-probe';
+import { probeHlsSources } from '@/lib/media/hls/probe';
 import { formatDate } from '@/utils/utils';
 
 // agent 面板会带上 useChat + streamdown，只有打开「询问 agent」时才需要加载

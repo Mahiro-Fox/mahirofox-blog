@@ -6,12 +6,12 @@ import type {
   ObfuscationMode,
   ObfuscationStage,
   RgbaImage,
-} from '@/lib/media/types';
-import { createImageObfuscatorWorker } from '@/lib/media/worker';
+} from '@/lib/media/image/obfuscator/types';
+import { createImageObfuscatorWorker } from '@/lib/media/image/obfuscator/worker';
 import type {
   ObfuscatorWorkerRequest,
   ObfuscatorWorkerResult,
-} from '@/lib/media/worker-protocol';
+} from '@/lib/media/image/obfuscator/worker-protocol';
 import { runWorkerTask, type WorkerTaskFailure } from '@/lib/worker/client';
 
 export type JobStatus = 'idle' | 'running' | 'done' | 'error';

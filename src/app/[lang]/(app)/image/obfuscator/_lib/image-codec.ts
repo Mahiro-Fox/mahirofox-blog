@@ -6,8 +6,8 @@ import {
   embedObfuscationMeta,
   readObfuscationMeta,
   type ObfuscationMeta,
-} from '@/lib/media/metadata';
-import type { RgbaImage } from '@/lib/media/types';
+} from '@/lib/media/image/obfuscator/metadata';
+import type { RgbaImage } from '@/lib/media/image/obfuscator/types';
 
 export type OutputFormat = 'png' | 'jpeg';
 

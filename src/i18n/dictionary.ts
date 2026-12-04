@@ -6,8 +6,7 @@ type LocaleModule = {
   default: Record<string, Dictionary>;
 };
 
-// 静态字面量手动映射，方便 bundle 的 tree-shaking
-const arr = [
+const i18nPages: string[] = [
   'header',
   'footer',
   'home',
@@ -31,7 +30,8 @@ const arr = [
   'r18-photos',
 ];
 
-const loaders: Record<string, () => Promise<LocaleModule>> = arr.reduce(
+// 静态字面量手动映射，方便 bundle 的 tree-shaking
+const loaders: Record<string, () => Promise<LocaleModule>> = i18nPages.reduce(
   (acc, key) => {
     acc[key] = () => import(`../../public/language/${key}/locale.json`);
     return acc;

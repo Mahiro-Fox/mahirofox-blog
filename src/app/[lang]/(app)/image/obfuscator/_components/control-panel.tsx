@@ -23,8 +23,11 @@ import { Slider } from '@/components/shadcn-ui/slider';
 import { Toggle } from '@/components/shadcn-ui/toggle';
 import { Spinner } from '@/components/shared/spinner';
 import { useT } from '@/i18n/dictionary-provider';
-import type { ObfuscationMeta } from '@/lib/media/metadata';
-import type { ObfuscationMode, ObfuscationStage } from '@/lib/media/types';
+import type { ObfuscationMeta } from '@/lib/media/image/obfuscator/metadata';
+import type {
+  ObfuscationMode,
+  ObfuscationStage,
+} from '@/lib/media/image/obfuscator/types';
 import type { JobStatus } from '../_hooks/use-obfuscation-job';
 import type { OutputFormat } from '../_lib/image-codec';
 

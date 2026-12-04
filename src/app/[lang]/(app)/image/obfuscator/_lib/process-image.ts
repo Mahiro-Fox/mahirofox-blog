@@ -7,7 +7,7 @@ import {
   type EnhancementId,
   type ObfuscationMode,
   type RgbaImage,
-} from '@/lib/media/types';
+} from '@/lib/media/image/obfuscator/types';
 import {
   attachObfuscationMeta,
   decodeImageFile,

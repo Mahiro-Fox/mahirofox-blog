@@ -5,7 +5,7 @@ import {
   cachedSourceStatus,
   probeHlsSources,
   type SourceProbeResult,
-} from '@/lib/media/hls-probe';
+} from '@/lib/media/hls/probe';
 
 /** url -> 探活状态 */
 export type SourceStatusMap = Record<string, MovieSourceStatus>;

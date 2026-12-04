@@ -18,7 +18,7 @@
  * - unknown  网络失败、超时、5xx。源站抖动也会这样，不拦用户
  */
 
-import { classifyHlsStatus, isHlsPlaylistHead } from './hls-status';
+import { classifyHlsStatus, isHlsPlaylistHead } from './status';
 
 const PROBE_TIMEOUT_MS = 8000;
 const PROBE_CONCURRENCY = 4;
