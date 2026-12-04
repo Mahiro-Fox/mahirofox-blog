@@ -50,8 +50,8 @@ interface MusicContextActions {
   setVolume: (volume: number) => void;
   /** 设置播放模式 */
   setPlayMode: (mode: PlayMode) => void;
-  /** 切换展开状态 */
-  toggleExpand: () => void;
+  /** 展开/收起播放器（幂等，便于点击外部与遮罩同时触发时不会反复切换） */
+  setCollapsed: (collapsed: boolean) => void;
 }
 
 type MusicContextValue = MusicContextState & MusicContextActions;
@@ -266,9 +266,9 @@ export function MusicProvider({
     }
   }, []);
 
-  // 切换展开状态
-  const toggleExpand = useCallback(() => {
-    setIsCollapsed((prev) => !prev);
+  // 设置展开状态（幂等）
+  const setCollapsed = useCallback((collapsed: boolean) => {
+    setIsCollapsed(collapsed);
   }, []);
 
   return (
@@ -291,7 +291,7 @@ export function MusicProvider({
         seek,
         setVolume,
         setPlayMode,
-        toggleExpand,
+        setCollapsed,
       }}
     >
       {children}

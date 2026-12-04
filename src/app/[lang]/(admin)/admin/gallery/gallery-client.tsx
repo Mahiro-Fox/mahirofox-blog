@@ -1,6 +1,6 @@
 'use client';
 
-import { Image as ImageIcon, Upload } from 'lucide-react';
+import { Image as ImageIcon, Loader2, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { useEffect, useState } from 'react';
 import {
@@ -126,6 +126,7 @@ function GalleryFormDialog({
   setEditTags,
   onSubmit,
   onThumbnailUpload,
+  isUploadingThumbnail,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -144,6 +145,7 @@ function GalleryFormDialog({
   setEditTags: (value: string[]) => void;
   onSubmit: (e: React.FormEvent) => void;
   onThumbnailUpload: (list: FileList) => void;
+  isUploadingThumbnail: boolean;
 }) {
   return (
     <CrudFormDialog
@@ -212,8 +214,13 @@ function GalleryFormDialog({
               id="gallery-thumbnail"
               accept="image/*"
               onFileSelect={onThumbnailUpload}
+              disabled={isUploadingThumbnail}
             >
-              <ImageIcon className="h-4 w-4" />
+              {isUploadingThumbnail ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <ImageIcon className="h-4 w-4" />
+              )}
             </FileUploadTrigger>
           </div>
           {editThumbnail && (
@@ -321,6 +328,7 @@ export default function GalleryClient({
 
   // === 表单状态（页面独有） ===
   const [isUploading, setIsUploading] = useState(false);
+  const [isUploadingThumbnail, setIsUploadingThumbnail] = useState(false);
   const [editFileName, setEditFileName] = useState('');
   const [editTitle, setEditTitle] = useState('');
   const [editDescription, setEditDescription] = useState('');
@@ -369,8 +377,9 @@ export default function GalleryClient({
   // === 缩略图上传（页面特殊逻辑，保留） ===
   const handleThumbnailUpload = async (list: FileList) => {
     const file = list[0];
-    if (!file) return;
+    if (!file || isUploadingThumbnail) return;
 
+    setIsUploadingThumbnail(true);
     try {
       const formData = new FormData();
       formData.append('image', file);
@@ -385,6 +394,8 @@ export default function GalleryClient({
       toast.success(result.data.message);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '图片上传失败');
+    } finally {
+      setIsUploadingThumbnail(false);
     }
   };
 
@@ -506,6 +517,7 @@ export default function GalleryClient({
         setEditTags={setEditTags}
         onSubmit={handleSave}
         onThumbnailUpload={handleThumbnailUpload}
+        isUploadingThumbnail={isUploadingThumbnail}
       />
 
       {/* 删除确认对话框 */}

@@ -341,7 +341,13 @@ const AvatarMenu = ({
             </div>
 
             {/* 修改头像选项 */}
-            <label className="hover:bg-muted flex cursor-pointer items-center gap-2 px-4 py-2 text-sm transition-colors">
+            <label
+              className={`flex items-center gap-2 px-4 py-2 text-sm transition-colors ${
+                isUploadingAvatar
+                  ? 'text-muted-foreground cursor-not-allowed'
+                  : 'hover:bg-muted cursor-pointer'
+              }`}
+            >
               <input
                 type="file"
                 accept="image/*"
@@ -349,7 +355,11 @@ const AvatarMenu = ({
                 disabled={isUploadingAvatar}
                 className="hidden"
               />
-              <Upload className="h-4 w-4" />
+              {isUploadingAvatar ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Upload className="h-4 w-4" />
+              )}
               {isUploadingAvatar ? '上传中...' : '修改头像'}
             </label>
 

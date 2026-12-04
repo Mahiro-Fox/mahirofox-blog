@@ -41,6 +41,7 @@ export function AuthModalProvider({
   const [open, setOpen] = useState(false);
   const [options, setOptions] = useState<AuthModalOpenOptions>({});
   // 写真图只在首次打开弹窗时取一次，避免每个前台页面渲染都扫描图库
+  // null 表示尚未加载完成（弹窗左侧先占位，避免图片到达后布局突变）
   const [photos, setPhotos] = useState<PhotoItem[] | null>(null);
   const photosRequested = useRef(false);
 
@@ -50,8 +51,8 @@ export function AuthModalProvider({
     if (!photosRequested.current) {
       photosRequested.current = true;
       getAuthModalPhotos()
-        .then(setPhotos)
-        .catch(() => setPhotos(null));
+        .then((items) => setPhotos(items ?? []))
+        .catch(() => setPhotos([]));
     }
   }, []);
 

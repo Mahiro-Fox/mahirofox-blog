@@ -1,7 +1,14 @@
 'use client';
 
 import { MOOD_OPTIONS, ProjectName } from '@/config';
-import { Edit, Image as ImageIcon, MapPin, Smile, Trash2 } from 'lucide-react';
+import {
+  Edit,
+  Image as ImageIcon,
+  Loader2,
+  MapPin,
+  Smile,
+  Trash2,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { useEffect, useState } from 'react';
 import {
@@ -147,6 +154,7 @@ function MomentFormFields({
   onLocationChange,
   onImageUpload,
   onGetLocation,
+  isUploadingImage,
 }: {
   content: string;
   onContentChange: (value: string) => void;
@@ -158,6 +166,7 @@ function MomentFormFields({
   onLocationChange: (value: string) => void;
   onImageUpload: (files: FileList) => void;
   onGetLocation: () => void;
+  isUploadingImage: boolean;
 }) {
   return (
     <div className="space-y-4">
@@ -212,8 +221,13 @@ function MomentFormFields({
             id="moment-image"
             accept="image/*"
             onFileSelect={onImageUpload}
+            disabled={isUploadingImage}
           >
-            <ImageIcon className="h-4 w-4" />
+            {isUploadingImage ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <ImageIcon className="h-4 w-4" />
+            )}
           </FileUploadTrigger>
         </div>
       </div>
@@ -309,6 +323,7 @@ export default function MomentsClient({
   const [image, setImage] = useState<MomentImage | null>(null);
   const [moodEmoji, setMoodEmoji] = useState('');
   const [location, setLocation] = useState('');
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
 
   // 打开编辑时回填表单
   useEffect(() => {
@@ -342,8 +357,9 @@ export default function MomentsClient({
   // === 图片上传（页面特殊逻辑，保留） ===
   const handleImageUpload = async (files: FileList) => {
     const file = files[0];
-    if (!file) return;
+    if (!file || isUploadingImage) return;
 
+    setIsUploadingImage(true);
     try {
       const formData = new FormData();
       formData.append('image', file);
@@ -358,6 +374,8 @@ export default function MomentsClient({
       toast.success(result.data.message);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '图片上传失败');
+    } finally {
+      setIsUploadingImage(false);
     }
   };
 
@@ -493,6 +511,7 @@ export default function MomentsClient({
           onLocationChange={setLocation}
           onImageUpload={handleImageUpload}
           onGetLocation={handleGetLocation}
+          isUploadingImage={isUploadingImage}
         />
       </CrudFormDialog>
 

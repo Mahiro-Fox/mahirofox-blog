@@ -1,6 +1,13 @@
 'use client';
 
-import { BadgeCheck, Edit, Music, Music2, Trash2 } from 'lucide-react';
+import {
+  BadgeCheck,
+  Edit,
+  Loader2,
+  Music,
+  Music2,
+  Trash2,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { useEffect, useState } from 'react';
 import {
@@ -75,6 +82,7 @@ export default function MusicClient({
   const [artist, setArtist] = useState('');
   const [url, setUrl] = useState('');
   const [cover, setCover] = useState('');
+  const [isUploadingAudio, setIsUploadingAudio] = useState(false);
 
   // === 链接测试状态 ===
   const [testingLinks, setTestingLinks] = useState(false);
@@ -145,8 +153,9 @@ export default function MusicClient({
   // === 音频上传（页面特殊逻辑，保留） ===
   const handleAudioUpload = async (files: FileList) => {
     const file = files[0];
-    if (!file) return;
+    if (!file || isUploadingAudio) return;
 
+    setIsUploadingAudio(true);
     try {
       const formData = new FormData();
       formData.append('audio', file);
@@ -161,6 +170,8 @@ export default function MusicClient({
       toast.success(result.data.message);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '音频上传失败');
+    } finally {
+      setIsUploadingAudio(false);
     }
   };
 
@@ -333,8 +344,13 @@ export default function MusicClient({
                   id="music-audio"
                   accept="audio/*"
                   onFileSelect={handleAudioUpload}
+                  disabled={isUploadingAudio}
                 >
-                  <Music2 className="h-4 w-4" />
+                  {isUploadingAudio ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Music2 className="h-4 w-4" />
+                  )}
                 </FileUploadTrigger>
               </div>
             </div>

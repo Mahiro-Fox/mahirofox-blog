@@ -49,7 +49,7 @@ interface AuthModalProps {
   redirectTo?: string;
   /** 成功回调（在关闭弹窗之前调用），供父级做额外处理 */
   onSuccess?: ({ email }: { email: string }) => void;
-  /** 左侧写真轮播的竖构图图片；为空时隐藏左侧面板、表单占满整宽 */
+  /** 左侧写真轮播的竖构图图片；null 表示加载中，空数组时隐藏左侧面板、表单占满整宽 */
   photos?: PhotoItem[] | null;
   /** 是否展示「使用 Google 继续」（由服务端根据 Google OAuth 配置决定） */
   googleEnabled?: boolean;
@@ -122,7 +122,10 @@ export function AuthModal({
 }: AuthModalProps) {
   const t = useT();
   const router = useLocalizedRouter();
+  // photos 为 null 表示写真图仍在加载：先占住左侧面板，避免加载完成后布局突变
+  const photosPending = photos === null;
   const hasPhotos = !!photos?.length;
+  const showPhotoPanel = photosPending || hasPhotos;
   const carouselItems = (photos ?? []).map((photo) => ({
     id: photo.id,
     image: photo.src,
@@ -528,28 +531,37 @@ export function AuthModal({
         />
 
         {/* 左侧写真轮播（小屏隐藏，表单自动占满整宽） */}
-        {hasPhotos && (
+        {showPhotoPanel && (
           <div className="inset-y-0 left-0 hidden aspect-9/16 w-[42%] overflow-hidden sm:block">
-            <FadeCarousel
-              className="h-full w-full max-w-none rounded-none"
-              random
-              arrow={false}
-              indicator={false}
-              autoPlayInterval={8000}
-              items={carouselItems}
-              itemRender={(item, { index }) => (
-                <OptimizedImage
-                  key={item.id}
-                  src={item.image}
-                  alt={siteConfig.name}
-                  fill
-                  priority={index === 0}
-                  sizes={imageSizes.hero}
-                />
-              )}
-            />
+            {photosPending ? (
+              <div
+                className="bg-muted h-full w-full animate-pulse"
+                aria-hidden
+              />
+            ) : (
+              <FadeCarousel
+                className="h-full w-full max-w-none rounded-none"
+                random
+                arrow={false}
+                indicator={false}
+                autoPlayInterval={8000}
+                items={carouselItems}
+                itemRender={(item, { index }) => (
+                  <OptimizedImage
+                    key={item.id}
+                    src={item.image}
+                    alt={siteConfig.name}
+                    fill
+                    priority={index === 0}
+                    sizes={imageSizes.hero}
+                  />
+                )}
+              />
+            )}
             {/* 右侧渐隐，与表单区自然融合 */}
-            <div className="via-background/30 to-background/90 pointer-events-none absolute inset-0 bg-linear-to-r from-transparent" />
+            {hasPhotos && (
+              <div className="via-background/30 to-background/90 pointer-events-none absolute inset-0 bg-linear-to-r from-transparent" />
+            )}
           </div>
         )}
 

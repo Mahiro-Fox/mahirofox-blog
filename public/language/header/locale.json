@@ -132,7 +132,11 @@
     "global-music-player.prev": "Prev",
     "global-music-player.random": "Random",
     "global-music-player.sequential": "Sequential",
-    "global-music-player.loop": "Loop"
+    "global-music-player.loop": "Loop",
+    "global-music-player.expand": "Expand player",
+    "global-music-player.collapse": "Collapse player",
+    "global-music-player.progress": "Playback progress",
+    "global-music-player.volume": "Volume"
   },
   "cn": {
     "site_name": "MahiroFox 的博客",
@@ -267,6 +271,10 @@
     "global-music-player.prev": "上一首",
     "global-music-player.random": "随机播放",
     "global-music-player.sequential": "顺序播放",
-    "global-music-player.loop": "循环播放"
+    "global-music-player.loop": "循环播放",
+    "global-music-player.expand": "展开播放器",
+    "global-music-player.collapse": "收起播放器",
+    "global-music-player.progress": "播放进度",
+    "global-music-player.volume": "音量"
   }
 }
