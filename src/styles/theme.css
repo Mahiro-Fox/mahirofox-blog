@@ -498,3 +498,103 @@
   --brand-x: oklch(0.89 0.018 325);
   --ground-veil-alpha: 80%;
 }
+
+/* ════════════════════════════════════════════════════════════════
+ *  全局 404「遗失的一帧」
+ *  ─────────────────────────────────────────────────────────────
+ *  与主题系统联动：
+ *  - --not-found-glow 由当前主题的 --primary 派生，切换主题自动换色；
+ *  - --not-found-grid 取 --border 的混合色，深浅主题下都不会过重。
+ *  显影动效只在允许动效时启用，prefers-reduced-motion 下直接呈现最终态。
+ * ════════════════════════════════════════════════════════════════ */
+
+:root {
+  --not-found-glow: color-mix(in oklab, var(--primary) 28%, transparent);
+  --not-found-grid: color-mix(in oklab, var(--border) 70%, transparent);
+}
+
+/* 整页点阵：边缘用径向遮罩淡出，避免像背景贴图 */
+.nf-grid {
+  background-image: radial-gradient(var(--not-found-grid) 1px, transparent 1px);
+  background-size: 22px 22px;
+  -webkit-mask-image: radial-gradient(
+    ellipse at center,
+    #000 0%,
+    transparent 72%
+  );
+  mask-image: radial-gradient(ellipse at center, #000 0%, transparent 72%);
+}
+
+/* 相框背后的主题色光晕 */
+.nf-glow {
+  background: radial-gradient(
+    ellipse at 50% 45%,
+    var(--not-found-glow),
+    transparent 65%
+  );
+}
+
+@keyframes not-found-develop {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.985);
+    filter: blur(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes not-found-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes not-found-sweep {
+  0% {
+    transform: translateY(-120%);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.8;
+  }
+  100% {
+    transform: translateY(320%);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* 用长写属性声明，避免 animation 简写把 animation-delay 重置为 0 */
+  .nf-develop {
+    animation-name: not-found-develop;
+    animation-duration: 900ms;
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+    animation-fill-mode: both;
+  }
+
+  .nf-rise {
+    animation-name: not-found-rise;
+    animation-duration: 700ms;
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+    animation-fill-mode: both;
+  }
+
+  .nf-sweep {
+    animation: not-found-sweep 1800ms 600ms ease-in-out 1 both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nf-sweep {
+    display: none;
+  }
+}

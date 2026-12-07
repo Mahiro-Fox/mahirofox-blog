@@ -361,6 +361,21 @@ export class AudioEngine {
     }
   }
 
+  /**
+   * 离开页面时立即停止播放。
+   * 跳过淡出流程，避免组件卸载后定时器仍在运行、音频继续输出；
+   * 同时不触碰尚未惰性创建的音频元素。
+   */
+  public stopPlayback() {
+    if (this.pauseTimeout) {
+      clearTimeout(this.pauseTimeout);
+      this.pauseTimeout = null;
+    }
+    this.stopExternalInput();
+    this.audioElementInstance?.pause();
+    this.isPlaying = false;
+  }
+
   private beginVisualRelease(seconds = this.visualReleaseTime) {
     this.visualReleaseUntil = performance.now() + seconds * 1000;
   }

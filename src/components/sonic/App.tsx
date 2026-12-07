@@ -12,6 +12,7 @@ import { WebGLGuard } from '@/components/shared/webgl-guard';
 import { AudioDebugger } from './components/AudioDebugger/AudioDebugger';
 import { MapScene } from './components/AudioVisualizer/MapScene';
 import { UI } from './components/UI';
+import { engine } from './lib/audio/AudioEngine';
 import {
   DEFAULT_CAMERA_POSITION,
   GLOBAL_SCENE_SETTINGS_STORAGE_KEY,
@@ -60,6 +61,8 @@ export default function App() {
   useEffect(() => {
     setMounted(true);
   }, []);
+  // 路由切换到其他页面时停止播放，避免音频引擎单例在页面卸载后继续输出声音
+  useEffect(() => () => engine.stopPlayback(), []);
   const [theme, setTheme] = useState(readActiveThemeStorage);
   const [groundEqSettings, setGroundEqSettings] =
     useState<StoredGroundEqSettings>(readGroundEqSettingsStorage);

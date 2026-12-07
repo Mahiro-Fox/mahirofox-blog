@@ -4,7 +4,16 @@ import { useImagePreview } from '@/context/image-preview-provider';
 import { Eye, FilePenLine, Trash2 } from 'lucide-react';
 import { DataTable, type Column } from '@/components/admin/data-table';
 import { Button } from '@/components/shadcn-ui/button';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/shadcn-ui/table';
 import { SelectionCheckbox } from '@/components/shared/selection-check-box';
+import { Skeleton } from '@/components/shared/skeleton';
 import { cn, formatDate, formatSize } from '@/utils/utils';
 import { Thumbnail } from './thumbnail';
 import type { FileItem } from './types';
@@ -13,6 +22,7 @@ import { copyPath, isImage } from './upload-utils';
 interface FileTableProps {
   items: FileItem[];
   selectedPaths: string[];
+  isLoading?: boolean;
   onToggleSelect: (path: string) => void;
   onToggleSelectAll: () => void;
   onEnterFolder: (item: FileItem) => void;
@@ -25,6 +35,7 @@ interface FileTableProps {
 export function FileTable({
   items,
   selectedPaths,
+  isLoading = false,
   onToggleSelect,
   onToggleSelectAll,
   onEnterFolder,
@@ -146,6 +157,66 @@ export function FileTable({
       ),
     },
   ];
+
+  // 请求期间用骨架屏占位：避免旧目录的行仍可点击，造成重复进入/串联请求
+  if (isLoading) {
+    return (
+      <div className="bg-card flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border">
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <Table containerClassName="overflow-visible">
+            <TableHeader className="bg-background sticky top-0 z-10 shadow-sm">
+              <TableRow>
+                {columns.map((col) => (
+                  <TableHead
+                    key={col.key}
+                    className={col.width}
+                    style={{ textAlign: col.align }}
+                  >
+                    {typeof col.header === 'string' ? (
+                      col.header
+                    ) : (
+                      <Skeleton className="h-4 w-10" />
+                    )}
+                  </TableHead>
+                ))}
+              </TableRow>
+            </TableHeader>
+            <TableBody className="animate-pulse">
+              {Array.from({ length: 8 }).map((_, index) => (
+                <TableRow key={index}>
+                  <TableCell>
+                    <Skeleton className="h-4 w-4 rounded" />
+                  </TableCell>
+                  <TableCell>
+                    <Skeleton className="h-10 w-10 rounded" />
+                  </TableCell>
+                  <TableCell>
+                    <Skeleton className="h-4 w-40" />
+                  </TableCell>
+                  <TableCell>
+                    <Skeleton className="h-6 w-64 max-w-full rounded" />
+                  </TableCell>
+                  <TableCell>
+                    <Skeleton className="h-4 w-12" />
+                  </TableCell>
+                  <TableCell>
+                    <Skeleton className="h-4 w-32" />
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex justify-end gap-2">
+                      <Skeleton className="h-6 w-6 rounded" />
+                      <Skeleton className="h-6 w-6 rounded" />
+                      <Skeleton className="h-6 w-6 rounded" />
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <DataTable

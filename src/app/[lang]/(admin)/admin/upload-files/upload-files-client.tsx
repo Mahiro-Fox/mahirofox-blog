@@ -161,6 +161,9 @@ export default function UploadFilesClient({
     setSelectedPaths([]);
     setSearchInput('');
     setSearchKeyword('');
+    if (nextPath === currentPath) return;
+    // 立即进入 loading：目录请求返回前用骨架屏替换旧列表，防止旧行被再次点击
+    setLoading(true);
     setCurrentPath(nextPath);
   };
 
@@ -417,6 +420,7 @@ export default function UploadFilesClient({
         <FileTable
           items={items}
           selectedPaths={selectedPaths}
+          isLoading={loading}
           onToggleSelect={toggleSelect}
           onToggleSelectAll={toggleSelectAll}
           onEnterFolder={enterFolder}
