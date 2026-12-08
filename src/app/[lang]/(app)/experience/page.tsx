@@ -2,6 +2,7 @@ import {
   ArrowRight,
   AudioWaveform,
   GalleryHorizontalEnd,
+  PersonStanding,
   Sparkles,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -36,6 +37,13 @@ const experiences = [
     titleKey: 'experience.aurora_title',
     descriptionKey: 'experience.aurora_description',
     tagKey: 'experience.aurora_tag',
+  },
+  {
+    href: '/experience/model',
+    icon: PersonStanding,
+    titleKey: 'experience.model_title',
+    descriptionKey: 'experience.model_description',
+    tagKey: 'experience.model_tag',
   },
 ];
 

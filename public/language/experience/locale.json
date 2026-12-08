@@ -15,6 +15,9 @@
     "experience.aurora_title": "Aurora",
     "experience.aurora_description": "A raymarched aurora sky with a draggable view and adjustable parameters.",
     "experience.aurora_tag": "Shader",
+    "experience.model_title": "3D Model Viewer",
+    "experience.model_description": "Switch between glTF avatars with lilToon materials rendered in the browser.",
+    "experience.model_tag": "Model",
     "experience.open": "Enter experience"
   },
   "cn": {
@@ -33,6 +36,9 @@
     "experience.aurora_title": "极光",
     "experience.aurora_description": "光线步进的极光夜空，支持拖拽视角与参数调节。",
     "experience.aurora_tag": "着色器",
+    "experience.model_title": "3D 模型预览",
+    "experience.model_description": "在浏览器里切换查看带 lilToon 材质的 glTF 模型。",
+    "experience.model_tag": "模型",
     "experience.open": "进入体验"
   }
 }

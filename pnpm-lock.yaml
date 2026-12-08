@@ -32,6 +32,9 @@ importers:
       '@mdx-js/mdx':
         specifier: ^3.1.0
         version: 3.1.0(acorn@8.14.1)
+      '@mochiya/three-liltoon':
+        specifier: ^0.1.9
+        version: 0.1.9(three@0.186.0)
       '@openrouter/ai-sdk-provider':
         specifier: ^3.0.0
         version: 3.0.0(ai@7.0.52(zod@4.4.3))(zod@4.4.3)
@@ -1247,6 +1250,16 @@ packages:
 
   '@mermaid-js/parser@1.2.0':
     resolution: {integrity: sha512-oYPyv8A4As1yH5Bx+04iQEQxXuIQDe0GKCNSRgao6z8AM9jixXIfP0vsppRLvGf+nKIOb9/LdpWA4YuJiVvESA==}
+
+  '@mochiya/three-liltoon@0.1.9':
+    resolution: {integrity: sha512-SxJZkJYkSzLLEzYFQuDjPjPYsNpWcIL8LNwhnhTGwY36ClVKTk7FdYyVYH36siEkzLC+RFjJqES1mr8zjHMjkA==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      '@pixiv/three-vrm': '>=3.4.0 <4'
+      three: '>=0.180.0 <0.190.0'
+    peerDependenciesMeta:
+      '@pixiv/three-vrm':
+        optional: true
 
   '@modelcontextprotocol/core@2.0.0':
     resolution: {integrity: sha512-pJCEwGG7Lfr/+PQp9ZTwKXNeO5wzbfKL7H3MYpCorM4oFBoQrdjnBgEoqG+RjhsvS1FKrDbKux+M1HhlnGWqcA==}
@@ -7091,6 +7104,10 @@ snapshots:
   '@mermaid-js/parser@1.2.0':
     dependencies:
       '@chevrotain/types': 11.1.2
+
+  '@mochiya/three-liltoon@0.1.9(three@0.186.0)':
+    dependencies:
+      three: 0.186.0
 
   '@modelcontextprotocol/core@2.0.0':
     dependencies:

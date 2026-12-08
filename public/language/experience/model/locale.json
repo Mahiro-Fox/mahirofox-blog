@@ -1,0 +1,28 @@
+{
+  "en": {
+    "model.title": "3D Model Viewer",
+    "model.description": "Browser-based glTF model viewer that replays lilToon materials with three-liltoon.",
+    "model.keywords": "three.js, gltf, 3d model viewer, liltoon, webgl, avatar",
+    "model.subtitle": "Models exported from Unity, rendered with three-liltoon so lilToon materials, outlines and MatCaps are replayed from the glTF material extension. Pick a model to switch.",
+    "model.hint": "Drag to orbit · scroll to zoom · right-drag to pan · press F to focus",
+    "model.loading": "Loading model",
+    "model.webgl_unsupported": "WebGL is not available in this browser.",
+    "model.webgl_hint": "Try enabling hardware acceleration or using a newer browser.",
+    "model.controls.auto_rotate": "Auto rotate",
+    "model.controls.grid": "Grid",
+    "model.controls.reset": "Reset view"
+  },
+  "cn": {
+    "model.title": "3D 模型预览",
+    "model.description": "在浏览器中预览 glTF 模型，并通过 three-liltoon 重放 lilToon 材质。",
+    "model.keywords": "three.js, gltf, 3D 模型预览, 虚拟形象, webgl, liltoon",
+    "model.subtitle": "由 Unity 导出的模型，在浏览器端通过 three-liltoon 重放 glTF 材质扩展里的 lilToon 参数，包括描边与 MatCap。可在下方切换模型。",
+    "model.hint": "拖拽旋转 · 滚轮缩放 · 右键平移 · F 键聚焦模型",
+    "model.loading": "正在加载模型",
+    "model.webgl_unsupported": "当前浏览器不支持 WebGL。",
+    "model.webgl_hint": "请尝试开启硬件加速或更换更新的浏览器。",
+    "model.controls.auto_rotate": "自动旋转",
+    "model.controls.grid": "网格",
+    "model.controls.reset": "重置视角"
+  }
+}
