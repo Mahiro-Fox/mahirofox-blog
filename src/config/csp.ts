@@ -54,6 +54,8 @@ export const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline' 'unsafe-eval' ${CLOUDFLARE_CSP.script.join(' ')}`,
   `frame-src 'self' ${CLOUDFLARE_CSP.frame.join(' ')}`,
+  // KTX2Loader 用 blob URL 创建 basis_transcoder worker
+  "worker-src 'self' blob:",
   // blob: 供 GLTFLoader 读取内嵌贴图，data: 供 three 的 MikkTSpace wasm
   `connect-src 'self' blob: data: https://nominatim.openstreetmap.org https: http: ${CLOUDFLARE_CSP.connect.join(' ')}`,
   "style-src 'self' 'unsafe-inline'",

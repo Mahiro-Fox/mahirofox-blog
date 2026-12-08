@@ -74,15 +74,22 @@ export function ModelExperience({
   const [showGrid, setShowGrid] = useState(true);
   const [resetSignal, setResetSignal] = useState(0);
   const [ready, setReady] = useState(false);
+  // GLB 下载进度（0~1），null 表示还没有可用的进度信息
+  const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
 
   const activeModel = models.find((model) => model.id === activeId) ?? models[0];
   const handleReady = useCallback(() => setReady(true), []);
   const handleReset = useCallback(() => setResetSignal((value) => value + 1), []);
+  const handleProgress = useCallback(
+    (ratio: number) => setDownloadProgress(ratio),
+    []
+  );
 
   const handleSelect = useCallback(
     (id: string) => {
       if (id === activeId) return;
       setReady(false);
+      setDownloadProgress(null);
       setActiveId(id);
     },
     [activeId]
@@ -123,9 +130,11 @@ export function ModelExperience({
             <ModelCanvas
               modelUrl={activeModel.url}
               rotationY={activeModel.rotationY}
+              excludeNodes={activeModel.excludeNodes}
               autoRotate={autoRotate}
               showGrid={showGrid}
               resetSignal={resetSignal}
+              onProgress={handleProgress}
               onReady={handleReady}
             />
           )}
@@ -141,6 +150,26 @@ export function ModelExperience({
           <span className="text-[11px] tracking-[0.3em] uppercase">
             {labels.loading}
           </span>
+          {/* 只反映 GLB 下载；下载完还要贴图上传 + 着色器编译，所以停在 100% 是正常的 */}
+          {downloadProgress !== null && (
+            <div className="flex items-center gap-2">
+              <div
+                className="h-1 w-40 overflow-hidden rounded-full bg-white/10"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(downloadProgress * 100)}
+              >
+                <div
+                  className="h-full rounded-full bg-white/60 transition-[width] duration-200"
+                  style={{ width: `${Math.round(downloadProgress * 100)}%` }}
+                />
+              </div>
+              <span className="text-[10px] tabular-nums">
+                {Math.round(downloadProgress * 100)}%
+              </span>
+            </div>
+          )}
         </div>
       )}
 
