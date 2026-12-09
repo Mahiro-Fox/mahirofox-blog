@@ -31,6 +31,8 @@
     "@mdx-js/mdx": "^3.1.0",
     "@mochiya/three-liltoon": "^0.1.9",
     "@openrouter/ai-sdk-provider": "^3.0.0",
+    "@pixiv/three-vrm": "^3.6.1",
+    "@pixiv/three-vrm-animation": "^3.6.1",
     "@radix-ui/react-aspect-ratio": "^1.1.7",
     "@radix-ui/react-separator": "^1.1.7",
     "@radix-ui/react-slot": "^1.2.3",

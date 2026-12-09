@@ -1,9 +1,19 @@
 'use client';
 
 import { enableLilToon } from '@mochiya/three-liltoon';
-import { GLTFLilToonExtension } from '@mochiya/three-liltoon/gltf';
+import { enableLilToonVRM } from '@mochiya/three-liltoon/vrm';
+import {
+  VRMLoaderPlugin,
+  type VRM,
+  type VRMHumanBoneName,
+} from '@pixiv/three-vrm';
+import {
+  createVRMAnimationClip,
+  VRMAnimationLoaderPlugin,
+  type VRMAnimation,
+} from '@pixiv/three-vrm-animation';
 import { ContactShadows, Grid, OrbitControls } from '@react-three/drei';
-import { Canvas, useThree } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -11,8 +21,15 @@ import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { Suspense, use, useCallback, useEffect, useRef, useState } from 'react';
 import type { ComponentRef } from 'react';
 
-/** 解析结果按 URL 缓存，切换模型回来不重复下载；下载进度通过回调透给加载层 */
-const modelCache = new Map<string, Promise<THREE.Group>>();
+/** 模型 + 动画的解析结果 */
+interface LoadedModel {
+  scene: THREE.Group;
+  vrm: VRM | null;
+  clips: THREE.AnimationClip[];
+}
+
+/** 解析结果按「模型 + 动画」缓存，切换模型回来不重复下载；下载进度通过回调透给加载层 */
+const modelCache = new Map<string, Promise<LoadedModel>>();
 
 /** 每个 renderer 只建一个 KTX2Loader，转码器与 worker 池复用 */
 const ktx2Loaders = new WeakMap<THREE.WebGLRenderer, KTX2Loader>();
@@ -27,35 +44,54 @@ function getKTX2Loader(gl: THREE.WebGLRenderer) {
   return loader;
 }
 
-function loadModelScene(
+function loadModel(
   url: string,
+  animationUrls: string[] | undefined,
   gl: THREE.WebGLRenderer,
   onProgress?: (ratio: number) => void
-): Promise<THREE.Group> {
-  const cached = modelCache.get(url);
+): Promise<LoadedModel> {
+  const cacheKey = `${url}|${animationUrls?.join(',') ?? ''}`;
+  const cached = modelCache.get(cacheKey);
   if (cached) return cached;
 
-  const promise = new Promise<THREE.Group>((resolve, reject) => {
+  const promise = (async () => {
     const loader = new GLTFLoader();
-    loader.register((parser) => new GLTFLilToonExtension(parser));
+    // VRM 插件同时接管普通 glTF 的 lilToon 材质，替代单独的 GLTFLilToonExtension
+    loader.register((parser) => enableLilToonVRM(new VRMLoaderPlugin(parser)));
+    loader.register((parser) => new VRMAnimationLoaderPlugin(parser));
     // 支持资源流水线转出的 KTX2 贴图与 meshopt 压缩几何
     loader.setKTX2Loader(getKTX2Loader(gl));
     loader.setMeshoptDecoder(MeshoptDecoder);
-    loader.load(
-      url,
-      (gltf) => resolve(gltf.scene),
-      (event) => {
-        if (event.lengthComputable && event.total > 0) {
-          onProgress?.(event.loaded / event.total);
-        }
-      },
-      reject
-    );
-  });
+
+    const gltf = await loader.loadAsync(url, (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        onProgress?.(event.loaded / event.total);
+      }
+    });
+    const vrm = (gltf.userData.vrm as VRM | undefined) ?? null;
+    const scene = vrm?.scene ?? gltf.scene;
+
+    // .vrma 只有人形骨骼，要靠 VRM 的 humanoid 重定向到模型骨骼；多段动画可切换
+    const clips: THREE.AnimationClip[] = [];
+    if (vrm) {
+      for (const animationUrl of animationUrls ?? []) {
+        const animationGltf = await loader.loadAsync(animationUrl);
+        const animations =
+          (animationGltf.userData.vrmAnimations as
+            | VRMAnimation[]
+            | undefined) ?? [];
+        if (!animations[0]) continue;
+
+        clips.push(createVRMAnimationClip(animations[0], vrm));
+      }
+    }
+
+    return { scene, vrm, clips };
+  })();
 
   // 失败时清掉缓存，允许重新点击重试
-  promise.catch(() => modelCache.delete(url));
-  modelCache.set(url, promise);
+  promise.catch(() => modelCache.delete(cacheKey));
+  modelCache.set(cacheKey, promise);
   return promise;
 }
 
@@ -89,7 +125,13 @@ function collectModelTextures(root: THREE.Object3D) {
 
 export interface ModelCanvasProps {
   modelUrl: string;
-  /** 模型朝向修正，默认按 VRM 的 -Z 转 180° */
+  /** VRMA 动画地址列表（仅 VRM 模型生效） */
+  animationUrls?: string[];
+  /** 当前播放的动画下标，切换时按权重淡入淡出 */
+  animationIndex?: number;
+  /** 当前动画的表情权重（VRM expression 名 → 0~1），见 ViewerAnimation.expressions */
+  expressions?: Record<string, number>;
+  /** 模型朝向修正；不配置时按 VRM 版本自动判断，普通 glTF 沿用 180° */
   rotationY?: number;
   /** 取景与旋转圆心的参考节点名，见 ViewerModel.pivotNode */
   pivotNode?: string;
@@ -101,15 +143,30 @@ export interface ModelCanvasProps {
   onReady: () => void;
 }
 
+/** VRM 1.0 面向 +Z、0.x 面向 -Z；普通 glTF 沿用旧的 180° 修正 */
+function resolveRotationY(vrm: VRM | null, rotationY: number | undefined) {
+  if (rotationY !== undefined) return rotationY;
+  if (vrm) return vrm.meta.metaVersion === '0' ? Math.PI : 0;
+  return Math.PI;
+}
+
 /**
- * 取配置节点的中心作为旋转/取景圆心：节点带网格时用其包围盒中心，
- * 纯骨骼节点没有几何体，直接用世界坐标。找不到节点返回 null，由调用方兜底。
+ * 取配置节点的中心作为旋转/取景圆心：VRM 先走 humanoid 骨骼表，
+ * 普通 glTF 按名字找；节点带网格时用其包围盒中心，纯骨骼节点直接用世界坐标。
+ * 找不到返回 null，由调用方兜底。
  */
 function resolvePivotCenter(
   scene: THREE.Object3D,
-  nodeName: string | undefined
+  nodeName: string | undefined,
+  vrm: VRM | null
 ): THREE.Vector3 | null {
   if (!nodeName) return null;
+
+  // VRM 的标准 humanoid 骨骼名不受导出命名影响，优先用它
+  const bone = vrm?.humanoid.getRawBoneNode(
+    nodeName.toLowerCase() as VRMHumanBoneName
+  );
+  if (bone) return bone.getWorldPosition(new THREE.Vector3());
 
   const keyword = nodeName.toLowerCase();
   const nodes: THREE.Object3D[] = [];
@@ -149,7 +206,10 @@ function LilToonRenderer() {
 
 function ModelScene({
   modelUrl,
-  rotationY = Math.PI,
+  animationUrls,
+  animationIndex = 0,
+  expressions,
+  rotationY,
   pivotNode,
   onProgress,
   autoRotate,
@@ -161,7 +221,9 @@ function ModelScene({
   const camera = useThree((state) => state.camera) as THREE.PerspectiveCamera;
   const rootScene = useThree((state) => state.scene);
   // 解析结果从模块缓存里取，首次下载时把进度回调给加载层
-  const scene = use(loadModelScene(modelUrl, gl, onProgress));
+  const { scene, vrm, clips } = use(
+    loadModel(modelUrl, animationUrls, gl, onProgress)
+  );
   const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null);
   /** 整个对象的原始包围盒，用来算落地高度与覆盖全部部件的取景半径 */
   const boundsRef = useRef<THREE.Box3 | null>(null);
@@ -176,7 +238,7 @@ function ModelScene({
 
   // 模型落地：修正朝向、以参考节点居中、脚底贴到 y=0，并预先算好取景参数
   useEffect(() => {
-    scene.rotation.y = rotationY;
+    scene.rotation.y = resolveRotationY(vrm, rotationY);
     // 模型缓存返回的是同一个 scene 实例，二次进入时带着上次的位移，先归零再测量
     scene.position.set(0, 0, 0);
     if (!boundsRef.current) {
@@ -186,7 +248,7 @@ function ModelScene({
     if (wholeBox.isEmpty()) return;
 
     // 圆心优先取配置节点，取不到（没配 / 名字对不上）就退回整个对象的中心
-    const pivot = resolvePivotCenter(scene, pivotNode);
+    const pivot = resolvePivotCenter(scene, pivotNode, vrm);
     const center = pivot ?? wholeBox.getCenter(new THREE.Vector3());
     // 脚底始终按整个对象的最低点落地，尾巴等部件不会让模型悬空
     scene.position.set(-center.x, -wholeBox.min.y, -center.z);
@@ -200,7 +262,50 @@ function ModelScene({
       radius: Math.max(farthestCornerDistance(shiftedWhole, target), 0.001),
     };
     setMetrics({ height });
-  }, [scene, rotationY, pivotNode]);
+  }, [scene, vrm, rotationY, pivotNode]);
+
+  const mixerRef = useRef<THREE.AnimationMixer | null>(null);
+  const actionsRef = useRef<THREE.AnimationAction[]>([]);
+
+  // 所有动作一起跑，只让当前下标有权重，切换动画时不用重建 mixer
+  useEffect(() => {
+    if (!clips.length) return;
+    const mixer = new THREE.AnimationMixer(scene);
+    const actions = clips.map((clip) => mixer.clipAction(clip).play());
+    for (const action of actions) action.setEffectiveWeight(0);
+    mixerRef.current = mixer;
+    actionsRef.current = actions;
+
+    return () => {
+      mixer.stopAllAction();
+      mixer.uncacheRoot(scene);
+      mixerRef.current = null;
+      actionsRef.current = [];
+    };
+  }, [scene, clips]);
+
+  useEffect(() => {
+    actionsRef.current.forEach((action, index) => {
+      action.setEffectiveWeight(index === animationIndex ? 1 : 0);
+    });
+  }, [animationIndex, clips]);
+
+  useFrame((_, delta) => {
+    mixerRef.current?.update(delta);
+    vrm?.update(delta);
+  });
+
+  // 表情跟随当前动画：先清掉上一段动画的权重，再应用这一段配置的表情
+  useEffect(() => {
+    const manager = vrm?.expressionManager;
+    if (!manager) return;
+    for (const expression of manager.expressions) {
+      manager.setValue(expression.expressionName, 0);
+    }
+    for (const [name, weight] of Object.entries(expressions ?? {})) {
+      manager.setValue(name, weight);
+    }
+  }, [vrm, expressions]);
 
   /**
    * 对齐 Unity Scene 视图的 Frame Selected（按 F）：
@@ -354,7 +459,10 @@ export default function ModelCanvas(props: ModelCanvasProps) {
       />
       <Suspense fallback={null}>
         {/* 切换模型时重建场景实例，让包围盒与取景重新计算 */}
-        <ModelScene key={props.modelUrl} {...props} />
+        <ModelScene
+          key={`${props.modelUrl}|${props.animationUrls?.join(',') ?? ''}`}
+          {...props}
+        />
       </Suspense>
     </Canvas>
   );

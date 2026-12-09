@@ -69,6 +69,8 @@ export function ModelExperience({
   labels,
 }: ModelExperienceProps) {
   const [activeId, setActiveId] = useState(models[0]?.id ?? '');
+  // 当前模型播放的动画下标，切换模型时回到第一段
+  const [animationIndex, setAnimationIndex] = useState(0);
   // 默认静止，方便直接观察正面；需要环绕时再手动开启
   const [autoRotate, setAutoRotate] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
@@ -90,6 +92,7 @@ export function ModelExperience({
       if (id === activeId) return;
       setReady(false);
       setDownloadProgress(null);
+      setAnimationIndex(0);
       setActiveId(id);
     },
     [activeId]
@@ -129,6 +132,13 @@ export function ModelExperience({
           {activeModel && (
             <ModelCanvas
               modelUrl={activeModel.url}
+              animationUrls={activeModel.animations?.map(
+                (animation) => animation.url
+              )}
+              animationIndex={animationIndex}
+              expressions={
+                activeModel.animations?.[animationIndex]?.expressions
+              }
               rotationY={activeModel.rotationY}
               pivotNode={activeModel.pivotNode}
               autoRotate={autoRotate}
@@ -192,6 +202,30 @@ export function ModelExperience({
             </div>
 
             <div className="flex flex-col items-start gap-3 sm:items-end">
+              {activeModel?.animations && activeModel.animations.length > 1 && (
+                <div className="pointer-events-auto flex flex-wrap items-center gap-2">
+                  {activeModel.animations.map((animation, index) => {
+                    const active = index === animationIndex;
+                    return (
+                      <button
+                        key={animation.url}
+                        type="button"
+                        onClick={() => setAnimationIndex(index)}
+                        aria-pressed={active}
+                        className={cn(
+                          'rounded-full border px-3 py-1.5 text-[12px] backdrop-blur-md transition-colors',
+                          active
+                            ? 'border-white/35 bg-white/15 text-white'
+                            : 'border-white/10 bg-black/35 text-white/60 hover:border-white/25 hover:text-white'
+                        )}
+                      >
+                        {animation.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               <div className="pointer-events-auto flex flex-wrap items-center gap-2">
                 {models.map((model) => {
                   const active = model.id === activeModel?.id;
