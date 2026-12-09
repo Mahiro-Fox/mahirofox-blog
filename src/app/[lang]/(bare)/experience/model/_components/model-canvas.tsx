@@ -91,8 +91,8 @@ export interface ModelCanvasProps {
   modelUrl: string;
   /** 模型朝向修正，默认按 VRM 的 -Z 转 180° */
   rotationY?: number;
-  /** 取景与旋转圆心要排除的部件名，见 ViewerModel.excludeNodes */
-  excludeNodes?: string[];
+  /** 取景与旋转圆心的参考节点名，见 ViewerModel.pivotNode */
+  pivotNode?: string;
   /** GLB 下载进度（0~1） */
   onProgress?: (ratio: number) => void;
   autoRotate: boolean;
@@ -101,33 +101,28 @@ export interface ModelCanvasProps {
   onReady: () => void;
 }
 
-/** 只统计本体网格的包围盒：按名称（含祖先节点）排除尾巴、场景道具这类非本体部件 */
-function collectSubjectBox(
+/**
+ * 取配置节点的中心作为旋转/取景圆心：节点带网格时用其包围盒中心，
+ * 纯骨骼节点没有几何体，直接用世界坐标。找不到节点返回 null，由调用方兜底。
+ */
+function resolvePivotCenter(
   scene: THREE.Object3D,
-  excludeNodes: readonly string[]
-): THREE.Box3 {
-  const keywords = excludeNodes.map((name) => name.toLowerCase());
-  const isExcluded = (object: THREE.Object3D) => {
-    if (keywords.length === 0) return false;
-    for (let node: THREE.Object3D | null = object; node; node = node.parent) {
-      const name = node.name.toLowerCase();
-      if (name && keywords.some((keyword) => name.includes(keyword))) {
-        return true;
-      }
-    }
-    return false;
-  };
+  nodeName: string | undefined
+): THREE.Vector3 | null {
+  if (!nodeName) return null;
 
-  const box = new THREE.Box3();
-  scene.updateMatrixWorld(true);
-  scene.traverse((object) => {
-    const mesh = object as THREE.Mesh;
-    if (!mesh.isMesh || isExcluded(mesh)) return;
-    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-    const local = mesh.geometry.boundingBox;
-    if (local) box.union(local.clone().applyMatrix4(mesh.matrixWorld));
-  });
-  return box;
+  const keyword = nodeName.toLowerCase();
+  const nodes: THREE.Object3D[] = [];
+  scene.traverse((object) => nodes.push(object));
+  const node =
+    nodes.find((item) => item.name.toLowerCase() === keyword) ??
+    nodes.find((item) => item.name.toLowerCase().includes(keyword));
+  if (!node) return null;
+
+  const box = new THREE.Box3().setFromObject(node);
+  return box.isEmpty()
+    ? node.getWorldPosition(new THREE.Vector3())
+    : box.getCenter(new THREE.Vector3());
 }
 
 /** 包围盒八个角到某点的最远距离，用作取景球半径 */
@@ -155,7 +150,7 @@ function LilToonRenderer() {
 function ModelScene({
   modelUrl,
   rotationY = Math.PI,
-  excludeNodes,
+  pivotNode,
   onProgress,
   autoRotate,
   showGrid,
@@ -168,9 +163,9 @@ function ModelScene({
   // 解析结果从模块缓存里取，首次下载时把进度回调给加载层
   const scene = use(loadModelScene(modelUrl, gl, onProgress));
   const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null);
-  /** 整个对象的原始包围盒，用来算覆盖全部部件的取景半径 */
+  /** 整个对象的原始包围盒，用来算落地高度与覆盖全部部件的取景半径 */
   const boundsRef = useRef<THREE.Box3 | null>(null);
-  /** 取景参数：圆心落在本体中心，半径覆盖整个对象（含尾巴等被排除的部件） */
+  /** 取景参数：圆心取参考节点，半径覆盖整个对象（含尾巴等不参与定位的部件） */
   const frameRef = useRef<{ target: THREE.Vector3; radius: number } | null>(
     null
   );
@@ -179,7 +174,7 @@ function ModelScene({
   const [revealed, setRevealed] = useState(false);
   const framedRef = useRef(false);
 
-  // 模型落地：修正朝向、以本体居中、脚底贴到 y=0，并预先算好取景参数
+  // 模型落地：修正朝向、以参考节点居中、脚底贴到 y=0，并预先算好取景参数
   useEffect(() => {
     scene.rotation.y = rotationY;
     // 模型缓存返回的是同一个 scene 实例，二次进入时带着上次的位移，先归零再测量
@@ -190,21 +185,22 @@ function ModelScene({
     const wholeBox = boundsRef.current;
     if (wholeBox.isEmpty()) return;
 
-    const subjectBox = collectSubjectBox(scene, excludeNodes ?? []);
-    const pivotBox = subjectBox.isEmpty() ? wholeBox : subjectBox;
-    const center = pivotBox.getCenter(new THREE.Vector3());
-    scene.position.set(-center.x, -pivotBox.min.y, -center.z);
+    // 圆心优先取配置节点，取不到（没配 / 名字对不上）就退回整个对象的中心
+    const pivot = resolvePivotCenter(scene, pivotNode);
+    const center = pivot ?? wholeBox.getCenter(new THREE.Vector3());
+    // 脚底始终按整个对象的最低点落地，尾巴等部件不会让模型悬空
+    scene.position.set(-center.x, -wholeBox.min.y, -center.z);
 
-    const height = Math.max(pivotBox.max.y - pivotBox.min.y, 0.001);
-    const target = new THREE.Vector3(0, height * 0.5, 0);
-    // 被排除的部件同样要框进视野，所以半径按整个对象算
+    const height = Math.max(wholeBox.max.y - wholeBox.min.y, 0.001);
+    const target = new THREE.Vector3(0, center.y - wholeBox.min.y, 0);
+    // 被远离圆心的部件（尾巴等）同样要框进视野，所以半径按整个对象算
     const shiftedWhole = wholeBox.clone().translate(scene.position);
     frameRef.current = {
       target,
       radius: Math.max(farthestCornerDistance(shiftedWhole, target), 0.001),
     };
     setMetrics({ height });
-  }, [scene, rotationY, excludeNodes]);
+  }, [scene, rotationY, pivotNode]);
 
   /**
    * 对齐 Unity Scene 视图的 Frame Selected（按 F）：

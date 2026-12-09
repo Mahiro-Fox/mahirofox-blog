@@ -130,7 +130,7 @@ export function ModelExperience({
             <ModelCanvas
               modelUrl={activeModel.url}
               rotationY={activeModel.rotationY}
-              excludeNodes={activeModel.excludeNodes}
+              pivotNode={activeModel.pivotNode}
               autoRotate={autoRotate}
               showGrid={showGrid}
               resetSignal={resetSignal}
