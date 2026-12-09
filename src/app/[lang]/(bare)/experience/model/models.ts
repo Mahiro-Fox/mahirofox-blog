@@ -36,26 +36,26 @@ export const VIEWER_MODELS: ViewerModel[] = [
   {
     id: 'eku',
     name: 'Eku',
-    url: 'https://static.mahirofox.com/uploads/eku/eku.vrm',
+    url: 'https://static.mahirofox.com/uploads/model/eku/eku.vrm',
     // 本地导出的 VRMA；脸部 FX 用 expressions 驱动，VRMA 导出器不支持 blendshape
     animations: [
       // 睡觉姿势需要闭眼，blink 是 Eku.vrm 自带的 preset
       {
         name: 'AFK',
-        url: 'https://static.mahirofox.com/uploads/eku/AFK_Action_Loop_VRSuya.vrma',
+        url: 'https://static.mahirofox.com/uploads/model/eku/AFK_Action_Loop_VRSuya.vrma',
         expressions: { blink: 1 },
       },
       {
         name: 'Crouching',
-        url: 'https://static.mahirofox.com/uploads/eku/Crouching.vrma',
+        url: 'https://static.mahirofox.com/uploads/model/eku/Crouching.vrma',
       },
       {
         name: 'Prone',
-        url: 'https://static.mahirofox.com/uploads/eku/prone.vrma',
+        url: 'https://static.mahirofox.com/uploads/model/eku/prone.vrma',
       },
       {
         name: 'Standing',
-        url: 'https://static.mahirofox.com/uploads/eku/Standing.vrma',
+        url: 'https://static.mahirofox.com/uploads/model/eku/Standing.vrma',
       },
     ],
     pivotNode: 'Hips',
