@@ -251,9 +251,10 @@ export function ModelExperience({
         <WebGLGuard fallback={fallback}>
           {activeModel && (
             <ModelCanvas
-              modelUrl={activeModel.url}
+              modelUrl={`${process.env.NEXT_PUBLIC_UPLOADS_ORIGIN}${activeModel.url}`}
               animationUrls={activeModel.animations?.map(
-                (animation) => animation.url
+                (animation) =>
+                  `${process.env.NEXT_PUBLIC_UPLOADS_ORIGIN}${animation.url}`
               )}
               animationIndex={animationIndex}
               expressions={
