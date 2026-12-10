@@ -17,9 +17,12 @@ export interface UnityCurve {
 
 /** 按 m_FloatCurves 的条目切块，只保留 attribute 为 blendShape.<morph> 的曲线 */
 export function parseUnityFacialCurves(text: string): UnityCurve[] {
+  // 条目有两种写法：
+  // 1.直接 `- serializedVersion: 2`，
+  // 2.先 `- curve:` 再嵌套 `serializedVersion: 2`
   const blocks = text
     .replace(/\r/g, '')
-    .split(/\n {2}- serializedVersion: 2\n/)
+    .split(/^ {2}- (?=(?:curve:\n\s+)?serializedVersion: 2)/m)
     .slice(1);
 
   const curves: UnityCurve[] = [];
