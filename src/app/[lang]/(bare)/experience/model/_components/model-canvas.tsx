@@ -577,13 +577,19 @@ function ModelScene({
     }
   }, [vrm, expressions]);
 
-  // 按部件配置切换显隐：只改 visible，节点和骨骼仍留在场景里，动画不受影响
+  // 按部件配置切换显隐：只改 visible，节点和骨骼仍留在场景里，动画不受影响。
+  // 不能用 getObjectByName：VRM 里骨骼与网格可能同名（Eku 既有 Tail 骨骼也有 Tail 网格），
+  // 它只返回先遍历到的骨骼。另外 GLTFLoader 会给重名节点加后缀（网格实际叫 Tail_1），
+  // 原始名字保存在 userData.name，所以两个都要比对。
   useEffect(() => {
     for (const part of parts ?? []) {
       const visible = !hiddenParts?.includes(part.id);
       for (const name of part.nodes) {
-        const node = scene.getObjectByName(name);
-        if (node) node.visible = visible;
+        scene.traverse((object) => {
+          if (object.name === name || object.userData?.name === name) {
+            object.visible = visible;
+          }
+        });
       }
     }
   }, [scene, parts, hiddenParts]);
