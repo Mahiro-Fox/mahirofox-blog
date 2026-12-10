@@ -114,6 +114,21 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB, cfg *config.Config, redisClient 
 		moviesAdmin.DELETE("/:id", middleware.RequirePermission(store, "movies:delete"), handler.DeleteMovieHandler(store))
 	}
 
+	// viewer-models 路由（3D 预览器模型：公开只读 + 管理端 CRUD）
+	viewerModels := api.Group("/viewer-models")
+	{
+		viewerModels.GET("", middleware.AllowAnonymous(), handler.ListPublicViewerModelsHandler(store))
+	}
+	viewerModelsAdmin := api.Group("/admin/viewer-models", adminOnly()...)
+	{
+		viewerModelsAdmin.GET("", middleware.RequirePermission(store, "models:read"), handler.ListViewerModelsHandler(store))
+		viewerModelsAdmin.GET("/:id", middleware.RequirePermission(store, "models:read"), handler.GetViewerModelHandler(store))
+		viewerModelsAdmin.POST("", middleware.RequirePermission(store, "models:create"), handler.CreateViewerModelHandler(store))
+		viewerModelsAdmin.PUT("/:id", middleware.RequirePermission(store, "models:update"), handler.UpdateViewerModelHandler(store))
+		viewerModelsAdmin.DELETE("/:id", middleware.RequirePermission(store, "models:delete"), handler.DeleteViewerModelHandler(store))
+		viewerModelsAdmin.POST("/:id/assets-version", middleware.RequirePermission(store, "models:update"), handler.IncrementViewerModelAssetsVersionHandler(store))
+	}
+
 	// music 路由（公开读 + 管理端写分离）
 	music := api.Group("/music")
 	{

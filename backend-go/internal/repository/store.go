@@ -25,6 +25,17 @@ type MovieStore interface {
 	DeleteMovie(ctx context.Context, id string) error
 }
 
+// ViewerModelStore 3D 预览器模型
+type ViewerModelStore interface {
+	ListViewerModels(ctx context.Context, enabledOnly bool) ([]model.ViewerModel, error)
+	GetViewerModel(ctx context.Context, slug string) (*model.ViewerModel, error)
+	CreateViewerModel(ctx context.Context, m *model.ViewerModel) error
+	UpdateViewerModel(ctx context.Context, slug string, patch *model.ViewerModelPatch) error
+	DeleteViewerModel(ctx context.Context, slug string) error
+	// IncrementViewerModelAssetsVersion 预设文件变更后自增版本号，返回新值
+	IncrementViewerModelAssetsVersion(ctx context.Context, slug string) (int, error)
+}
+
 // MomentStore 碎碎念
 type MomentStore interface {
 	ListMoments(ctx context.Context) ([]model.Moment, error)
@@ -163,6 +174,7 @@ type ConversationStore interface {
 // service 层只依赖本接口而非具体 *gorm.DB，因此可以注入 mock 实现。
 type Store interface {
 	MovieStore
+	ViewerModelStore
 	MomentStore
 	SongStore
 	GuestbookStore

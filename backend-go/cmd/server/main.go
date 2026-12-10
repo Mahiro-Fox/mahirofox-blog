@@ -210,6 +210,7 @@ func startErrorLogCleaner(store repository.Store, t time.Duration) func() {
 func autoMigrate(db *gorm.DB) error {
 	models := []any{
 		&model.Movie{},
+		&model.ViewerModel{},
 		&model.Song{},
 		&model.Moment{},
 		&model.GuestbookEntry{},
@@ -231,6 +232,7 @@ func autoMigrate(db *gorm.DB) error {
 	indexes := []string{
 		"CREATE INDEX IF NOT EXISTS idx_movies_created_at ON movies (created_at DESC)",
 		"CREATE INDEX IF NOT EXISTS idx_movies_tags_gin ON movies USING gin (tags)",
+		"CREATE INDEX IF NOT EXISTS idx_viewer_models_enabled_sort ON viewer_models (enabled, sort_order)",
 		"CREATE INDEX IF NOT EXISTS idx_moments_created_at ON moments (created_at DESC)",
 		"CREATE INDEX IF NOT EXISTS idx_guestbook_created_at ON guestbook_entries (created_at DESC)",
 		"CREATE INDEX IF NOT EXISTS idx_guestbook_approved ON guestbook_entries (is_approved)",

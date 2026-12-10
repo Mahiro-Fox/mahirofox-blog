@@ -54,6 +54,9 @@
     "movies_admin_title": "Media Management",
     "movies_admin_description": "Add, edit and delete private movie collections, supports posters, tags, descriptions and playback links.",
 
+    "experience_models_admin_title": "Viewer Model Management",
+    "experience_models_admin_description": "Manage 3D viewer models, animations and expression presets, including .vrma and .anim uploads.",
+
     "music_admin_title": "Music Management",
     "music_admin_description": "Add, edit and delete website music, supports song title, artist, link and cover image.",
 
@@ -195,6 +198,9 @@
     "movies_nav_description": "浏览私人影视收藏",
     "movies_admin_title": "影视管理",
     "movies_admin_description": "添加、编辑、删除私人影视收藏，支持海报、标签、简介和播放链接。",
+
+    "experience_models_admin_title": "预览器模型管理",
+    "experience_models_admin_description": "管理 3D 预览器模型、动画与表情预设，支持上传 .vrma 与 .anim。",
 
     "music_admin_title": "音乐管理",
     "music_admin_description": "添加、编辑、删除网站音乐，支持歌曲名称、歌手、链接和封面。",

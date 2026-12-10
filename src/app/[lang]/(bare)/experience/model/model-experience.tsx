@@ -1,12 +1,27 @@
 'use client';
 
+import {
+  Grid3x3,
+  Hand,
+  Loader2,
+  RotateCcw,
+  RotateCw,
+  Shirt,
+  Smile,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import dynamic from 'next/dynamic';
-import { Grid3x3, Loader2, RotateCcw, RotateCw } from 'lucide-react';
+import useSWR from 'swr';
 import { useCallback, useEffect, useState } from 'react';
+import { getExpressionPresets } from '@/actions/app/expression-presets';
 import { WebGLGuard } from '@/components/shared/webgl-guard';
 import { cn } from '@/utils/utils';
-import type { ViewerModel } from './models';
-import type { LucideIcon } from 'lucide-react';
+import {
+  ExpressionControls,
+  type ExpressionLabels,
+} from './_components/expression-controls';
+import { PartControls, type PartLabels } from './_components/part-controls';
+import type { ExpressionPreset, ViewerModel } from './models';
 
 // three 体积较大且不能参与 SSR，预览器只做客户端懒加载
 const ModelCanvas = dynamic(() => import('./_components/model-canvas'), {
@@ -18,8 +33,11 @@ export interface ModelViewerLabels {
   autoRotate: string;
   grid: string;
   reset: string;
+  interact: string;
   webglUnsupported: string;
   webglHint: string;
+  expression: ExpressionLabels;
+  parts: PartLabels;
 }
 
 interface ModelExperienceProps {
@@ -29,6 +47,10 @@ interface ModelExperienceProps {
   hint: string;
   labels: ModelViewerLabels;
 }
+
+/** 表情预设 JSON 是静态资源，直接 fetch 即可 */
+const fetchExpressionPresets = (url: string) =>
+  fetch(url).then((res) => res.json() as Promise<ExpressionPreset[]>);
 
 interface ControlButtonProps {
   active?: boolean;
@@ -61,6 +83,12 @@ function ControlButton({
   );
 }
 
+/** 初始隐藏的部件：default 为 false 的部件加载即隐藏，不配置视为显示 */
+const resolveDefaultHiddenParts = (model?: ViewerModel) =>
+  (model?.parts ?? [])
+    .filter((part) => part.defaultShow === false)
+    .map((part) => part.id);
+
 export function ModelExperience({
   models,
   title,
@@ -78,12 +106,69 @@ export function ModelExperience({
   const [ready, setReady] = useState(false);
   // GLB 下载进度（0~1），null 表示还没有可用的进度信息
   const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
+  // 模型上可用的 morph 列表与当前勾选的权重
+  const [morphNames, setMorphNames] = useState<string[]>([]);
+  const [morphValues, setMorphValues] = useState<Record<string, number>>({});
+  const [expressionOpen, setExpressionOpen] = useState(false);
+  // 首次打开表情面板后才解析预设，避免和模型加载抢带宽 / 主线程
+  const [presetsRequested, setPresetsRequested] = useState(false);
+  const [partsOpen, setPartsOpen] = useState(false);
+  const [hiddenParts, setHiddenParts] = useState<string[]>(() =>
+    resolveDefaultHiddenParts(models[0])
+  );
+  // 弹簧骨拖拽模式：开启后相机旋转让位给尾巴/耳朵的拖拽
+  const [interactive, setInteractive] = useState(false);
+  const [altHeld, setAltHeld] = useState(false);
 
-  const activeModel = models.find((model) => model.id === activeId) ?? models[0];
+  const activeModel =
+    models.find((model) => model.id === activeId) ?? models[0];
+
+  // 优先读 R2 上的 .anim 目录（服务端现场解析），没配置时退回 CDN 上的 JSON；
+  // 两者都只在首次打开表情面板后才请求
+  // key 里带上 assetsVersion：后台增删 .anim 后版本号变化，缓存自动失效重新解析
+  const prefixPresetsKey =
+    presetsRequested && activeModel?.expressionPresetsPrefix
+      ? ([
+          activeModel.expressionPresetsPrefix,
+          activeModel.assetsVersion ?? 0,
+        ] as const)
+      : null;
+  const { data: prefixPresets, isLoading: prefixLoading } = useSWR(
+    prefixPresetsKey,
+    ([prefix]) => getExpressionPresets(prefix),
+    { revalidateIfStale: false, revalidateOnFocus: false }
+  );
+  const { data: urlPresets, isLoading: urlLoading } = useSWR(
+    presetsRequested ? activeModel?.expressionPresetsUrl : null,
+    fetchExpressionPresets,
+    { revalidateIfStale: false, revalidateOnFocus: false }
+  );
+  const expressionPresets = prefixPresets ?? urlPresets;
   const handleReady = useCallback(() => setReady(true), []);
-  const handleReset = useCallback(() => setResetSignal((value) => value + 1), []);
+  const handleReset = useCallback(
+    () => setResetSignal((value) => value + 1),
+    []
+  );
   const handleProgress = useCallback(
     (ratio: number) => setDownloadProgress(ratio),
+    []
+  );
+  const handleMorphNames = useCallback(
+    (names: string[]) => setMorphNames(names),
+    []
+  );
+  const handleToggleMorph = useCallback((name: string) => {
+    setMorphValues((prev) => ({ ...prev, [name]: prev[name] ? 0 : 1 }));
+  }, []);
+  const handleClearMorphs = useCallback(() => setMorphValues({}), []);
+  const handleTogglePart = useCallback((id: string) => {
+    setHiddenParts((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  }, []);
+  const handleShowAllParts = useCallback(() => setHiddenParts([]), []);
+  const handleApplyPreset = useCallback(
+    (values: Record<string, number>) => setMorphValues({ ...values }),
     []
   );
 
@@ -93,15 +178,20 @@ export function ModelExperience({
       setReady(false);
       setDownloadProgress(null);
       setAnimationIndex(0);
+      setMorphValues({});
+      setMorphNames([]);
+      setHiddenParts(
+        resolveDefaultHiddenParts(models.find((model) => model.id === id))
+      );
       setActiveId(id);
     },
-    [activeId]
+    [activeId, models]
   );
 
-  // 按 F 聚焦模型（类似 Unity 的 Frame Selected），输入框内不拦截
+  // F 聚焦模型；输入框内不拦截
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'f' && event.key !== 'F') return;
+      if (event.key.toLowerCase() !== 'f') return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       if (
@@ -117,6 +207,36 @@ export function ModelExperience({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleReset]);
+
+  // 按住 Alt 临时进入互动，松开立即退出；窗口失焦时复位，避免状态卡住
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Alt') return;
+      event.preventDefault();
+      setAltHeld(true);
+    };
+    const handleKeyUp = (event: KeyboardEvent) => {
+      if (event.key !== 'Alt') return;
+      event.preventDefault();
+      setAltHeld(false);
+    };
+    const handleBlur = () => setAltHeld(false);
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleBlur);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleBlur);
+    };
+  }, []);
+
+  const isInteractive = interactive || altHeld;
+
+  // 面板上有任意面部 morph 时，暂停动画自带的表情（如 AFK 的 blink），
+  // 否则闭眼会和预设里的眼睛形状叠加，导致眼睛被盖住
+  const hasFaceMorphs = Object.values(morphValues).some((weight) => weight > 0);
 
   const fallback = (
     <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#0a0c12] px-6 text-center">
@@ -137,13 +257,24 @@ export function ModelExperience({
               )}
               animationIndex={animationIndex}
               expressions={
-                activeModel.animations?.[animationIndex]?.expressions
+                hasFaceMorphs
+                  ? undefined
+                  : activeModel.animations?.[animationIndex]?.expressions
               }
               rotationY={activeModel.rotationY}
               pivotNode={activeModel.pivotNode}
               autoRotate={autoRotate}
               showGrid={showGrid}
               resetSignal={resetSignal}
+              morphs={morphValues}
+              parts={activeModel.parts}
+              hiddenParts={hiddenParts}
+              boneRotations={
+                activeModel.animations?.[animationIndex]?.boneRotations
+              }
+              interactive={isInteractive}
+              interactiveChains={activeModel.interactiveChains}
+              onMorphsAvailable={handleMorphNames}
               onProgress={handleProgress}
               onReady={handleReady}
             />
@@ -261,6 +392,29 @@ export function ModelExperience({
                   label={labels.grid}
                   onClick={() => setShowGrid((value) => !value)}
                 />
+                <ControlButton
+                  active={expressionOpen}
+                  icon={Smile}
+                  label={labels.expression.open}
+                  onClick={() => {
+                    setPresetsRequested(true);
+                    setExpressionOpen(true);
+                  }}
+                />
+                {(activeModel?.parts?.length ?? 0) > 0 && (
+                  <ControlButton
+                    active={partsOpen}
+                    icon={Shirt}
+                    label={labels.parts.open}
+                    onClick={() => setPartsOpen(true)}
+                  />
+                )}
+                <ControlButton
+                  active={interactive}
+                  icon={Hand}
+                  label={labels.interact}
+                  onClick={() => setInteractive((value) => !value)}
+                />
                 <button
                   type="button"
                   onClick={handleReset}
@@ -274,6 +428,29 @@ export function ModelExperience({
           </div>
         </div>
       </section>
+
+      <ExpressionControls
+        open={expressionOpen}
+        onOpenChange={setExpressionOpen}
+        names={morphNames}
+        values={morphValues}
+        onToggle={handleToggleMorph}
+        presets={expressionPresets}
+        presetsLoading={prefixLoading || urlLoading}
+        onApplyPreset={handleApplyPreset}
+        onClear={handleClearMorphs}
+        labels={labels.expression}
+      />
+
+      <PartControls
+        open={partsOpen}
+        onOpenChange={setPartsOpen}
+        parts={activeModel?.parts ?? []}
+        hidden={hiddenParts}
+        onToggle={handleTogglePart}
+        onShowAll={handleShowAllParts}
+        labels={labels.parts}
+      />
     </div>
   );
 }

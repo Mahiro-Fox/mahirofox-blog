@@ -78,6 +78,12 @@ export type Permission =
   | 'music:create'
   | 'music:update'
   | 'music:delete'
+  // 3D 预览器模型管理权限
+  | 'models:read'
+  | 'models:create'
+  | 'models:update'
+  | 'models:delete'
+  | 'models:upload'
   // 系统权限
   | 'system:revalidate'
   | '*'; // 所有权限（超级管理员）
@@ -165,6 +171,13 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     'music:create',
     'music:update',
     'music:delete',
+
+    // 3D 预览器模型权限：完整的CRUD + 资源上传
+    'models:read',
+    'models:create',
+    'models:update',
+    'models:delete',
+    'models:upload',
 
     // 系统权限：可以刷新缓存
     'system:revalidate',
@@ -467,6 +480,36 @@ export const ALL_PERMISSIONS: {
         description: '修改音乐信息',
       },
       { value: 'music:delete', label: '删除音乐', description: '删除音乐' },
+    ],
+  },
+  {
+    group: '预览器模型管理',
+    permissions: [
+      {
+        value: 'models:read',
+        label: '查看模型',
+        description: '查看 3D 预览器模型列表',
+      },
+      {
+        value: 'models:create',
+        label: '添加模型',
+        description: '添加新的预览器模型',
+      },
+      {
+        value: 'models:update',
+        label: '修改模型',
+        description: '修改模型配置、启停与资源版本',
+      },
+      {
+        value: 'models:delete',
+        label: '删除模型',
+        description: '删除预览器模型',
+      },
+      {
+        value: 'models:upload',
+        label: '上传资源',
+        description: '上传 .vrma 动画与 .anim 表情预设',
+      },
     ],
   },
   {

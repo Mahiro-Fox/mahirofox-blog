@@ -18,6 +18,7 @@
     "obfuscate": "tsx scripts/obfuscate-batch.ts",
     "test": "vitest run",
     "movies": "tsx scripts/movies.ts",
+    "facial-presets": "tsx scripts/facial-presets.ts",
     "ncm:verify": "tsx scripts/ncm-verify.ts"
   },
   "packageManager": "pnpm@10.14.0",

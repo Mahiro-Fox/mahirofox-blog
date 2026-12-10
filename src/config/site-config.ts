@@ -161,6 +161,13 @@ export const pageRoutesConfig: PageRouteConfig[] = [
     adminDescription: 'movies_admin_description',
   },
   {
+    name: 'experience_models',
+    icon: Boxes,
+    adminHref: '/admin/experience-models',
+    adminTitle: 'experience_models_admin_title',
+    adminDescription: 'experience_models_admin_description',
+  },
+  {
     name: 'music',
     icon: Music,
     adminHref: '/admin/music',
