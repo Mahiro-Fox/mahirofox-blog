@@ -281,11 +281,106 @@ function farthestCornerDistance(box: THREE.Box3, point: THREE.Vector3) {
   return radius;
 }
 
-/** 启用 lilToon 的描边与附加 Pass，每次挂载单独租约，卸载时释放 */
+/** 从 lilToon 材质里尽量取出基础色贴图，供降级材质使用 */
+function pickBaseColorTexture(material: THREE.Material) {
+  const source = material as THREE.MeshStandardMaterial & {
+    uniforms?: Record<string, { value?: unknown }>;
+  };
+  const uniforms = source.uniforms ?? {};
+  const candidates = [
+    source.map,
+    uniforms._MainTex?.value,
+    uniforms._BaseMap?.value,
+    uniforms._BaseColorMap?.value,
+  ];
+  return (
+    candidates.find((value): value is THREE.Texture =>
+      Boolean((value as THREE.Texture | undefined)?.isTexture)
+    ) ?? null
+  );
+}
+
+/** lilToon 材质降级为 MeshBasicMaterial：只保留贴图与透明度，保证模型至少可见 */
+function toBasicMaterial(material: THREE.Material) {
+  const source = material as THREE.MeshStandardMaterial & {
+    uniforms?: Record<string, { value?: unknown }>;
+  };
+  const baseColor = source.uniforms?._BaseColor?.value;
+  return new THREE.MeshBasicMaterial({
+    map: pickBaseColorTexture(material),
+    color:
+      baseColor instanceof THREE.Color ? baseColor.clone() : new THREE.Color(0xffffff),
+    transparent: source.transparent,
+    opacity: source.opacity,
+    side: source.side,
+    alphaTest: source.alphaTest,
+    depthWrite: source.depthWrite,
+    depthTest: source.depthTest,
+    vertexColors: source.vertexColors,
+  });
+}
+
+/** 渲染失败时把整棵场景换成基础材质，并隐藏 lilToon 自动生成的描边代理网格 */
+function replaceLilToonMaterials(root: THREE.Object3D) {
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    if (mesh.name.includes(':lilToon-')) {
+      mesh.visible = false;
+      return;
+    }
+    if (Array.isArray(mesh.material)) {
+      mesh.material = mesh.material.map(toBasicMaterial);
+    } else if (mesh.material) {
+      mesh.material = toBasicMaterial(mesh.material);
+    }
+  });
+}
+
+/**
+ * 启用 lilToon 的描边与附加 Pass，每次挂载单独租约，卸载时释放。
+ * 部分移动 GPU 的纹理单元/cubemap 上限更低，lilToon 会在 render 阶段直接抛错，
+ * 导致渲染循环中断、画布保持透明（看起来像模型没加载）。这里兜底降级为基础材质，
+ * 保证模型仍能显示，而不是整块画布空白。
+ */
 function LilToonRenderer() {
   const gl = useThree((state) => state.gl);
 
-  useEffect(() => enableLilToon(gl), [gl]);
+  useEffect(() => {
+    const baseRender = gl.render.bind(gl);
+    const release = enableLilToon(gl);
+    const lilRender = gl.render.bind(gl);
+    let recovered = false;
+
+    const renderWithFallback = ((
+      scene: THREE.Scene,
+      camera: THREE.Camera
+    ) => {
+      if (recovered) {
+        baseRender(scene, camera);
+        return;
+      }
+      try {
+        lilRender(scene, camera);
+      } catch (error) {
+        recovered = true;
+        console.error(
+          '[viewer] lilToon 渲染失败，已降级为基础材质：',
+          error
+        );
+        release();
+        replaceLilToonMaterials(scene);
+        gl.render = baseRender;
+        baseRender(scene, camera);
+      }
+    }) as typeof gl.render;
+
+    gl.render = renderWithFallback;
+    return () => {
+      gl.render = baseRender;
+      release();
+    };
+  }, [gl]);
 
   return null;
 }
