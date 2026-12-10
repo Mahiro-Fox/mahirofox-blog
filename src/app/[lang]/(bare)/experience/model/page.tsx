@@ -24,6 +24,7 @@ export default async function ModelViewerPage({
       subtitle={text('model.subtitle')}
       hint={text('model.hint')}
       labels={{
+        mobileHint: text('model.mobile_hint'),
         loading: text('model.loading'),
         autoRotate: text('model.controls.auto_rotate'),
         grid: text('model.controls.grid'),

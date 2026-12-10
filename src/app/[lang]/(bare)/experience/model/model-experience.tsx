@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import dynamic from 'next/dynamic';
+import { toast } from 'sonner';
 import useSWR from 'swr';
 import { useCallback, useEffect, useState } from 'react';
 import { getExpressionPresets } from '@/actions/app/expression-presets';
@@ -29,6 +30,7 @@ const ModelCanvas = dynamic(() => import('./_components/model-canvas'), {
 });
 
 export interface ModelViewerLabels {
+  mobileHint: string;
   loading: string;
   autoRotate: string;
   grid: string;
@@ -83,6 +85,19 @@ function ControlButton({
   );
 }
 
+/**
+ * 移动端判定。iPadOS 13+ 的 Safari 会伪装成 Macintosh，
+ * 需要配合 maxTouchPoints 才能识别出来。
+ */
+const isMobileDevice = () => {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent;
+  return (
+    /Android|iPhone|iPad|iPod|Mobile/i.test(ua) ||
+    (navigator.maxTouchPoints > 1 && /Macintosh/i.test(ua))
+  );
+};
+
 /** 初始隐藏的部件：default 为 false 的部件加载即隐藏，不配置视为显示 */
 const resolveDefaultHiddenParts = (model?: ViewerModel) =>
   (model?.parts ?? [])
@@ -119,6 +134,16 @@ export function ModelExperience({
   // 弹簧骨拖拽模式：开启后相机旋转让位给尾巴/耳朵的拖拽
   const [interactive, setInteractive] = useState(false);
   const [altHeld, setAltHeld] = useState(false);
+  // 先等客户端挂载后再判断，避免 SSR 与首帧不一致；移动端直接拦住，不加载模型
+  const [isMobile, setIsMobile] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    const mobile = isMobileDevice();
+    setIsMobile(mobile);
+    if (mobile) {
+      toast(labels.mobileHint, { id: 'model-mobile-hint', duration: 6000 });
+    }
+  }, [labels.mobileHint]);
 
   const activeModel =
     models.find((model) => model.id === activeId) ?? models[0];
@@ -237,6 +262,18 @@ export function ModelExperience({
   // 面板上有任意面部 morph 时，暂停动画自带的表情（如 AFK 的 blink），
   // 否则闭眼会和预设里的眼睛形状叠加，导致眼睛被盖住
   const hasFaceMorphs = Object.values(morphValues).some((weight) => weight > 0);
+
+  // 移动端不挂载 Canvas，也不触发模型 / 预设请求
+  if (isMobile === null) {
+    return <div className="h-svh w-full bg-[#0a0c12]" />;
+  }
+  if (isMobile) {
+    return (
+      <div className="flex h-svh w-full items-center justify-center bg-[#0a0c12] px-6 text-center">
+        <p className="text-sm text-white/70">{labels.mobileHint}</p>
+      </div>
+    );
+  }
 
   const fallback = (
     <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#0a0c12] px-6 text-center">
