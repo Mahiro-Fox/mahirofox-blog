@@ -2,11 +2,15 @@
 
 import { Component, useEffect, useState, type ReactNode } from 'react';
 
-/** 探测 WebGL 是否可用；无 GPU 的 headless 环境或驱动异常时返回 false */
+/**
+ * 探测 WebGL 是否可用；无 GPU 的 headless 环境或驱动异常时返回 false。
+ * 只认 WebGL2：three r163+ 已移除 WebGL1 渲染器，拿到 WebGL1 上下文也会在
+ * 创建渲染器时抛错，提前判定能避免 Android 上出现空白画布。
+ */
 export function supportsWebGL(): boolean {
   try {
     const canvas = document.createElement('canvas');
-    return Boolean(canvas.getContext('webgl2') || canvas.getContext('webgl'));
+    return Boolean(canvas.getContext('webgl2'));
   } catch {
     return false;
   }

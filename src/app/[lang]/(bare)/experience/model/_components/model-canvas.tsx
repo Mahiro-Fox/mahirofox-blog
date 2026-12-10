@@ -30,6 +30,14 @@ import {
 } from 'react';
 import type { ComponentRef } from 'react';
 
+/**
+ * 手机 GPU 的显存和上下文配额比桌面紧张：关掉 MSAA、限制 DPR，
+ * 降低真实 Android 设备上因显存不足导致 WebGL 上下文丢失的概率。
+ */
+const IS_COARSE_POINTER =
+  typeof window !== 'undefined' &&
+  window.matchMedia('(pointer: coarse)').matches;
+
 /** 模型 + 动画的解析结果 */
 interface LoadedModel {
   scene: THREE.Group;
@@ -792,6 +800,16 @@ function ModelScene({
     let index = 0;
     let frame = 0;
     let disposed = false;
+    let settled = false;
+    let timer = 0;
+
+    const reveal = () => {
+      if (disposed || settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      setRevealed(true);
+      onReady();
+    };
 
     const uploadNext = () => {
       if (disposed) return;
@@ -802,10 +820,12 @@ function ModelScene({
         frame = requestAnimationFrame(uploadNext);
         return;
       }
-      gl.compileAsync(rootScene, camera).then(() => {
-        if (disposed) return;
-        setRevealed(true);
-        onReady();
+      // 部分移动 GPU 上 compileAsync 可能长时间不回调（并行编译扩展异常），
+      // 超过 8 秒直接显示模型，让剩余着色器在首帧按需编译，避免永久卡在加载层。
+      timer = window.setTimeout(reveal, 8000);
+      gl.compileAsync(rootScene, camera).then(reveal).catch((error) => {
+        console.error('模型着色器编译失败，先显示模型', error);
+        reveal();
       });
     };
 
@@ -813,6 +833,7 @@ function ModelScene({
     return () => {
       disposed = true;
       cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
     };
   }, [gl, rootScene, camera, scene, onReady]);
 
@@ -868,9 +889,12 @@ function ModelScene({
 export default function ModelCanvas(props: ModelCanvasProps) {
   return (
     <Canvas
-      dpr={[1, 1.75]}
+      dpr={IS_COARSE_POINTER ? [1, 1.5] : [1, 1.75]}
       camera={{ position: [0, 1.2, 3.4], fov: 32, near: 0.01, far: 100 }}
-      gl={{ antialias: true, powerPreference: 'high-performance' }}
+      gl={{
+        antialias: !IS_COARSE_POINTER,
+        powerPreference: IS_COARSE_POINTER ? 'default' : 'high-performance',
+      }}
       onCreated={({ gl }) => {
         gl.toneMapping = THREE.ACESFilmicToneMapping;
         gl.toneMappingExposure = 1.05;
