@@ -1,10 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import {
-  createBinder,
-  unityQuatToThree,
-  unityVecToThree,
-} from '@/lib/unity-animator/binder';
+import { createBinder } from '@/lib/unity-animator/binder';
 import { createBindingTable } from '@/lib/unity-animator/bindings';
 import { buildNodeIndex } from '@/lib/unity-animator/bundle';
 import type { BundleClip } from '@/lib/unity-animator/types';
@@ -62,21 +58,8 @@ function binderFor(target: BundleClip, root = sceneWithAvatar().root) {
   return createBinder(buildNodeIndex(root), table);
 }
 
-describe('坐标换算', () => {
-  it('四元数翻转 y/z 分量并保持单位长度', () => {
-    const q = unityQuatToThree(0, 0, 0.7071, 0.7071);
-    expect(q.x).toBeCloseTo(0, 5);
-    expect(q.y).toBeCloseTo(-0, 5);
-    expect(q.z).toBeCloseTo(-0.7071, 4);
-    expect(q.w).toBeCloseTo(0.7071, 4);
-    expect(Math.hypot(q.x, q.y, q.z, q.w)).toBeCloseTo(1, 5);
-  });
-
-  it('位置只翻 X', () => {
-    const v = unityVecToThree(1, 2, 3);
-    expect([v.x, v.y, v.z]).toEqual([-1, 2, 3]);
-  });
-});
+// 坐标换算已经挪到导出器（bundle v6 起曲线值就是 VRM 空间），运行时原样写入，
+// 所以这里不再有「镜像 / 不镜像」的分支需要钉。实测依据见 docs §6.6 的骨骼对照表。
 
 describe('绑定器', () => {
   it('写入 visible / morph / 骨骼 TRS', () => {
@@ -104,13 +87,6 @@ describe('绑定器', () => {
     const binder = binderFor(missing);
     const stats = binder.applyClipAt(missing, 0);
     expect(stats.missingNode).toBe(1);
-  });
-
-  it('显式关闭镜像时不翻转分量', () => {
-    const { root, hips } = sceneWithAvatar();
-    const binder = binderFor(testClip, root);
-    binder.applyClipAt(testClip, 1, { mirror: false });
-    expect(hips.quaternion.z).toBeCloseTo(0.7071, 3);
   });
 
   it('morph 名不存在时计入 missingMorph', () => {

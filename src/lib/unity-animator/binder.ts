@@ -1,11 +1,11 @@
 /**
  * 输出绑定：把采样值写到 three 的骨骼 / morph / visible / 材质。
  *
- * 坐标换算：默认**不翻转**（identity）。VRM 里骨骼的 local 轴与 Unity 里同名骨骼一致
- * （Z-up → Y-up 的 -90°X 在两边都落在骨架根节点上），直接写入即为正确姿势。
- * 早期版本默认按「镜像 X」换算，实测会让双臂折进胸口、配件飞离，已由
- * `/experience/avatar-lab` 的 `mirror` 开关与 `tests/unity-animator/binder.test.ts` 钉住；
- * 换用非 VRM 导出的装配（FBX 直吃）时再用该开关复现。
+ * 坐标换算：**这里什么都不做**。bundle v6 起，曲线值在导出器序列化时就已经换算成
+ * VRM / glTF 的空间（位移 x 取反、旋转 y/z 取反，见导出器 `CurveRec.Write` 与 docs §6.6），
+ * 运行时拿到的就是 three 能直接写的数。早期版本在这里按开关镜像，结果是「腿和躯干对、
+ * 手臂折进胸口、翅膀朝上、手指畸形」——因为腿/脊柱的旋转基本只绕 X 轴，取反 y/z 看不出来，
+ * 手臂是绕 Z 的，符号一错就反向。换算只留一处，别在运行时再做第二遍。
  *
  * 权重语义：`weight = 1` 直接写目标值；`weight < 1` 与「首次写入前的静止值」线性混合
  * （四元数走最短弧 slerp）。这样 crossfade、层权重都能落在同一套规则上，
@@ -18,38 +18,9 @@ import { resolveNode, type NodeIndex } from './bundle';
 import { sampleCurve } from './curve';
 import type { BundleClip } from './types';
 
-/** Unity 四元数 → three：镜像 X 轴，(x, y, z, w) → (x, -y, -z, w) */
-export function unityQuatToThree(
-  x: number,
-  y: number,
-  z: number,
-  w: number,
-  out = new THREE.Quaternion()
-): THREE.Quaternion {
-  return out.set(x, -y, -z, w).normalize();
-}
-
-/** Unity 局部位置 → three：只翻 X */
-export function unityVecToThree(
-  x: number,
-  y: number,
-  z: number,
-  out = new THREE.Vector3()
-): THREE.Vector3 {
-  return out.set(-x, y, z);
-}
-
 interface MorphBinding {
   influences: number[] | Float32Array;
   index: number;
-}
-
-export interface BinderOptions {
-  /**
-   * 坐标镜像（默认关闭）。VRM 装配不需要；留给非 VRM 来源的装配做对照，
-   * 开着会把姿势整体镜像成「双臂穿进身体」的样子。
-   */
-  mirror?: boolean;
 }
 
 export interface ApplyStats {
@@ -95,16 +66,37 @@ export interface Binder {
     weight: number,
     stats: ApplyStats
   ): void;
-  applyClipAt(
-    clip: BundleClip,
-    time: number,
-    options?: BinderOptions
-  ): ApplyStats;
+  applyClipAt(clip: BundleClip, time: number): ApplyStats;
   node(path: string): THREE.Object3D | null;
   /** 静止值（绑定姿势）；多层的顺序合成要以它为每帧起点 */
   base(index: number, out: number[]): boolean;
   /** 静态姿势时把某个槽位写回静止值（writeDefaults 用） */
   resetBinding(index: number, stats: ApplyStats): void;
+}
+
+/**
+ * 套用 Unity 里 Avatar 的默认 active 状态（`bundle.defaults.active`）。
+ *
+ * 必须**在 createBinder 之前**调用：binder 会把「首次写入前的 visible」当成静止值，
+ * 先改再建才是正确基准。只被 AFK 动画开合的道具（`khr_book_root` 那本书）在 VRM 里
+ * 默认是可见的，Unity 里默认 inactive；不套默认值就会一直悬在半空。
+ */
+export function applyActiveDefaults(
+  index: NodeIndex,
+  active: Record<string, boolean>
+): { applied: number; missing: string[] } {
+  const missing: string[] = [];
+  let applied = 0;
+  for (const [path, visible] of Object.entries(active)) {
+    const node = resolveNode(index, path);
+    if (!node) {
+      missing.push(path);
+      continue;
+    }
+    node.visible = visible;
+    applied += 1;
+  }
+  return { applied, missing };
 }
 
 export function createBinder(index: NodeIndex, table: BindingTable): Binder {
@@ -421,13 +413,8 @@ export function createBinder(index: NodeIndex, table: BindingTable): Binder {
   }
 
   /** 单 clip 直接写入（M0 调试模式，不做层混合） */
-  function applyClipAt(
-    clip: BundleClip,
-    time: number,
-    options: BinderOptions = {}
-  ): ApplyStats {
+  function applyClipAt(clip: BundleClip, time: number): ApplyStats {
     const stats = emptyStats();
-    const mirror = options.mirror ?? false;
 
     for (const curve of clip.curves) {
       const index = table.indexOf(curve);
@@ -437,27 +424,6 @@ export function createBinder(index: NodeIndex, table: BindingTable): Binder {
       }
 
       sampleCurve(curve, time, scratch);
-      if (mirror) {
-        if (curve.ch === 'rot') {
-          unityQuatToThree(
-            scratch[0],
-            scratch[1],
-            scratch[2],
-            scratch[3],
-            quat
-          );
-          scratch[0] = quat.x;
-          scratch[1] = quat.y;
-          scratch[2] = quat.z;
-          scratch[3] = quat.w;
-        } else if (curve.ch === 'pos') {
-          unityVecToThree(scratch[0], scratch[1], scratch[2], vec);
-          scratch[0] = vec.x;
-          scratch[1] = vec.y;
-          scratch[2] = vec.z;
-        }
-      }
-
       applyResolved(index, scratch, 1, stats);
     }
 

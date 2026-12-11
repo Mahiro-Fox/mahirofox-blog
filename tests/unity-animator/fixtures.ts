@@ -95,7 +95,7 @@ export function makeBundle(input: {
   const playables = input.playables ?? [playable];
 
   return {
-    version: 5,
+    version: 6,
     avatar: {
       name: 'test',
       vrm: '/test.vrm',

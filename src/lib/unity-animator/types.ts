@@ -215,7 +215,7 @@ export interface AvatarBundle {
 }
 
 /** 当前支持的契约版本；导出器与运行时版本不一致时直接报错，不做静默兼容 */
-export const BUNDLE_VERSION = 5;
+export const BUNDLE_VERSION = 6;
 
 /** 通道的数值元数 */
 export function channelArity(channel: CurveChannel): number {

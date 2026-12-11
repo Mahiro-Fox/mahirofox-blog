@@ -137,8 +137,6 @@ export function AvatarLab() {
   const [clipKey, setClipKey] = useState<string | null>(null);
   const [stats, setStats] = useState<LabStats | null>(null);
   const [playing, setPlaying] = useState(true);
-  // VRM 装配不需要镜像；开着会把姿势翻坏，留作对照用
-  const [mirror, setMirror] = useState(false);
   // three-vrm 的 humanoid 回写会盖掉 Animator 的写入，默认关闭；开着可以对照「被盖掉」的现场
   const [humanoidUpdate, setHumanoidUpdate] = useState(false);
   const [query, setQuery] = useState('');
@@ -155,15 +153,13 @@ export function AvatarLab() {
   const controls = useRef<LabControls>({
     playing: true,
     time: 0,
-    mirror: false,
   });
   const animatorRef = useRef<Animator | null>(null);
   const valuesRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
     controls.current.playing = playing;
-    controls.current.mirror = mirror;
-  }, [playing, mirror]);
+  }, [playing]);
 
   useEffect(() => {
     let cancelled = false;
@@ -187,13 +183,14 @@ export function AvatarLab() {
         }
         // 本地预览：这几个参数在 VRChat 里由客户端提供，网页里必须自己补。
         // - Upright/Grounded 不补，base 会一路 Crouching → Prone；
-        // - TrackingType=6 是 VRChat 的桌面模式：koharu 的 additive / FX 的 Idle 层
-        //   在 6 时切到空 state，否则它们会用 wait 待机把手部骨骼压住，手势层就白跑了。
+        // - TrackingType 保持 Unity 的默认 0：koharu 的 additive / FX 的 Idle 层
+        //   在 TrackingType==6（VRChat 桌面）时切到空 state 去避让桌面 IK，
+        //   结果是「站姿完全不呼吸」。网页端没有那套 IK，取 0 才能让 additive 待机叠加。
         const runtime: Record<string, number> = {
           IsLocal: 1,
           Upright: 1,
           Grounded: 1,
-          TrackingType: 6,
+          TrackingType: 0,
         };
         for (const [name, value] of Object.entries(runtime)) {
           if (name in initial) initial[name] = value;
@@ -442,6 +439,7 @@ export function AvatarLab() {
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="搜索参数"
+                aria-label="搜索参数"
                 className="border-border focus:border-foreground/40 w-full rounded-md border bg-transparent px-2 py-1 text-[11px] outline-none"
               />
             </div>
@@ -520,6 +518,7 @@ export function AvatarLab() {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="筛选 clip 名"
+              aria-label="筛选 clip 名"
               className="border-border focus:border-foreground/40 w-full rounded-md border bg-transparent px-2 py-1.5 text-xs outline-none"
             />
             <select
@@ -551,14 +550,6 @@ export function AvatarLab() {
               >
                 回到 0
               </button>
-              <label className="text-muted-foreground ml-auto flex items-center gap-1.5 text-xs">
-                <input
-                  type="checkbox"
-                  checked={mirror}
-                  onChange={(event) => setMirror(event.target.checked)}
-                />
-                坐标镜像
-              </label>
             </div>
             <input
               type="range"

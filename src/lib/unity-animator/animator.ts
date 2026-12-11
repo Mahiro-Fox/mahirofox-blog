@@ -321,8 +321,10 @@ export function createAnimator(
     return { ...host, resetSlots: (state) => resetSlotsFor(state, entry) };
   }
 
+  const sourceById = new Map(active.map((item) => [item.id, item]));
+
   for (const playable of playables) {
-    const source = active.find((item) => item.id === playable.id);
+    const source = sourceById.get(playable.id);
     if (!source) continue;
     for (const layer of source.layers) {
       const base = buildMaskFilter(layer, table);

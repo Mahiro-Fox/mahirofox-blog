@@ -106,9 +106,10 @@ namespace AvatarAnimatorExporter
 
                 var w = new JsonWriter();
                 w.BeginObject();
+                // v6：曲线值与 VRM 同坐标系（Unity 左手系 → glTF 右手系，在序列化处统一换算）
                 // v3：子状态机（entries / anyState / exits）+ exit 转移 + state.machine
                 // v2：mask 增加 humanoid 展开后的骨骼路径、BlendTree 增加 blendType
-                w.Key("version").Value(5);
+                w.Key("version").Value(6);
                 w.Key("avatar").BeginObject()
                     .Key("name").Value(Path.GetFileNameWithoutExtension(prefabPath))
                     .Key("vrm").Value("/avatar/koharu/koharu.vrm")
@@ -1732,14 +1733,45 @@ namespace AvatarAnimatorExporter
             };
         }
 
+        /// <summary>
+        /// Unity（左手系）→ glTF / three（右手系）的坐标换算，**在序列化这一处统一做**：
+        /// 位移 (x, y, z) → (−x, y, z)，旋转 (x, y, z, w) → (x, −y, −z, w)，缩放不动。
+        /// 依据：koharu.vrm 里每个骨骼节点与 Unity 同名骨骼实测都满足这两条
+        /// （`UpperArm.L` 位移 x 符号相反、`Shoulder.L` 旋转 y/z 符号相反，见 docs §6.6）。
+        /// 漏掉的后果是「腿和躯干看着对、手臂折进胸口、翅膀朝上、手指畸形」——
+        /// 因为腿和脊柱的旋转基本只绕 X 轴，取反 y/z 不变；手臂是绕 Z 的，符号一错就反向。
+        /// </summary>
+        static float VrmSign(string channel, int component)
+        {
+            if (channel == "rot") return component == 0 || component == 3 ? 1f : -1f;
+            if (channel == "pos") return component == 0 ? -1f : 1f;
+            return 1f;
+        }
+
+        static int ChannelStride(string channel)
+        {
+            if (channel == "rot") return 4;
+            if (channel == "pos" || channel == "scale") return 3;
+            return 0;
+        }
+
         public void Write(JsonWriter w)
         {
+            var stride = ChannelStride(channel);
             w.BeginObject().Key("path").Value(path).Key("ch").Value(channel);
             if (!string.IsNullOrEmpty(target)) w.Key("target").Value(target);
             w.Key("mode").Value(mode).Key("t").BeginArray();
             foreach (var t in times) w.Value(t);
             w.EndArray().Key("v").BeginArray();
-            foreach (var v in values) w.Value(v);
+            if (stride > 0)
+            {
+                for (var i = 0; i < values.Length; i++)
+                    w.Value(values[i] * VrmSign(channel, i % stride));
+            }
+            else
+            {
+                foreach (var v in values) w.Value(v);
+            }
             w.EndArray();
 
             if (inTangents != null)

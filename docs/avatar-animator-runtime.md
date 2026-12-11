@@ -46,7 +46,7 @@
 | Animator 层  | 42（FX 35 / Gesture 3 / Additive 2 / Base 1 / Action 1），导出后 39（剔除 3 个无 state 的空层，FX 剩 34）                                               |
 | State        | 713（FX 426、Action 146、Gesture 130、Base 9、Additive 2）                                                                                              |
 | 子状态机     | 122（FX 82、Gesture 19、Action 20、Base 1）                                                                                                             |
-| Transition   | 工程内 1232 条状态转移 + 372 条机器入口 + 110 条机器转移；导出后合计 1608（含 475 条 exit 转移）                                                        |
+| Transition   | 工程内 1232 条状态转移 + 372 条机器入口 + 110 条机器转移；导出后合计 1667（含 475 条 exit 转移）                                                        |
 | BlendTree    | 8 个节点（1D 4 个、FreeformDirectional2D 4 个）                                                                                                         |
 | 参数         | 62（Float 11 / Int 10 / Bool 40 / Trigger 1，含 `GestureLeft` / `Voice` / `BIKINI_ENABLE` 等）                                                          |
 | Clip         | 217 个 `.anim`（工程内共 249，其余是 VRLabs 工具自带）、18k 条曲线、53 MB YAML                                                                          |
@@ -82,7 +82,7 @@ Unity 工程 (koharu)                         构建期                    浏�
 
 ---
 
-## 4. 数据契约：`bundle.json` v5
+## 4. 数据契约：`bundle.json` v6
 
 路径：`public/avatar/<slug>/bundle.json`（本地测试用），线上将来同构。
 字段名与 `src/lib/unity-animator/types.ts` 一一对应，改字段必须同步改导出器的序列化代码。
@@ -96,10 +96,11 @@ Unity 工程 (koharu)                         构建期                    浏�
 | v3   | `layer.root` + `layer.machines`、`state.machine`、`transition.exit` / `toMachine`         | 拍平会把 475 条 exit 转移和 372 条机器入口转移全丢掉，Input Converter 这类「机器内循环」直接失效 |
 | v4   | `layer.blend`（override / additive）                                                      | 混合模式是**层级**属性：`khr_Additive` 的 Base Layer 是 override，只有 `Idle` 是 additive        |
 | v5   | `avatar.humanoid`（骨骼名 → 路径）                                                        | 要把「人形骨骼」和「道具 / 弹簧骨」分开：FX 层的人形 transform 写入不参与混合（见 6.4）          |
+| v6   | **曲线值改成 VRM / glTF 空间**（导出时换算：位移 x 取反、旋转 y/z 取反）                  | Unity 左手系、glTF 右手系；不换算会让「腿对、手臂折进胸口、翅膀朝上、手指畸形」（见 6.6）        |
 
 ```jsonc
 {
-  "version": 5,
+  "version": 6,
   "avatar": {
     "name": "koharu",
     "vrm": "/avatar/koharu/koharu.vrm",
@@ -334,7 +335,7 @@ tools/unity-avatar-exporter/
 2. 按 `baseAnimationLayers` 的 `type` 映射出 5 个 playable（type → 名字由 `AnimLayerType` 枚举名决定，不猜数字）；
 3. 遍历 controller：层 → 状态机递归 → state / transition / blendTree / behaviours；
 4. 对每个被引用的 `AnimationClip` 走 `ClipBaker`；
-5. 输出 `bundle.json` 到 `D:\soft\myFile\code\mahirofox-blog\public\avatar\koharu\bundle.json`，并在 Console 打印统计（实测 `layers=39 states=713 transitions=1608 clips=216 curves=7374 humanoidClips=113 unsupported=453 ignoredBehaviours=276 size=5.61MB`）。
+5. 输出 `bundle.json` 到 `D:\soft\myFile\code\mahirofox-blog\public\avatar\koharu\bundle.json`，并在 Console 打印统计（实测 `layers=39 states=713 transitions=1667 clips=216 curves=7374 humanoidClips=113 unsupported=453 ignoredBehaviours=276 size=5.61MB`）。
 
 **ClipBaker 的四条规则**
 
@@ -428,13 +429,13 @@ useFrame((_, delta) => {
 **播放层顺序固定为 Base → Additive → Gesture → Action → FX**（VRChat 文档口径，后面的覆盖前面的），
 顺序写在 `PLAYABLE_ORDER` 常量里，不依赖 bundle 的数组顺序。
 
-| 播放层   | 层数 | 初始权重 | 混合         | 说明                                                                     |
-| -------- | ---- | -------- | ------------ | ------------------------------------------------------------------------ |
-| base     | 1    | 1        | override     | 移动 / 站立，`Standing` 是 `VelocityX/Z` 的 FreeformDirectional2D        |
-| additive | 1    | 1        | **additive** | `vrc_MusclesOnly` mask；桌面上因 `TrackingType=6` 切到空 state           |
-| gesture  | 2    | 1        | override     | `Hand L` / `Hand R`，各 15 根指骨 mask，65 个 state（Set 1-7 + DEFAULT） |
-| action   | 1    | **0**    | override     | 触发式全身动作，由 `VRCPlayableLayerControl` 抬到 1                      |
-| fx       | 34   | 1        | override     | 表情 / 材质 / 道具，每帧全部 tick                                        |
+| 播放层   | 层数 | 初始权重 | 混合         | 说明                                                                            |
+| -------- | ---- | -------- | ------------ | ------------------------------------------------------------------------------- |
+| base     | 1    | 1        | override     | 移动 / 站立，`Standing` 是 `VelocityX/Z` 的 FreeformDirectional2D               |
+| additive | 1    | 1        | **additive** | `vrc_MusclesOnly` mask；`TrackingType=6`（VRChat 桌面）时切空 state，呼吸就没了 |
+| gesture  | 2    | 1        | override     | `Hand L` / `Hand R`，各 15 根指骨 mask，65 个 state（Set 1-7 + DEFAULT）        |
+| action   | 1    | **0**    | override     | 触发式全身动作，由 `VRCPlayableLayerControl` 抬到 1                             |
+| fx       | 34   | 1        | override     | 表情 / 材质 / 道具，每帧全部 tick                                               |
 
 - **每帧全部 tick，与权重无关**。FX 里 8 个权重 0 的层（`DANCE GIMICK`、`INPUT CONVERTER L/R`、
   `FACE EMOTE LOCK/CONTROL/SET CONTROL`）一条曲线都不写，但必须跑状态机——它们靠 `setParams`
@@ -485,10 +486,25 @@ koharu 的 713 个 state 里 **0 个** `m_WriteDefaultValues: 1`，所以这条�
 
 - **按完整路径绑定**，逐段 `children` 查找同名节点。必须如此：`koharu.vrm` 里有 6 组重名节点（`Body`、`PB_outer`、`PB_hair_bang`、`PB_hair_twin`、`PB_wing_head`、`PB_wing_back`），按名字会绑到骨骼而不是网格。重复路径取第一个并记 warning。
 - 已实测 4 条典型路径在 VRM 里逐段命中：`khr_arm/Hips/Spine/PB_wing_back/Wing_back.001.R`、`khr_arm/.../Hand.R/koharu_gun/khr_gun`、`khr_hat`、`Body`。
-- 坐标：**不需要任何翻转（identity）**。这是 M0 实测结论，推翻了本文早期的「镜像 X」假设。
-  原因：VRM 里骨骼的 local 轴与 Unity 里同名骨骼一致——Z-up → Y-up 的 −90° X 在两边都落在骨架根（`khr_arm`）上，`Hips` 的 rest 平移 `(0, 0.057, 0.645)` 与 VRM 节点 `(0, −0.028, 0.659)` 同空间，直接写入即正确。
-  实测反例：按 `(x, −y, −z, w)` 镜像后，`proxy_stand_point` 的双臂折进胸口、`_khr_afk_loop` 的帽子枪械飞离；改回 identity 后两个片段都正常。
-  调试页保留 `坐标镜像` 开关仅用于对照（默认关闭），`binder` 的 `mirror` 默认也是 `false`；若将来换成非 VRM 装配（FBX 直吃）需要复现问题再用。
+- 坐标：**必须换算**（Unity 左手系 → VRM / glTF 右手系），而且**只在导出器里换一次**：
+  位移 `(x, y, z) → (−x, y, z)`，旋转 `(x, y, z, w) → (x, −y, −z, w)`，缩放不动。运行时原样写入。
+  M0 曾经的「identity 即正确」是误判：那次只看腿和躯干，而它们的关键旋转基本只绕 X 轴——取反 y/z 后数值几乎不变；
+  手臂（绕 Z）和翅膀（绕 Y/Z）一取反才暴露。
+  实测对照（Unity `Animator.GetBoneTransform` 的 rest 值 vs `koharu.vrm` 节点值）：
+
+  | 骨骼               | Unity rest (x, y, z, w)                   | VRM 节点 (x, y, z, w)                       |
+  | ------------------ | ----------------------------------------- | ------------------------------------------- |
+  | `Shoulder.L`       | `0.077515, −0.095380, 0.770174, 0.625880` | `0.077515, 0.095380, −0.770174, 0.625880`   |
+  | `UpperArm.L`       | `0.000556, −0.002024, 0.260643, 0.965433` | `0.000556, 0.002024, −0.260643, 0.965433`   |
+  | `IndexProximal.L`  | `−0.033751, 0.649451, 0.086387, 0.754726` | `−0.033751, −0.649451, −0.086387, 0.754726` |
+  | `Wing_head.001.L`  | `−0.25043, 0.49399, 0.36050, 0.75053`     | `−0.25043, −0.49399, −0.36050, 0.75053`     |
+  | `Foot.L`（只绕 X） | `−0.449475, 0, 0, 0.893293`               | `−0.449475, 0, 0, 0.893293`（相同）         |
+
+  位移同理：`UpperLeg.L` 在 Unity 是 `x = −0.052082`，在 VRM 是 `+0.052082`；`Hips` 的 `z` 两边都是 `+0.659`（不翻 Z）。
+  漏换算的症状很有辨识度：**腿和脊柱对、手臂折进胸口、头翅朝上、手指畸形**。
+  换算落在导出器 `CurveRec.Write` 一处（`VrmSign`），运行时不再有镜像开关；
+  换算前后姿势可用世界坐标对账：换算后 `Wing_head.003.end.L` 与 Unity rest 的偏差 ~3 cm（差值是呼吸带来的姿态偏移）。
+
 - **three-vrm 的 humanoid 回写必须关掉**：`vrm.humanoid.autoUpdateHumanBones` 默认 `true`，每帧把内部姿势回写原始骨骼，会把运行时写入整个盖掉（症状是 `applied` 在涨但姿势不动）。Animator 接管骨骼后必须置 `false`，调试页用「VRM humanoid 回写」开关对照两种现场。
 - 材质：`LilToonMaterial.setProperty(name, value)`；写入前查 `lilToonProperties` 是否含该键，未命中计入 `stats.unsupportedCurves` 并在调试面板显示。**不要**替换材质对象。
 - `active`：只改 `visible`，节点留在场景里（沿用现有 `parts` 的结论）。
@@ -615,7 +631,8 @@ Base / Additive / Gesture / Action / FX 同时求值 + 顺序权重混合；手�
 
 - 验收：8 个手势左右手都对；手势层退出后 idle 完整恢复（无残留旋转）。
 - 实测（docker + headless Chrome，`/experience/avatar-lab`）：`tick 39 层`（1+1+2+1+34）、
-  `写 276 槽`、`applied 276`、`missing* 0`、60 fps；播放层权重 `base/additive/gesture/fx = 1`、`action = 0`。
+  `applied` 与 `missing* 0` 一致、60 fps；播放层权重 `base/additive/gesture/fx = 1`、`action = 0`。
+  （当时 additive 还停在空 state，写 276 槽；接上呼吸后是 414 槽，见下一节。）
 - 手势：左右手各 7 个非中立手势，两两姿态差异 **> 1°**（clash = 0），最大变化落在
   `Index/Ring/Little Intermediate`（47.7°～81°）；state 逐个对得上
   （`Fist / HandOpen / FingerPoint / Victory / RockNRoll / HandGun / ThumbsUp`）。
@@ -625,10 +642,37 @@ Base / Additive / Gesture / Action / FX 同时求值 + 顺序权重混合；手�
      `AnimatorTransition`（`isExit` 在基类 `AnimatorTransitionBase` 上），被当成空转移丢掉 → 手势永远停在 Neutral。
   2. **入口转移带 `toMachine` 时要进机器**：直接跳到机器默认 state 会跳过「按 `GestureLeft` 挑 state」那一步。
   3. **FX 层压死全场**：见 6.4。`fx/ACTION` 恒定权重 1 写全身，按文档顺序叠加后走路和手势都不动。
-  4. **`TrackingType=6`（桌面）必须补**：koharu 的 `additive/Idle` 与 `fx/Idle` 在 6 时切空 state，
-     否则 wait 待机会把手压住；`Upright=1` / `Grounded=1` 也不能少，否则 base 会 Crouching → Prone。
+  4. **`Upright=1` / `Grounded=1` 必须补**，否则 base 会 Crouching → Prone。
+     当时还顺手把 `TrackingType` 设成 6（VRChat 桌面）去躲「手被 wait 待机压住」，事后证明那症状是
+     坐标换算错（见下一节），6 反而把呼吸关掉了。现在用 Unity 的默认值 0。
   5. **关节比较不能比四元数分量**：`q` 与 `-q` 是同一姿态，分量差能到 1.2；用 `2*acos(|dot|)` 判夹角。
      另外要排除 `*_ss` / `Outer*` 这类弹簧骨，否则物理沉降会把判定污染成几十度。
+
+### M3.5 初始状态修正（已完成，bundle v6）
+
+用户对着 Unity 里的站姿提了四条：没有呼吸、头翅/背翅角度不对、书默认应该隐藏、手臂和手都错位。
+四条里三条是同一个根因。
+
+1. **坐标换算漏了**（→ 手臂错位、手部畸形、翅膀朝上）。Unity 是左手系，VRM / glTF 是右手系，
+   曲线值必须换算：旋转 `(x, −y, −z, w)`、位移 `(−x, y, z)`。M0 曾判定「identity 即正确」，
+   是因为只看了腿和躯干——它们的旋转基本只绕 X 轴，取反 y/z 数值几乎不变；手臂绕 Z、翅膀绕 Y/Z，
+   一取反就现原形。现在换算只落在导出器 `CurveRec.Write` 一处（v6），运行时不再有镜像开关。
+   对账：换算后 `Wing_head.003.end.L` / `Wing_back.009.end.L` 的世界坐标与 Unity rest 差 3–4 cm
+   （差值来自呼吸的姿态偏移），换算前是几十度的反向。
+2. **站姿是静态帧，没有呼吸**（→ 完全静止）。`_khr_wait_base` 本身就是 0 时长静帧（Unity 里也一样），
+   呼吸来自 **additive 播放层的 `_khr_wait_additive`（12 s）**。它被关掉是因为 `TrackingType=6`：
+   `koharu` 的 `additive/Idle` 有一条 `TrackingType == 6 → Empty` 的转移（VRChat 桌面模式避开桌面 IK）。
+   网页端没有那套 IK，改回 Unity 默认 `TrackingType=0` 后 additive 进 `Upright Idle`，实测
+   `applied 276 → 414`，1.2 s 内 154 个节点发生位移（Head/Neck 约 1.5°、翅膀随呼吸轻摆）。
+3. **书默认可见**（→ 悬在半空）。`bundle.defaults.active` 里 `khr_book_root = false`，但运行时从没套用过它；
+   书只被 AFK 动画开合，其它 state 不动它，于是保持 VRM 里的可见状态。
+   新增 `applyActiveDefaults(index, defaults.active)`，在建 binder **之前**套用（binder 要把 visible 的
+   现值当静止值），顺带保证 `visible` 的静止基准和 Unity 一致。
+
+- 回归：帽子 / 包 / 鞋 / 比基尼四个开关逐个开再关，`khr_hat` / `khr_bag` / `khr_shoes→khr_sandal` / `khr_bikini`
+  依次变化并完整复原，`khr_book_root` 全程 false。
+- 手势仍成立：14 次切换后手骨最大残留 **2.58°**（原 0.00° 是「世界冻结」的假象，现在是呼吸造成的漂移）。
+- 单测：删掉两条「镜像开关」用例（换算已挪到导出侧），总数 134 passed / 1 skipped。
 
 ### M4 VRC 行为
 
@@ -663,7 +707,7 @@ Base / Additive / Gesture / Action / FX 同时求值 + 顺序权重混合；手�
 
 | 风险                                                     | 概率          | 判定 / 缓解                                                                                                                                                                                                                                                                                                          |
 | -------------------------------------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 坐标系换算错（整只反了 / 手臂反向）                      | ~~中~~ 已关闭 | M0 实测：VRM 装配用 identity 即正确，镜像方案会让四肢折进身体；已在 `binder` 默认值与单测钉住                                                                                                                                                                                                                        |
+| 坐标系换算错（整只反了 / 手臂反向）                      | ~~中~~ 已解决 | M0 的「identity 即正确」是误判（只看腿/躯干，旋转几乎只绕 X）。实测 Unity↔VRM 必须换算（旋转 y/z 取反、位移 x 取反），已固化在导出器 `CurveRec.Write`，bundle v6；症状清单与骨骼对照表见 §6.6 / §10 M3.5                                                                                                            |
 | VRM 导出裁掉了未激活的换装件                             | 中            | M0 就核对 `khr_hat` / `khr_shoes` / `khr_bikini` / `khr_bag` 存在；缺失则调 Mochiya 导出设置重导                                                                                                                                                                                                                     |
 | 材质属性名对不上 lilToon uniform                         | 中            | 写前查 `lilToonProperties`，未命中计数并在面板列出；不静默、不替换材质                                                                                                                                                                                                                                               |
 | ~~`setPlayableWeight` 未生效~~                           | —             | M3 已接（含 `blendDuration` 淡入），调试台可实时改五个播放层权重                                                                                                                                                                                                                                                     |
@@ -671,7 +715,7 @@ Base / Additive / Gesture / Action / FX 同时求值 + 顺序权重混合；手�
 | 四元数分量各自插值导致关节抖动                           | 高            | 导出器按时间轴合并 + 单位化；单测钉住「两关键帧中间值模长为 1」                                                                                                                                                                                                                                                      |
 | 68 MB VRM 首屏卡顿                                       | 高            | 已有分帧预热方案；加载遮罩不撤                                                                                                                                                                                                                                                                                       |
 | bundle 体积失控                                          | 低            | 常量曲线压缩 + 单文件上限 8 MB；超了按 playable 分片                                                                                                                                                                                                                                                                 |
-| 14 个镜像 state 行为不对                                 | 低            | 第一版按非镜像播并计数；第二期实现 `mirror`（绕 YZ 翻转局部旋转）                                                                                                                                                                                                                                                    |
+| 14 个镜像 state 行为不对                                 | 低            | 跑镜像 state 时姿态会左右翻转；第一版按非镜像播并计数，需要时再实现（换算已在导出侧统一，层内不必再动）                                                                                                                                                                                                              |
 | 表情锁 / 眨眼两套系统打架                                | 中            | `vrc.*` 独占给 `expressionManager`；`BLINK` 层若用 `eye_blink`（非 `vrc.*`），面板覆盖层要能屏蔽                                                                                                                                                                                                                     |
 | mask 是否也该挡住 blendShape / 材质曲线                  | 中            | 目前只挡 transform / 骨骼通道（`morph` / `mat` 一律放行）。AvatarMask 的 UI 只有 humanoid 与 transform 两段，但 Unity 内部是按「曲线绑定的 transform 路径」筛的，理论上会连 blendShape 一起挡。koharu 只有 `fx/ACTION` 带 mask 且它不写 morph，验收项不受影响；真机对照时用「ACTION 层播放带表情的动作」这条路径复核 |
 | `FreeformCartesian2D` / `SimpleDirectional2D` 走兜底算法 | 低            | 本项目 6 棵树里没有这两种（3 棵 Simple1D + 3 棵 FreeformDirectional2D），兜底会自己报 `tree:<type>` 计数                                                                                                                                                                                                             |
@@ -683,7 +727,7 @@ Base / Additive / Gesture / Action / FX 同时求值 + 顺序权重混合；手�
 
 ```bash
 pnpm lint && pnpm typecheck
-pnpm test                      # 137 passed / 1 skipped，其中 tests/unity-animator 75 条
+pnpm test                      # 134 passed / 1 skipped，其中 tests/unity-animator 72 条
 docker compose up -d --build next-frontend   # http://127.0.0.1:3000/experience/avatar-lab
 ```
 
@@ -692,8 +736,9 @@ docker compose up -d --build next-frontend   # http://127.0.0.1:3000/experience/
 - [x] 帽子 / 鞋 / 包 开关互不影响；`BIKINI_ENABLE` 会把鞋切成凉鞋（M2 无头实测）
 - [x] `BLUSH_TOTAL` 滑杆 0→1 有连续渐变（材质 `_Color2nd` 的 alpha 精确跟随）
 - [x] 0 权重 GATE 层生效（`GestureLeft=3` → `EM_EMOTE_SELECT_L=3`）
-- [x] 默认姿势与 Unity idle 一致（M3 挂上 Base 后由 `Base Layer/Standing` 提供，`Upright=1` / `TrackingType=6` 缺一不可）
-- [x] 8 个手势左右手都对，松手后完整回到 idle（14 次切换，32 根手骨最大夹角 0.00°）
+- [x] 默认姿势与 Unity idle 一致（`Base Layer/Standing` 提供静态站姿，`Upright=1` / `Grounded=1` 缺一不可；`TrackingType` 保持 Unity 默认 0）
+- [x] 站姿有呼吸、书默认隐藏、手臂/手/翅膀角度对（M3.5，bundle v6 坐标换算 + additive 待机 + `defaults.active`）
+- [x] 8 个手势左右手都对，松手后完整回到 idle（14 次切换，32 根手骨最大夹角 2.58°；残余来自呼吸，非残留旋转）
 - [x] `setPlayableWeight` 接通（84 条）：带 `blendDuration` 时线性淡入，`Action` 表情期间 1→0→1
 - [ ] 切换开关时层权重淡入目视无闪跳（M4 用真实表情流程复核）
 - [ ] 表情面板选中的 morph 不被 Animator 覆盖回去

@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { useEffect, useMemo, useRef } from 'react';
 import { createAnimator, type Animator } from '@/lib/unity-animator/animator';
-import { createBinder } from '@/lib/unity-animator/binder';
+import { applyActiveDefaults, createBinder } from '@/lib/unity-animator/binder';
 import { createBindingTable } from '@/lib/unity-animator/bindings';
 import { buildNodeIndex } from '@/lib/unity-animator/bundle';
 import type { AvatarBundle, BundleClip } from '@/lib/unity-animator/types';
@@ -59,7 +59,6 @@ export interface LabStats {
 export interface LabControls {
   playing: boolean;
   time: number;
-  mirror: boolean;
 }
 
 export type LabMode = 'stack' | 'clip';
@@ -95,10 +94,12 @@ function Scene({
   const vrm = (gl.userData.vrm as VRM | undefined) ?? null;
 
   const table = useMemo(() => createBindingTable(bundle), [bundle]);
-  const binder = useMemo(
-    () => (scene ? createBinder(buildNodeIndex(scene), table) : null),
-    [scene, table]
-  );
+  const binder = useMemo(() => {
+    if (!scene) return null;
+    // 先套 Unity 的默认 active（书默认隐藏），再建 binder：静止值要在改写之后抓
+    applyActiveDefaults(buildNodeIndex(scene), bundle.defaults.active);
+    return createBinder(buildNodeIndex(scene), table);
+  }, [scene, table, bundle]);
   const animator = useMemo(
     () => (binder ? createAnimator(bundle, binder) : null),
     [binder, bundle]
@@ -179,9 +180,7 @@ function Scene({
       if (controls.playing && clip.duration > 0) {
         controls.time = (controls.time + delta) % clip.duration;
       }
-      const stats = binder.applyClipAt(clip, controls.time, {
-        mirror: controls.mirror,
-      });
+      const stats = binder.applyClipAt(clip, controls.time);
       report = {
         ...stats,
         composited: stats.applied,
