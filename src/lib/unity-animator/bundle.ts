@@ -1,0 +1,246 @@
+/**
+ * bundle 解析与节点索引。
+ * 绑定必须按完整路径：`koharu.vrm` 里有 6 组重名节点（Body、PB_outer…），按名字会绑到骨骼上。
+ */
+
+import type * as THREE from 'three';
+import { BUNDLE_VERSION, type AvatarBundle, type BundleCurve } from './types';
+
+export class BundleError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'BundleError';
+  }
+}
+
+function assertRecord(value: unknown, path: string): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new BundleError(`${path} 必须是对象`);
+  }
+  return value as Record<string, unknown>;
+}
+
+/** 校验并收敛成运行时契约；版本不一致直接抛错，不做静默兼容 */
+export function parseBundle(raw: unknown): AvatarBundle {
+  const root = assertRecord(raw, 'bundle');
+  const version = root.version;
+  if (version !== BUNDLE_VERSION) {
+    throw new BundleError(
+      `bundle 版本 ${String(version)} 与运行时 ${BUNDLE_VERSION} 不一致，请重新导出`
+    );
+  }
+
+  const avatar = assertRecord(root.avatar, 'bundle.avatar');
+  if (typeof avatar.vrm !== 'string' || !avatar.vrm) {
+    throw new BundleError('bundle.avatar.vrm 缺失');
+  }
+
+  const clips = assertRecord(root.clips, 'bundle.clips');
+  const playables = root.playables;
+  if (!Array.isArray(playables) || playables.length === 0) {
+    throw new BundleError('bundle.playables 为空');
+  }
+
+  for (const [key, clip] of Object.entries(clips)) {
+    const c = assertRecord(clip, `clips.${key}`);
+    if (!Array.isArray(c.curves))
+      throw new BundleError(`clips.${key}.curves 不是数组`);
+  }
+
+  return raw as AvatarBundle;
+}
+
+/** 节点路径索引：key 是相对根节点的完整路径，根节点是空串 */
+export interface NodeIndex {
+  nodes: Map<string, THREE.Object3D>;
+  /** 同一路径命中多个节点时记录，便于在调试面板暴露数据问题 */
+  duplicates: string[];
+}
+
+function nodeName(object: THREE.Object3D): string {
+  const original = (object.userData as { name?: string } | undefined)?.name;
+  return original ?? object.name;
+}
+
+export function buildNodeIndex(root: THREE.Object3D): NodeIndex {
+  const nodes = new Map<string, THREE.Object3D>();
+  const duplicates: string[] = [];
+
+  const walk = (object: THREE.Object3D, parentPath: string) => {
+    const name = nodeName(object);
+    const path = parentPath ? `${parentPath}/${name}` : name;
+    if (!nodes.has(path)) nodes.set(path, object);
+    else duplicates.push(path);
+    for (const child of object.children) walk(child, path);
+  };
+
+  nodes.set('', root);
+  for (const child of root.children) walk(child, '');
+  return { nodes, duplicates };
+}
+
+/** 逐段解析路径；空串表示根节点 */
+export function resolveNode(
+  index: NodeIndex,
+  path: string
+): THREE.Object3D | null {
+  if (!path) return index.nodes.get('') ?? null;
+  return index.nodes.get(path) ?? null;
+}
+
+/** 收集 bundle 里出现的 morph 名，供表情面板分组 */
+export function collectMorphNames(bundle: AvatarBundle): string[] {
+  const names = new Set<string>();
+  for (const clip of Object.values(bundle.clips)) {
+    for (const curve of clip.curves) {
+      if (curve.ch === 'morph' && curve.target) names.add(curve.target);
+    }
+  }
+  return [...names].sort();
+}
+
+/** 收集材质属性名，未命中的会在调试面板里提示 */
+export function collectMaterialProps(bundle: AvatarBundle): string[] {
+  const names = new Set<string>();
+  for (const clip of Object.values(bundle.clips)) {
+    for (const curve of clip.curves) {
+      if (curve.ch === 'mat' && curve.target) names.add(curve.target);
+    }
+  }
+  return [...names].sort();
+}
+
+export interface BundleSummary {
+  name: string;
+  vrm: string;
+  clips: number;
+  layers: number;
+  states: number;
+  params: number;
+  curves: number;
+  unsupportedCurves: number;
+  ignoredBehaviours: number;
+  humanoidClips: number;
+}
+
+export function summarize(bundle: AvatarBundle): BundleSummary {
+  return {
+    name: bundle.avatar.name,
+    vrm: bundle.avatar.vrm,
+    clips: Object.keys(bundle.clips).length,
+    layers: bundle.stats.layers,
+    states: bundle.stats.states,
+    params: bundle.params.length,
+    curves: bundle.stats.curves,
+    unsupportedCurves: bundle.stats.unsupportedCurves,
+    ignoredBehaviours: bundle.stats.ignoredBehaviours,
+    humanoidClips: bundle.stats.humanoidClips,
+  };
+}
+
+/** 找出悬空引用：transition 指向不存在的 state / 机器，或 motion 引用了不存在的 clip */
+export function findDanglingRefs(bundle: AvatarBundle): string[] {
+  const issues: string[] = [];
+  const clipKeys = new Set(Object.keys(bundle.clips));
+
+  for (const playable of bundle.playables) {
+    for (const layer of playable.layers) {
+      const stateIds = new Set(Object.keys(layer.states));
+      const machineIds = new Set(Object.keys(layer.machines ?? {}));
+      if (!stateIds.has(layer.entry)) {
+        issues.push(
+          `${playable.id}/${layer.name}: entry ${layer.entry} 不存在`
+        );
+      }
+
+      const checkTransition = (
+        t: { to: string; toMachine?: string },
+        from: string
+      ) => {
+        // exit 转移没有目标：真正的目标由机器的 exits 决定
+        if (t.toMachine && !machineIds.has(t.toMachine)) {
+          issues.push(
+            `${playable.id}/${layer.name}: ${from} → 机器 ${t.toMachine} 不存在`
+          );
+        }
+        if (t.to && !stateIds.has(t.to)) {
+          issues.push(`${playable.id}/${layer.name}: ${from} → ${t.to} 不存在`);
+        }
+      };
+
+      for (const [id, state] of Object.entries(layer.states)) {
+        for (const t of state.transitions) checkTransition(t, id);
+        const motion = state.motion;
+        if (motion?.kind === 'clip' && !clipKeys.has(motion.clip)) {
+          issues.push(
+            `${playable.id}/${layer.name}/${id}: clip ${motion.clip} 不存在`
+          );
+        }
+      }
+
+      for (const [id, machine] of Object.entries(layer.machines ?? {})) {
+        for (const t of machine.entries)
+          checkTransition(t, `machine:${id}:entry`);
+        for (const t of machine.anyState)
+          checkTransition(t, `machine:${id}:anyState`);
+        for (const t of machine.exits) checkTransition(t, `machine:${id}:exit`);
+        if (machine.default && !stateIds.has(machine.default)) {
+          issues.push(
+            `${playable.id}/${layer.name}: 机器 ${id} 的默认 state 不存在`
+          );
+        }
+      }
+    }
+  }
+
+  return issues;
+}
+
+/** 曲线按通道索引，便于每帧只遍历需要的通道 */
+export function groupCurvesByChannel(curves: BundleCurve[]) {
+  const groups: Partial<Record<BundleCurve['ch'], BundleCurve[]>> = {};
+  for (const curve of curves) {
+    (groups[curve.ch] ??= []).push(curve);
+  }
+  return groups;
+}
+
+/**
+ * 某个层用到的参数名（按出现顺序去重）。
+ * 调试台据此只渲染这一层真正会读的参数，而不是把 62 个参数全铺出来。
+ */
+export function collectLayerParams(
+  bundle: AvatarBundle,
+  playableId: string,
+  layerName: string
+): string[] {
+  const playable = bundle.playables.find((item) => item.id === playableId);
+  const layer = playable?.layers.find((item) => item.name === layerName);
+  if (!layer) return [];
+
+  const names: string[] = [];
+  const seen = new Set<string>();
+  const add = (name: string) => {
+    if (seen.has(name)) return;
+    seen.add(name);
+    names.push(name);
+  };
+
+  const visit = (transitions: { conditions: { param: string }[] }[]) => {
+    for (const transition of transitions) {
+      for (const condition of transition.conditions) add(condition.param);
+    }
+  };
+
+  for (const machine of Object.values(layer.machines ?? {})) {
+    visit(machine.entries);
+    visit(machine.anyState);
+    visit(machine.exits);
+  }
+  for (const state of Object.values(layer.states)) {
+    visit(state.transitions);
+    if (state.speedParam) add(state.speedParam);
+  }
+
+  return names;
+}

@@ -1,0 +1,525 @@
+import { describe, expect, it } from 'vitest';
+import { createParams } from '@/lib/unity-animator/params';
+import {
+  createLayerRuntime,
+  type LayerHost,
+} from '@/lib/unity-animator/state-machine';
+import type {
+  BundleClip,
+  BundleLayer,
+  BundleParam,
+} from '@/lib/unity-animator/types';
+import { clip, layer, makeBundle, state } from './fixtures';
+
+const HAT_PARAMS: BundleParam[] = [
+  { name: 'HAT_ENABLE', type: 'bool', default: 0 },
+  { name: 'GO', type: 'bool', default: 0 },
+  { name: 'POP', type: 'trigger', default: 0 },
+  { name: 'FLAG', type: 'bool', default: 0 },
+];
+
+const HAT_CLIPS: Record<string, BundleClip> = {
+  empty: clip('empty', { duration: 0, loop: false }),
+  hat_on: clip('hat_on', { duration: 0, loop: false }),
+  hat_off: clip('hat_off', { duration: 0, loop: false }),
+};
+
+/** 复刻 koharu 的 Hat 层：INIT 按 HAT_ENABLE 分流，之后两个状态互切 */
+function hatLayer(): BundleLayer {
+  return layer('Hat', 'INIT', [
+    state('INIT', {
+      motion: { kind: 'clip', clip: 'empty' },
+      transitions: [
+        {
+          to: 'Hat/HAT ON',
+          duration: 0,
+          hasExitTime: false,
+          exitTime: 0.75,
+          conditions: [{ param: 'HAT_ENABLE', mode: 'if', threshold: 0 }],
+        },
+        {
+          to: 'Hat/HAT OFF',
+          duration: 0,
+          hasExitTime: false,
+          exitTime: 0.75,
+          conditions: [{ param: 'HAT_ENABLE', mode: 'ifNot', threshold: 0 }],
+        },
+      ],
+    }),
+    state('HAT ON', {
+      motion: { kind: 'clip', clip: 'hat_on' },
+      transitions: [
+        {
+          to: 'Hat/HAT OFF',
+          duration: 0,
+          hasExitTime: false,
+          exitTime: 0.75,
+          conditions: [{ param: 'HAT_ENABLE', mode: 'ifNot', threshold: 0 }],
+        },
+      ],
+    }),
+    state('HAT OFF', {
+      motion: { kind: 'clip', clip: 'hat_off' },
+      transitions: [
+        {
+          to: 'Hat/HAT ON',
+          duration: 0,
+          hasExitTime: false,
+          exitTime: 0.75,
+          conditions: [{ param: 'HAT_ENABLE', mode: 'if', threshold: 0 }],
+        },
+      ],
+    }),
+  ]);
+}
+
+function setup(params: BundleParam[] = HAT_PARAMS, clips = HAT_CLIPS) {
+  const bundle = makeBundle({ params, clips });
+  const store = createParams(bundle);
+  const host: LayerHost = {
+    clip: (key) => clips[key] ?? null,
+    getParam: (name) => store.get(name),
+    setParam: (name, value) => store.set(name, value),
+    consumeTrigger: (name) => store.consumeTrigger(name),
+  };
+  return { store, host };
+}
+
+describe('Hat 链路（HAT_ENABLE）', () => {
+  it('初始 HAT_ENABLE=false 时进入 HAT OFF', () => {
+    const { host } = setup();
+    const runtime = createLayerRuntime(hatLayer());
+
+    const out = runtime.update(0.016, host, 1);
+
+    expect(runtime.snapshot().stateName).toBe('HAT OFF');
+    expect(out).toHaveLength(1);
+    expect(out[0].clip.name).toBe('hat_off');
+    expect(out[0].weight).toBe(1);
+  });
+
+  it('初始 HAT_ENABLE=true 时进入 HAT ON', () => {
+    const { store, host } = setup();
+    store.set('HAT_ENABLE', 1);
+    const runtime = createLayerRuntime(hatLayer());
+
+    const out = runtime.update(0.016, host, 1);
+
+    expect(runtime.snapshot().stateName).toBe('HAT ON');
+    expect(out.at(0)?.clip.name).toBe('hat_on');
+  });
+
+  it('开着能关、关着能开（双向切换）', () => {
+    const { store, host } = setup();
+    const runtime = createLayerRuntime(hatLayer());
+
+    runtime.update(0.016, host, 1);
+    expect(runtime.snapshot().stateName).toBe('HAT OFF');
+
+    store.set('HAT_ENABLE', 1);
+    runtime.update(0.016, host, 1);
+    expect(runtime.snapshot().stateName).toBe('HAT ON');
+
+    store.set('HAT_ENABLE', 0);
+    runtime.update(0.016, host, 1);
+    expect(runtime.snapshot().stateName).toBe('HAT OFF');
+  });
+
+  it('不会卡在同一状态里反复自转移', () => {
+    const { store, host } = setup();
+    store.set('HAT_ENABLE', 1);
+    const runtime = createLayerRuntime(hatLayer());
+
+    runtime.update(0.016, host, 1);
+    const afterFirst = runtime.snapshot();
+    // 时钟推进跨过多个 tick，状态与归一化时间都应继续向前，而不是每帧被重置为 0
+    runtime.update(0.2, host, 1);
+    runtime.update(0.2, host, 1);
+    expect(runtime.snapshot().stateName).toBe(afterFirst.stateName);
+    expect(runtime.snapshot().normalized).toBeGreaterThan(0);
+  });
+});
+
+describe('状态机时间与 exit time', () => {
+  const clip1s = {
+    walk: clip('walk', { duration: 1, loop: true }),
+    next: clip('next', { duration: 1 }),
+  };
+
+  function layerWithExit(exitTime: number, duration = 0): BundleLayer {
+    return layer('L', 'A', [
+      state('A', {
+        motion: { kind: 'clip', clip: 'walk' },
+        transitions: [
+          {
+            to: 'L/B',
+            duration,
+            hasExitTime: true,
+            exitTime,
+            conditions: [{ param: 'GO', mode: 'if', threshold: 0 }],
+          },
+        ],
+      }),
+      state('B', { motion: { kind: 'clip', clip: 'next' } }),
+    ]);
+  }
+
+  it('未到 exit time 前不转移，到点后转移', () => {
+    const { store, host } = setup(HAT_PARAMS, clip1s);
+    store.set('GO', 1);
+    const runtime = createLayerRuntime(layerWithExit(0.75));
+
+    runtime.update(0.5, host, 1);
+    expect(runtime.snapshot().stateName).toBe('A');
+    expect(runtime.snapshot().normalized).toBeCloseTo(0.5, 3);
+
+    runtime.update(0.3, host, 1);
+    expect(runtime.snapshot().stateName).toBe('B');
+  });
+
+  it('hasExitTime 为假时只看条件', () => {
+    const { store, host } = setup(HAT_PARAMS, clip1s);
+    store.set('GO', 1);
+    const runtime = createLayerRuntime(
+      layer('L', 'A', [
+        state('A', {
+          motion: { kind: 'clip', clip: 'walk' },
+          transitions: [
+            {
+              to: 'L/B',
+              duration: 0,
+              hasExitTime: false,
+              exitTime: 0.75,
+              conditions: [{ param: 'GO', mode: 'if', threshold: 0 }],
+            },
+          ],
+        }),
+        state('B', { motion: { kind: 'clip', clip: 'next' } }),
+      ])
+    );
+
+    runtime.update(0.001, host, 1);
+    expect(runtime.snapshot().stateName).toBe('B');
+  });
+
+  it('crossfade 期间两段 clip 的权重按 elapsed/duration 线性交接', () => {
+    const { store, host } = setup(HAT_PARAMS, clip1s);
+    store.set('GO', 1);
+    const runtime = createLayerRuntime(layerWithExit(0, 0.5));
+
+    runtime.update(0.1, host, 1);
+    expect(runtime.snapshot().stateName).toBe('B');
+    expect(runtime.snapshot().transition?.progress).toBeCloseTo(0, 3);
+
+    const mid = runtime.update(0.25, host, 1);
+    expect(mid).toHaveLength(2);
+    expect(mid[0].clip.name).toBe('walk');
+    expect(mid[0].weight).toBeCloseTo(0.5, 3);
+    expect(mid[1].clip.name).toBe('next');
+    expect(mid[1].weight).toBeCloseTo(0.5, 3);
+
+    const done = runtime.update(0.25, host, 1);
+    expect(done).toHaveLength(1);
+    expect(done[0].weight).toBeCloseTo(1, 3);
+    expect(runtime.snapshot().transition).toBeNull();
+  });
+
+  it('层权重乘进每一段贡献', () => {
+    const { host } = setup(HAT_PARAMS, clip1s);
+    const runtime = createLayerRuntime(layerWithExit(0));
+    const out = runtime.update(0.5, host, 0.4);
+    expect(out[0].weight).toBeCloseTo(0.4, 4);
+  });
+});
+
+describe('子状态机（Input Converter 形态）', () => {
+  const EMPOTE_PARAMS: BundleParam[] = [
+    { name: 'G', type: 'int', default: 0 },
+    { name: 'SEL', type: 'int', default: -1 },
+  ];
+
+  /** 复刻 koharu 的 INPUT CONVERTER：INIT 进口袋 → 状态 exit → 机器转移 → 机器入口转移重新挑 */
+  function converterLayer(): BundleLayer {
+    return layer(
+      'IC',
+      'INIT',
+      [
+        state('INIT', {
+          transitions: [
+            {
+              to: 'IC/E0',
+              duration: 0,
+              hasExitTime: false,
+              exitTime: 0,
+              conditions: [{ param: 'G', mode: 'equals', threshold: 0 }],
+            },
+            {
+              to: 'IC/E3',
+              duration: 0,
+              hasExitTime: false,
+              exitTime: 0,
+              conditions: [{ param: 'G', mode: 'equals', threshold: 3 }],
+            },
+          ],
+        }),
+        state('E0', {
+          machine: 'IC/EMOTE',
+          behaviours: [
+            {
+              kind: 'setParams',
+              on: 'enter',
+              params: [{ name: 'SEL', op: 'set', value: 0 }],
+            },
+          ],
+          transitions: [
+            {
+              to: '',
+              exit: true,
+              duration: 0,
+              hasExitTime: false,
+              exitTime: 0,
+              conditions: [{ param: 'G', mode: 'notEqual', threshold: 0 }],
+            },
+          ],
+        }),
+        state('E3', {
+          machine: 'IC/EMOTE',
+          behaviours: [
+            {
+              kind: 'setParams',
+              on: 'enter',
+              params: [{ name: 'SEL', op: 'set', value: 3 }],
+            },
+          ],
+          transitions: [
+            {
+              to: '',
+              exit: true,
+              duration: 0,
+              hasExitTime: false,
+              exitTime: 0,
+              conditions: [{ param: 'G', mode: 'notEqual', threshold: 3 }],
+            },
+          ],
+        }),
+      ],
+      {
+        machines: {
+          'IC/EMOTE': {
+            name: 'EMOTE',
+            parent: 'IC',
+            default: 'IC/E0',
+            entries: [
+              {
+                to: 'IC/E0',
+                duration: 0,
+                hasExitTime: false,
+                exitTime: 0,
+                conditions: [{ param: 'G', mode: 'equals', threshold: 0 }],
+              },
+              {
+                to: 'IC/E3',
+                duration: 0,
+                hasExitTime: false,
+                exitTime: 0,
+                conditions: [{ param: 'G', mode: 'equals', threshold: 3 }],
+              },
+            ],
+            anyState: [],
+            exits: [
+              {
+                to: 'IC/E0',
+                toMachine: 'IC/EMOTE',
+                duration: 0,
+                hasExitTime: false,
+                exitTime: 0,
+                conditions: [],
+              },
+            ],
+          },
+        },
+      }
+    );
+  }
+
+  it('按入口转移挑初始 state，并执行它的行为', () => {
+    const { store, host } = setup(EMPOTE_PARAMS, HAT_CLIPS);
+    const runtime = createLayerRuntime(converterLayer());
+
+    runtime.update(0.016, host, 0);
+
+    expect(runtime.snapshot().stateName).toBe('E0');
+    expect(runtime.snapshot().machine).toBe('IC/EMOTE');
+    expect(store.get('SEL')).toBe(0);
+  });
+
+  it('状态 exit → 机器转移 → 另一台机器的入口转移（手势变化重选）', () => {
+    const { store, host } = setup(EMPOTE_PARAMS, HAT_CLIPS);
+    const runtime = createLayerRuntime(converterLayer());
+
+    runtime.update(0.016, host, 0);
+    expect(store.get('SEL')).toBe(0);
+
+    store.set('G', 3);
+    runtime.update(0.016, host, 0);
+
+    expect(runtime.snapshot().stateName).toBe('E3');
+    expect(store.get('SEL')).toBe(3);
+  });
+});
+
+describe('参数与行为', () => {
+  it('转移被采纳后消费 trigger', () => {
+    const { store, host } = setup(HAT_PARAMS, HAT_CLIPS);
+    const runtime = createLayerRuntime(
+      layer('L', 'A', [
+        state('A', {
+          motion: { kind: 'clip', clip: 'empty' },
+          transitions: [
+            {
+              to: 'L/B',
+              duration: 0,
+              hasExitTime: false,
+              exitTime: 0,
+              conditions: [{ param: 'POP', mode: 'if', threshold: 0 }],
+            },
+          ],
+        }),
+        state('B', { motion: { kind: 'clip', clip: 'empty' } }),
+      ])
+    );
+
+    runtime.update(0.016, host, 1);
+    expect(runtime.snapshot().stateName).toBe('A');
+
+    store.set('POP', 1);
+    runtime.update(0.016, host, 1);
+    expect(runtime.snapshot().stateName).toBe('B');
+    expect(store.get('POP')).toBe(0);
+  });
+
+  it('进入状态时执行 setParams', () => {
+    const { store, host } = setup(HAT_PARAMS, HAT_CLIPS);
+    const runtime = createLayerRuntime(
+      layer('L', 'A', [
+        state('A', {
+          motion: { kind: 'clip', clip: 'empty' },
+          transitions: [
+            {
+              to: 'L/B',
+              duration: 0,
+              hasExitTime: false,
+              exitTime: 0,
+              conditions: [{ param: 'GO', mode: 'if', threshold: 0 }],
+            },
+          ],
+        }),
+        state('B', {
+          motion: { kind: 'clip', clip: 'empty' },
+          behaviours: [
+            {
+              kind: 'setParams',
+              on: 'enter',
+              params: [{ name: 'FLAG', op: 'set', value: 1 }],
+            },
+          ],
+        }),
+      ])
+    );
+
+    store.set('GO', 1);
+    runtime.update(0.016, host, 1);
+
+    expect(runtime.snapshot().stateName).toBe('B');
+    expect(store.get('FLAG')).toBe(1);
+  });
+
+  it('anyState 优先于当前状态的转移', () => {
+    const { store, host } = setup(HAT_PARAMS, HAT_CLIPS);
+    const runtime = createLayerRuntime(
+      layer(
+        'L',
+        'A',
+        [
+          state('A', {
+            motion: { kind: 'clip', clip: 'empty' },
+            transitions: [
+              {
+                to: 'L/C',
+                duration: 0,
+                hasExitTime: false,
+                exitTime: 0,
+                conditions: [{ param: 'GO', mode: 'if', threshold: 0 }],
+              },
+            ],
+          }),
+          state('B', { motion: { kind: 'clip', clip: 'empty' } }),
+          state('C', { motion: { kind: 'clip', clip: 'empty' } }),
+        ],
+        {
+          machines: {
+            L: {
+              name: 'L',
+              default: 'L/A',
+              entries: [],
+              anyState: [
+                {
+                  to: 'L/B',
+                  duration: 0,
+                  hasExitTime: false,
+                  exitTime: 0,
+                  conditions: [{ param: 'POP', mode: 'if', threshold: 0 }],
+                },
+              ],
+              exits: [],
+            },
+          },
+        }
+      )
+    );
+
+    store.set('GO', 1);
+    store.set('POP', 1);
+    runtime.update(0.016, host, 1);
+    expect(runtime.snapshot().stateName).toBe('B');
+  });
+
+  it('copy 缺少 source 时走 onUnsupported（不再静默）', () => {
+    const calls: string[] = [];
+    const { store, host } = setup(HAT_PARAMS, HAT_CLIPS);
+    store.set('GO', 1);
+    const runtime = createLayerRuntime(
+      layer('L', 'A', [
+        state('A', {
+          motion: { kind: 'clip', clip: 'empty' },
+          transitions: [
+            {
+              to: 'L/B',
+              duration: 0,
+              hasExitTime: false,
+              exitTime: 0,
+              conditions: [{ param: 'GO', mode: 'if', threshold: 0 }],
+            },
+          ],
+        }),
+        state('B', {
+          motion: { kind: 'clip', clip: 'empty' },
+          behaviours: [
+            {
+              kind: 'setParams',
+              on: 'enter',
+              params: [{ name: 'FLAG', op: 'copy', value: 0 }],
+            },
+          ],
+        }),
+      ])
+    );
+
+    runtime.update(
+      0.016,
+      { ...host, onUnsupported: (what) => calls.push(what) },
+      1
+    );
+    expect(calls).toContain('setParams:copy(noSource)');
+  });
+});

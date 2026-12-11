@@ -1,0 +1,258 @@
+'use client';
+
+import { enableLilToon } from '@mochiya/three-liltoon';
+import { enableLilToonVRM } from '@mochiya/three-liltoon/vrm';
+import { VRMLoaderPlugin, type VRM } from '@pixiv/three-vrm';
+import { OrbitControls } from '@react-three/drei';
+import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { useEffect, useMemo, useRef } from 'react';
+import { createAnimator, type Animator } from '@/lib/unity-animator/animator';
+import { createBinder } from '@/lib/unity-animator/binder';
+import { createBindingTable } from '@/lib/unity-animator/bindings';
+import { buildNodeIndex } from '@/lib/unity-animator/bundle';
+import type { AvatarBundle, BundleClip } from '@/lib/unity-animator/types';
+
+/** M2 跑整个 FX 播放层的 34 层；M3 会再并上 Base / Additive / Gesture / Action */
+const TARGET_PLAYABLE = 'fx';
+
+/** 播放控制放在可变对象里，滑动时间轴不触发 React 重渲染 */
+export interface LabControls {
+  playing: boolean;
+  time: number;
+  mirror: boolean;
+}
+
+export interface LabLayerStat {
+  index: number;
+  name: string;
+  weight: number;
+  state: string;
+  normalized: number;
+  progress: number | null;
+  mask: number;
+  contributing: boolean;
+}
+
+export interface LabStats {
+  applied: number;
+  missingNode: number;
+  missingMorph: number;
+  missingMaterial: number;
+  /** 本帧写过的槽位数 */
+  composited: number;
+  /** 被 tick 的层数 */
+  ticked: number;
+  fps: number;
+  /** M0 单 clip 模式的播放时间 */
+  time: number;
+  layers?: LabLayerStat[];
+  params?: Record<string, number>;
+}
+
+export type LabMode = 'stack' | 'clip';
+
+const extendLoader = (loader: GLTFLoader) => {
+  loader.register((parser) => enableLilToonVRM(new VRMLoaderPlugin(parser)));
+  loader.setCrossOrigin('anonymous');
+};
+
+function Scene({
+  bundle,
+  url,
+  clip,
+  controls,
+  mode,
+  humanoidUpdate,
+  onStats,
+  onAnimator,
+}: {
+  bundle: AvatarBundle;
+  url: string;
+  clip: BundleClip | null;
+  controls: LabControls;
+  mode: LabMode;
+  humanoidUpdate: boolean;
+  onStats: (stats: LabStats) => void;
+  onAnimator?: (animator: Animator | null) => void;
+}) {
+  const gl = useLoader(GLTFLoader, url, extendLoader);
+  const gl3 = useThree((state) => state.gl);
+  const camera = useThree((state) => state.camera);
+  const scene = useMemo(() => (gl.scene as THREE.Group) ?? null, [gl]);
+  const vrm = (gl.userData.vrm as VRM | undefined) ?? null;
+
+  const table = useMemo(() => createBindingTable(bundle), [bundle]);
+  const binder = useMemo(
+    () => (scene ? createBinder(buildNodeIndex(scene), table) : null),
+    [scene, table]
+  );
+  const animator = useMemo(
+    () =>
+      binder
+        ? createAnimator(bundle, binder, { playableId: TARGET_PLAYABLE })
+        : null,
+    [binder, bundle]
+  );
+
+  const reportRef = useRef({ time: -1, frames: 0 });
+
+  useEffect(() => {
+    return enableLilToon(gl3);
+  }, [gl3]);
+
+  useEffect(() => {
+    if (!animator) return;
+    onAnimator?.(animator);
+    return () => onAnimator?.(null);
+  }, [animator, onAnimator]);
+
+  // 调试台：把场景暴露到 window，方便在控制台 / 自动化里核对渲染状态
+  useEffect(() => {
+    if (!scene) return;
+    (window as Window & { __avatarLab?: unknown }).__avatarLab = {
+      scene,
+      vrm,
+      binder,
+      animator,
+      gl: gl3,
+      camera,
+    };
+  }, [scene, vrm, binder, animator, gl3, camera]);
+
+  useEffect(() => {
+    // 蒙皮网格包围球固定在绑定姿势，蹲下/举手后会被视锥剔除
+    scene?.traverse((object) => {
+      if ((object as THREE.SkinnedMesh).isSkinnedMesh)
+        object.frustumCulled = false;
+    });
+  }, [scene]);
+
+  useEffect(() => {
+    // 运行时接管骨骼：three-vrm 默认每帧把 humanoid 内部姿势回写原始骨骼，
+    // 会把 binder 写进去的动画整个盖掉（表现为「applied 在涨、姿势不动」）。
+    if (vrm?.humanoid) vrm.humanoid.autoUpdateHumanBones = humanoidUpdate;
+  }, [vrm, humanoidUpdate]);
+
+  useFrame((_, rawDelta) => {
+    if (!binder) return;
+    const delta = Math.min(rawDelta, 0.1);
+
+    let report: Omit<LabStats, 'fps'> | null = null;
+
+    if (mode === 'stack') {
+      if (!animator) return;
+      const stats = animator.update(delta);
+      const snapshot = animator.snapshot();
+      report = {
+        applied: stats.applied,
+        missingNode: stats.missingNode,
+        missingMorph: stats.missingMorph,
+        missingMaterial: stats.missingMaterial,
+        composited: snapshot.composited,
+        ticked: snapshot.ticked,
+        time: 0,
+        layers: snapshot.layers.map((layer) => ({
+          index: layer.index,
+          name: layer.name,
+          weight: layer.weight,
+          state: layer.stateName,
+          normalized: layer.normalized,
+          progress: layer.transition ? layer.transition.progress : null,
+          mask: layer.mask,
+          contributing: layer.contributing,
+        })),
+        params: snapshot.params,
+      };
+    } else if (clip) {
+      if (controls.playing && clip.duration > 0) {
+        controls.time = (controls.time + delta) % clip.duration;
+      }
+      const stats = binder.applyClipAt(clip, controls.time, {
+        mirror: controls.mirror,
+      });
+      report = {
+        ...stats,
+        composited: stats.applied,
+        ticked: 0,
+        time: controls.time,
+      };
+    }
+
+    vrm?.update(delta);
+
+    const clock = reportRef.current;
+    clock.frames++;
+    const now = performance.now();
+    // 首帧只登记起点，不然第一份报告会算出 0 fps
+    if (clock.time < 0) clock.time = now;
+    if (report && now - clock.time > 400) {
+      const fps = (clock.frames * 1000) / (now - clock.time);
+      clock.time = now;
+      clock.frames = 0;
+      onStats({ ...report, fps });
+    }
+  });
+
+  return scene ? <primitive object={scene} /> : null;
+}
+
+export function LabCanvas({
+  bundle,
+  url,
+  clipKey,
+  controls,
+  mode,
+  humanoidUpdate,
+  onStats,
+  onAnimator,
+}: {
+  bundle: AvatarBundle;
+  url: string;
+  clipKey: string | null;
+  controls: LabControls;
+  mode: LabMode;
+  humanoidUpdate: boolean;
+  onStats: (stats: LabStats) => void;
+  onAnimator?: (animator: Animator | null) => void;
+}) {
+  const clip = clipKey ? (bundle.clips[clipKey] ?? null) : null;
+
+  return (
+    <Canvas
+      camera={{ position: [0, 1.45, 3.2], fov: 32, near: 0.05, far: 60 }}
+      dpr={[1, 2]}
+      gl={{ antialias: true, alpha: true }}
+      onCreated={({ gl, camera }) => {
+        gl.toneMapping = THREE.ACESFilmicToneMapping;
+        gl.toneMappingExposure = 1.05;
+        camera.lookAt(0, 1.1, 0);
+      }}
+    >
+      <ambientLight intensity={0.35} />
+      <directionalLight position={[2.2, 4, 3]} intensity={1.4} />
+      <directionalLight
+        position={[-2.5, 2, -2]}
+        intensity={0.5}
+        color="#c8d8ff"
+      />
+      <Scene
+        bundle={bundle}
+        url={url}
+        clip={clip}
+        controls={controls}
+        mode={mode}
+        humanoidUpdate={humanoidUpdate}
+        onStats={onStats}
+        onAnimator={onAnimator}
+      />
+      <OrbitControls
+        target={[0, 1.05, 0]}
+        enableDamping
+        minDistance={0.6}
+        maxDistance={9}
+      />
+    </Canvas>
+  );
+}

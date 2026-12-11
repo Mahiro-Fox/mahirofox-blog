@@ -1,0 +1,482 @@
+/**
+ * 单层状态机：子状态机、转移判定、状态时间、crossfade、BlendTree。
+ *
+ * 与 Unity 对齐的口径（见 docs/avatar-animator-runtime.md §6.2）：
+ * - 时间：`stateTime += dt * speed`；`speedParam` 存在时再乘参数值。
+ * - 归一化时间：loop clip 用 `(t % duration) / duration`，单次 clip 用 `min(1, t / duration)`；
+ *   长度为 0 的 clip 视为已到末尾（`c__khr_hat_on` 就是这种）。BlendTree 用最长子 clip 的时长。
+ * - 判定顺序：本机器 anyState → 当前 state 的 transitions → state 的 exit 转移。
+ *   命中 exit 时按「机器的 exits → 目标机器的 entries」继续走，这是 Unity 子状态机的语义，
+ *   VRChat 的 Input Converter（手势 → EM_EMOTE_SELECT_x）完全靠这条链。
+ * - `hasExitTime` 为真时必须满足归一化时间。
+ * - `duration > 0` 的转移进入 crossfade：源 state 继续推进，权重按 `elapsed / duration` 线性交接。
+ * - 每帧都会 tick，不管层权重是多少：权重 0 只代表不写骨骼，`setParams` 必须照常执行
+ *   （koharu 的 6 个 GATE 层权重全是 0，它们靠改参数驱动别的层）。
+ */
+
+import { sampleTree } from './blend-tree';
+import type {
+  BundleClip,
+  BundleLayer,
+  BundleMachine,
+  BundleState,
+  BundleTransition,
+  Motion,
+  TransitionCondition,
+} from './types';
+
+export interface Contribution {
+  clip: BundleClip;
+  /** 已经按 loop 取模后的时间 */
+  time: number;
+  weight: number;
+}
+
+export interface LayerHost {
+  clip(key: string): BundleClip | null;
+  getParam(name: string): number;
+  setParam(name: string, value: number): void;
+  consumeTrigger(name: string): void;
+  /** 控制器内某层权重（VRCAnimatorLayerControl），M4 接 */
+  onLayerWeight?(
+    playable: string,
+    layer: number,
+    weight: number,
+    duration: number
+  ): void;
+  /** 播放层权重（VRCPlayableLayerControl），M3 接 */
+  onPlayableWeight?(playable: string, weight: number, duration: number): void;
+  /** 未实现的 setParams op（copy 缺 source / random）计数，不静默 */
+  onUnsupported?(what: string): void;
+  /** writeDefaults：返回该 state 未动画、需要写回静止值的槽位（由 animator 缓存） */
+  resetSlots?(state: BundleState): number[];
+}
+
+export interface LayerSnapshot {
+  state: string;
+  stateName: string;
+  machine: string;
+  normalized: number;
+  transition: { from: string; to: string; progress: number } | null;
+}
+
+export interface LayerRuntime {
+  readonly layer: BundleLayer;
+  update(delta: number, host: LayerHost, layerWeight: number): Contribution[];
+  snapshot(): LayerSnapshot;
+  /** writeDefaults 在进入状态时产生的「写回静止值」请求，取一次即清空 */
+  takeResets(): number[] | null;
+  reset(): void;
+}
+
+interface Fade {
+  fromId: string;
+  fromTime: number;
+  elapsed: number;
+  duration: number;
+}
+
+const EPS = 1e-4;
+
+/** 已经报过的 BlendTree 兜底类型，避免每帧重复计数 */
+const reportedTrees = new Set<string>();
+
+function motionClips(motion: Motion | null, host: LayerHost): BundleClip[] {
+  if (!motion) return [];
+  if (motion.kind === 'clip') {
+    const clip = host.clip(motion.clip);
+    return clip ? [clip] : [];
+  }
+  const clips: BundleClip[] = [];
+  for (const child of motion.children) {
+    const childMotion = child.motion;
+    if (!childMotion || childMotion.kind !== 'clip') continue;
+    const clip = host.clip(childMotion.clip);
+    if (clip) clips.push(clip);
+  }
+  return clips;
+}
+
+function speedOf(state: BundleState, host: LayerHost): number {
+  if (!state.speedParam) return state.speed;
+  return state.speed * host.getParam(state.speedParam);
+}
+
+/**
+ * 归一化时间。BlendTree 用最长子 clip 的时长（Unity 的 state 长度取子运动的最大值），
+ * 循环与否看该 state 里时长最长的那条 clip。
+ */
+function normalizedTime(
+  state: BundleState,
+  time: number,
+  host: LayerHost
+): number {
+  const clips = motionClips(state.motion, host);
+  let longest = 0;
+  let loop = false;
+  for (const clip of clips) {
+    if (clip.duration > longest) {
+      longest = clip.duration;
+      loop = clip.loop;
+    }
+  }
+  if (longest <= 0) return 1;
+  return loop ? (time % longest) / longest : Math.min(1, time / longest);
+}
+
+function testCondition(
+  condition: TransitionCondition,
+  host: LayerHost
+): boolean {
+  const value = host.getParam(condition.param);
+  switch (condition.mode) {
+    case 'if':
+      return value !== 0;
+    case 'ifNot':
+      return value === 0;
+    case 'greater':
+      return value > condition.threshold;
+    case 'less':
+      return value < condition.threshold;
+    case 'equals':
+      return Math.round(value) === Math.round(condition.threshold);
+    case 'notEqual':
+      return Math.round(value) !== Math.round(condition.threshold);
+    default:
+      // 导出器见过 m_ConditionMode: 7 这类未知枚举，按「不满足」处理而不是猜
+      return false;
+  }
+}
+
+function conditionsMet(transition: BundleTransition, host: LayerHost): boolean {
+  for (const condition of transition.conditions) {
+    if (!testCondition(condition, host)) return false;
+  }
+  return true;
+}
+
+function matches(
+  transition: BundleTransition,
+  state: BundleState,
+  time: number,
+  host: LayerHost
+): boolean {
+  if (!conditionsMet(transition, host)) return false;
+  if (transition.hasExitTime) {
+    const exit = Math.min(1, Math.max(0, transition.exitTime));
+    if (normalizedTime(state, time, host) < exit) return false;
+  }
+  return true;
+}
+
+export function createLayerRuntime(layer: BundleLayer): LayerRuntime {
+  const machines: Record<string, BundleMachine> = layer.machines ?? {};
+  const rootMachine = layer.root ?? '';
+
+  let currentId = layer.entry;
+  let currentMachine = layer.states[currentId]?.machine ?? rootMachine;
+  let stateTime = 0;
+  let fade: Fade | null = null;
+  let resets: number[] | null = null;
+  let started = false;
+  let snapshot: LayerSnapshot = {
+    state: currentId,
+    stateName: layer.states[currentId]?.name ?? currentId,
+    machine: currentMachine,
+    normalized: 0,
+    transition: null,
+  };
+
+  function currentState(): BundleState | undefined {
+    return layer.states[currentId];
+  }
+
+  function runBehaviours(state: BundleState, host: LayerHost) {
+    for (const behaviour of state.behaviours ?? []) {
+      if (behaviour.kind === 'setParams') {
+        for (const param of behaviour.params) {
+          if (param.op === 'set') host.setParam(param.name, param.value);
+          else if (param.op === 'add')
+            host.setParam(param.name, host.getParam(param.name) + param.value);
+          else if (param.op === 'copy') {
+            // copy 的字段名在 SDK 里是 source（反射 VRC_AvatarParameterDriver.Parameter 确认）
+            if (param.source)
+              host.setParam(param.name, host.getParam(param.source));
+            else host.onUnsupported?.('setParams:copy(noSource)');
+          } else if (param.op === 'random') {
+            const min = param.min ?? 0;
+            const max = param.max ?? 1;
+            host.setParam(param.name, min + Math.random() * (max - min));
+          } else host.onUnsupported?.(`setParams:${param.op}`);
+        }
+        continue;
+      }
+      if (behaviour.kind === 'setLayerWeight') {
+        if (host.onLayerWeight) {
+          host.onLayerWeight(
+            behaviour.playable,
+            behaviour.layer,
+            behaviour.weight,
+            behaviour.duration
+          );
+        } else {
+          host.onUnsupported?.('setLayerWeight');
+        }
+        continue;
+      }
+      if (behaviour.kind === 'setPlayableWeight') {
+        if (host.onPlayableWeight) {
+          host.onPlayableWeight(
+            behaviour.playable,
+            behaviour.weight,
+            behaviour.duration
+          );
+        } else {
+          host.onUnsupported?.('setPlayableWeight');
+        }
+      }
+    }
+  }
+
+  function consumeConditions(transition: BundleTransition, host: LayerHost) {
+    for (const condition of transition.conditions)
+      host.consumeTrigger(condition.param);
+  }
+
+  /** 切到某个 state；duration > 0 时进入 crossfade */
+  function enterState(
+    toId: string,
+    duration: number,
+    host: LayerHost,
+    transition: BundleTransition | null
+  ): boolean {
+    const target = layer.states[toId];
+    if (!target) return false;
+
+    const fromId = currentId;
+    const fromTime = stateTime;
+
+    if (transition) consumeConditions(transition, host);
+    runBehaviours(target, host);
+
+    // writeDefaults：进入该 state 时，把它「没有动画」的槽位写回静止值
+    if (target.writeDefaults && host.resetSlots) {
+      const slots = host.resetSlots(target);
+      if (slots.length > 0) resets = slots;
+    }
+
+    currentId = toId;
+    currentMachine = target.machine ?? currentMachine;
+    stateTime = 0;
+
+    if (duration > EPS) fade = { fromId, fromTime, elapsed: 0, duration };
+    else fade = null;
+    return true;
+  }
+
+  /** 进入某台机器：按它的入口转移挑 state，全不满足就用 default */
+  function enterMachine(
+    machineId: string,
+    duration: number,
+    host: LayerHost,
+    depth = 0
+  ): boolean {
+    if (depth > 8) return false;
+    const machine = machines[machineId];
+    if (!machine) return false;
+
+    for (const entry of machine.entries) {
+      if (!conditionsMet(entry, host)) continue;
+      if (entry.toMachine)
+        return enterMachine(entry.toMachine, duration, host, depth + 1);
+      if (entry.to) return enterState(entry.to, duration, host, entry);
+    }
+
+    if (machine.default && layer.states[machine.default]) {
+      return enterState(machine.default, duration, host, null);
+    }
+    currentMachine = machineId;
+    return false;
+  }
+
+  /** 退出当前机器：顺着 exits 找到目标，再走目标机器的入口转移；找不到就往父机器冒泡 */
+  function exitMachine(host: LayerHost): boolean {
+    let machineId = currentMachine;
+    let depth = 0;
+    while (machineId && depth++ < 8) {
+      const machine = machines[machineId];
+      if (!machine) return false;
+
+      for (const exit of machine.exits) {
+        if (!conditionsMet(exit, host)) continue;
+        if (exit.toMachine)
+          return enterMachine(exit.toMachine, exit.duration, host);
+        if (exit.to) return enterState(exit.to, exit.duration, host, exit);
+      }
+
+      machineId = machine.parent ?? '';
+    }
+    return false;
+  }
+
+  function pickMove(
+    machine: BundleMachine | undefined,
+    state: BundleState,
+    time: number,
+    host: LayerHost
+  ): BundleTransition | 'exit' | null {
+    for (const transition of machine?.anyState ?? []) {
+      if (transition.to === currentId) continue;
+      if (matches(transition, state, time, host)) return transition;
+    }
+    for (const transition of state.transitions) {
+      if (transition.exit) {
+        if (matches(transition, state, time, host)) return 'exit';
+        continue;
+      }
+      if (transition.to === currentId) continue;
+      if (matches(transition, state, time, host)) return transition;
+    }
+    return null;
+  }
+
+  function pushState(
+    out: Contribution[],
+    state: BundleState,
+    time: number,
+    weight: number,
+    host: LayerHost
+  ) {
+    if (weight <= EPS) return;
+    const motion = state.motion;
+    if (!motion) return;
+
+    if (motion.kind === 'clip') {
+      const clip = host.clip(motion.clip);
+      if (!clip) return;
+      out.push({
+        clip,
+        time: clip.loop && clip.duration > 0 ? time % clip.duration : time,
+        weight,
+      });
+      return;
+    }
+
+    const { samples, fallback } = sampleTree(motion, (name) =>
+      host.getParam(name)
+    );
+    if (fallback && !reportedTrees.has(`${fallback}:${motion.param}`)) {
+      reportedTrees.add(`${fallback}:${motion.param}`);
+      host.onUnsupported?.(`tree:${fallback}`);
+    }
+
+    for (const sample of samples) {
+      const clip = host.clip(sample.clip);
+      if (!clip) continue;
+      // 子节点的 timeScale 只缩放它自己的播放速率，不带动兄弟节点
+      const local = time * sample.speed;
+      out.push({
+        clip,
+        time: clip.loop && clip.duration > 0 ? local % clip.duration : local,
+        weight: weight * sample.weight,
+      });
+    }
+  }
+
+  function update(
+    delta: number,
+    host: LayerHost,
+    layerWeight: number
+  ): Contribution[] {
+    if (!started) {
+      started = true;
+      // 首次 tick 才算「进入 layer」：走根机器的入口转移，并执行初始 state 的行为
+      if (rootMachine && machines[rootMachine]) {
+        if (!enterMachine(rootMachine, 0, host))
+          runBehaviours(currentState() ?? ({} as BundleState), host);
+      } else if (currentState()) {
+        runBehaviours(currentState()!, host);
+      }
+    }
+
+    const state = currentState();
+    if (!state) return [];
+
+    stateTime += delta * speedOf(state, host);
+    if (fade) {
+      const from = layer.states[fade.fromId];
+      if (from) fade.fromTime += delta * speedOf(from, host);
+      fade.elapsed += delta;
+    }
+
+    if (fade && fade.elapsed < fade.duration) {
+      // 过渡进行中：不判定新转移
+    } else {
+      fade = null;
+      const move = pickMove(machines[currentMachine], state, stateTime, host);
+      if (move === 'exit') exitMachine(host);
+      else if (move) enterState(move.to, move.duration, host, move);
+    }
+
+    const active = currentState();
+    if (!active) return [];
+
+    const out: Contribution[] = [];
+    if (fade) {
+      const progress =
+        fade.duration > 0 ? Math.min(1, fade.elapsed / fade.duration) : 1;
+      const from = layer.states[fade.fromId];
+      if (from)
+        pushState(out, from, fade.fromTime, layerWeight * (1 - progress), host);
+      pushState(out, active, stateTime, layerWeight * progress, host);
+      snapshot = {
+        state: currentId,
+        stateName: active.name,
+        machine: currentMachine,
+        normalized: normalizedTime(active, stateTime, host),
+        transition: {
+          from: from?.name ?? fade.fromId,
+          to: active.name,
+          progress,
+        },
+      };
+    } else {
+      pushState(out, active, stateTime, layerWeight, host);
+      snapshot = {
+        state: currentId,
+        stateName: active.name,
+        machine: currentMachine,
+        normalized: normalizedTime(active, stateTime, host),
+        transition: null,
+      };
+    }
+
+    return out;
+  }
+
+  return {
+    layer,
+    update,
+    snapshot: () => snapshot,
+    takeResets() {
+      const pending = resets;
+      resets = null;
+      return pending;
+    },
+    reset() {
+      currentId = layer.entry;
+      currentMachine = layer.states[currentId]?.machine ?? rootMachine;
+      stateTime = 0;
+      fade = null;
+      resets = null;
+      started = false;
+      snapshot = {
+        state: currentId,
+        stateName: layer.states[currentId]?.name ?? currentId,
+        machine: currentMachine,
+        normalized: 0,
+        transition: null,
+      };
+    },
+  };
+}

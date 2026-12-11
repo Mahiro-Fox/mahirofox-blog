@@ -1,0 +1,1837 @@
+#if UNITY_EDITOR
+// Unity 侧导出器：把 VRChat 头像的播放层控制器烘成浏览器可消费的 bundle.json。
+// 设计约束见 docs/avatar-animator-runtime.md：
+//   1. 只读 Unity 资产，只写自己的输出文件；
+//   2. 浏览器端不解析 YAML，所有歧义（哈希属性名、条件枚举、GUID 引用、humanoid 肌肉曲线）在这里消掉；
+//   3. 对 VRC SDK 零编译期依赖，全部通过类型名 + SerializedObject 读取，换 SDK 版本不会编译失败。
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using UnityEditor;
+using UnityEditor.Animations;
+using UnityEngine;
+
+namespace AvatarAnimatorExporter
+{
+    public static class Exporter
+    {
+        const string DefaultOutput =
+            @"D:\soft\myFile\code\mahirofox-blog\public\avatar\koharu\bundle.json";
+
+        const string DefaultPrefab = "Assets/Koharu/Models/Prefabs/koharu.prefab";
+
+        [MenuItem("Tools/Avatar Runtime/Export Bundle")]
+        static void ExportFromDefaultPrefab() => Export(DefaultPrefab, DefaultOutput);
+
+        [MenuItem("Tools/Avatar Runtime/Export Bundle (Selected Prefab)")]
+        static void ExportFromSelection()
+        {
+            var prefab = Selection.activeObject as GameObject;
+            if (prefab == null)
+            {
+                Debug.LogError("[AvatarRuntime] 先在 Project 里选中一个头像 prefab");
+                return;
+            }
+
+            Export(AssetDatabase.GetAssetPath(prefab), DefaultOutput);
+        }
+
+        static void Export(string prefabPath, string outputPath)
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+            if (prefab == null)
+            {
+                Debug.LogError($"[AvatarRuntime] 找不到 prefab: {prefabPath}");
+                return;
+            }
+
+            var ctx = new ExportContext();
+            GameObject instance = null;
+
+            try
+            {
+                EditorUtility.DisplayProgressBar("Avatar Runtime", "实例化头像", 0.05f);
+                instance = PrefabUtility.InstantiatePrefab(prefab) as GameObject;
+                instance.hideFlags = HideFlags.HideAndDontSave;
+
+                var descriptor = FindDescriptor(instance);
+                if (descriptor == null)
+                {
+                    Debug.LogError("[AvatarRuntime] prefab 上没有 VRCAvatarDescriptor");
+                    return;
+                }
+
+                var animator = instance.GetComponent<Animator>();
+                if (animator == null || animator.avatar == null || !animator.avatar.isHuman)
+                {
+                    Debug.LogError("[AvatarRuntime] 需要一个带 humanoid Avatar 的 Animator");
+                    return;
+                }
+
+                ctx.root = instance.transform;
+                ctx.animator = animator;
+                ctx.humanPose = new HumanPoseHandler(animator.avatar, animator.transform);
+                ctx.pose = new HumanPose { muscles = new float[HumanTrait.MuscleCount] };
+                HumanoidBaker.Reset();
+
+                EditorUtility.DisplayProgressBar("Avatar Runtime", "读取播放层", 0.1f);
+                var layers = ReadPlayableLayers(descriptor);
+                if (layers.Count == 0)
+                {
+                    Debug.LogError("[AvatarRuntime] descriptor 里没有可用的播放层控制器");
+                    return;
+                }
+
+                // 先读完图（同时注册 clip），再烘曲线，最后写 JSON
+                var graphs = new List<GraphData>();
+                foreach (var layer in layers)
+                    graphs.Add(GraphReader.Read(layer.controller, ctx));
+
+                EditorUtility.DisplayProgressBar("Avatar Runtime", "烘焙曲线", 0.15f);
+                var baked = 0;
+                foreach (var kv in ctx.clips.ToList())
+                {
+                    baked++;
+                    EditorUtility.DisplayProgressBar("Avatar Runtime",
+                        $"烘焙曲线 {baked}/{ctx.clips.Count}：{kv.Value.name}",
+                        0.15f + 0.7f * baked / ctx.clips.Count);
+                    ctx.Bake(kv.Value, kv.Key);
+                }
+
+                EdgeCases.Resolve(instance, ctx);
+
+                var w = new JsonWriter();
+                w.BeginObject();
+                // v3：子状态机（entries / anyState / exits）+ exit 转移 + state.machine
+                // v2：mask 增加 humanoid 展开后的骨骼路径、BlendTree 增加 blendType
+                w.Key("version").Value(3);
+                w.Key("avatar").BeginObject()
+                    .Key("name").Value(Path.GetFileNameWithoutExtension(prefabPath))
+                    .Key("vrm").Value("/avatar/koharu/koharu.vrm")
+                    .Key("rotationY").Value(0f)
+                    .EndObject();
+
+                w.Key("params").BeginArray();
+                foreach (var p in ReadParameters(layers))
+                {
+                    w.BeginObject()
+                        .Key("name").Value(p.name)
+                        .Key("type").Value(p.type)
+                        .Key("default").Value(p.defaultValue)
+                        .EndObject();
+                }
+                w.EndArray();
+
+                w.Key("playables").BeginArray();
+                for (var i = 0; i < layers.Count; i++)
+                    WritePlayable(w, layers[i], graphs[i], ctx);
+                w.EndArray();
+
+                w.Key("defaults").BeginObject().Key("active").BeginObject();
+                foreach (var kv in ctx.activeDefaults)
+                    w.Key(kv.Key).Value(kv.Value);
+                w.EndObject().EndObject();
+
+                w.Key("clips").BeginObject();
+                foreach (var kv in ctx.clips)
+                    WriteClip(w, kv.Key, kv.Value, ctx);
+                w.EndObject();
+
+                w.Key("stats").BeginObject()
+                    .Key("layers").Value(ctx.layerCount)
+                    .Key("states").Value(ctx.stateCount)
+                    .Key("transitions").Value(ctx.transitionCount)
+                    .Key("clips").Value(ctx.clips.Count)
+                    .Key("curves").Value(ctx.curveCount)
+                    .Key("unsupportedCurves").Value(ctx.unsupportedCurves)
+                    .Key("ignoredBehaviours").Value(ctx.ignoredBehaviours)
+                    .Key("humanoidClips").Value(ctx.humanoidClipCount)
+                    .Key("mirroredStates").Value(ctx.mirroredStates)
+                    .Key("layerControls").Value(ctx.layerControlCount)
+                    .Key("playableControls").Value(ctx.playableControlCount)
+                    .Key("unsupportedTop").BeginArray();
+                foreach (var kv in ctx.unsupportedProps.OrderByDescending(k => k.Value).Take(10))
+                    w.BeginObject().Key("name").Value(kv.Key).Key("count").Value(kv.Value).EndObject();
+                w.EndArray()
+                    .EndObject();
+
+                w.EndObject();
+
+                Directory.CreateDirectory(Path.GetDirectoryName(outputPath) ?? ".");
+                File.WriteAllText(outputPath, w.ToString());
+                var mb = new FileInfo(outputPath).Length / 1048576f;
+
+                Debug.Log($"[AvatarRuntime] 导出完成 layers={ctx.layerCount} states={ctx.stateCount} " +
+                          $"transitions={ctx.transitionCount} clips={ctx.clips.Count} curves={ctx.curveCount} " +
+                          $"humanoidClips={ctx.humanoidClipCount} unsupported={ctx.unsupportedCurves} " +
+                          $"ignoredBehaviours={ctx.ignoredBehaviours} size={mb:0.00}MB -> {outputPath}");
+
+                foreach (var mode in ctx.unknownConditionModes)
+                    Debug.LogWarning($"[AvatarRuntime] 未知过渡条件枚举值: {mode}");
+            }
+            finally
+            {
+                EditorUtility.ClearProgressBar();
+                if (instance != null) UnityEngine.Object.DestroyImmediate(instance);
+            }
+        }
+
+        // ---------- descriptor / 播放层 ----------
+
+        sealed class PlayableLayer
+        {
+            public string id;
+            public AnimatorController controller;
+            public int typeCode;
+        }
+
+        static MonoBehaviour FindDescriptor(GameObject root) =>
+            root.GetComponentsInChildren<MonoBehaviour>(true)
+                .FirstOrDefault(m => m != null && m.GetType().Name == "VRCAvatarDescriptor");
+
+        static List<PlayableLayer> ReadPlayableLayers(MonoBehaviour descriptor)
+        {
+            var result = new List<PlayableLayer>();
+            var so = new SerializedObject(descriptor);
+            var arr = so.FindProperty("baseAnimationLayers");
+            if (arr == null || !arr.isArray)
+            {
+                Debug.LogWarning("[AvatarRuntime] descriptor 上找不到 baseAnimationLayers");
+                return result;
+            }
+
+            for (var i = 0; i < arr.arraySize; i++)
+            {
+                var el = arr.GetArrayElementAtIndex(i);
+                var ctrl = el.FindPropertyRelative("animatorController")?.objectReferenceValue as AnimatorController;
+                if (ctrl == null)
+                {
+                    // 未覆盖的槽位用 VRChat 默认控制器，本工具不导出
+                    continue;
+                }
+
+                var typeCode = el.FindPropertyRelative("type")?.intValue ?? i;
+                result.Add(new PlayableLayer { id = LayerId(typeCode), controller = ctrl, typeCode = typeCode });
+            }
+
+            return result;
+        }
+
+        // 实测 koharu.prefab 的层类型编码：0 Base / 2 Additive / 3 Gesture / 4 Action / 5 FX
+        static string LayerId(int code)
+        {
+            switch (code)
+            {
+                case 0: return "base";
+                case 1: return "base";
+                case 2: return "additive";
+                case 3: return "gesture";
+                case 4: return "action";
+                case 5: return "fx";
+                default: return "layer" + code;
+            }
+        }
+
+        static bool IsAdditive(int code) => code == 1 || code == 2;
+
+        // ---------- 参数 ----------
+
+        struct ParamDef
+        {
+            public string name;
+            public string type;
+            public float defaultValue;
+        }
+
+        static List<ParamDef> ReadParameters(List<PlayableLayer> layers)
+        {
+            var seen = new Dictionary<string, ParamDef>();
+            foreach (var layer in layers)
+            {
+                foreach (var p in layer.controller.parameters)
+                {
+                    if (seen.ContainsKey(p.name)) continue;
+                    seen[p.name] = new ParamDef
+                    {
+                        name = p.name,
+                        type = p.type == AnimatorControllerParameterType.Trigger ? "trigger"
+                            : p.type == AnimatorControllerParameterType.Bool ? "bool"
+                            : p.type == AnimatorControllerParameterType.Int ? "int"
+                            : "float",
+                        defaultValue = p.type == AnimatorControllerParameterType.Bool
+                            ? (p.defaultBool ? 1f : 0f)
+                            : p.type == AnimatorControllerParameterType.Int
+                                ? p.defaultInt
+                                : p.defaultFloat,
+                    };
+                }
+            }
+
+            return seen.Values.OrderBy(p => p.name, StringComparer.Ordinal).ToList();
+        }
+
+        // ---------- 写播放层 ----------
+
+        static void WritePlayable(JsonWriter w, PlayableLayer layer, GraphData graph, ExportContext ctx)
+        {
+            w.BeginObject()
+                .Key("id").Value(layer.id)
+                .Key("name").Value(layer.controller.name)
+                .Key("weight").Value(1f)
+                .Key("blend").Value(IsAdditive(layer.typeCode) ? "additive" : "override")
+                .Key("layers").BeginArray();
+
+            // 没有 state 的层（空 state machine）在运行时等价于不参与混合，直接不导出，
+            // 否则 entry 只能是空串，前端会报成「悬空引用」。
+            foreach (var l in graph.layers)
+                if (l.states.Count > 0) WriteLayer(w, l, ctx);
+
+            w.EndArray().EndObject();
+        }
+
+        static void WriteLayer(JsonWriter w, LayerGraph layer, ExportContext ctx)
+        {
+            ctx.layerCount++;
+
+            w.BeginObject()
+                .Key("index").Value(layer.index)
+                .Key("name").Value(layer.name)
+                .Key("weight").Value(layer.defaultWeight);
+
+            if (layer.mask == null)
+            {
+                w.Key("mask").Null();
+            }
+            else
+            {
+                w.Key("mask").BeginObject().Key("humanoid").BeginArray();
+                foreach (var part in layer.mask.humanoidParts) w.Value(part);
+                w.EndArray().Key("bones").BeginArray();
+                // humanoid 部分在 Unity 里是「按肌肉组」开关，前端拿不到组→骨骼的映射，
+                // 所以在这里展开成具体骨骼路径，运行时只做路径匹配，不做语义猜测。
+                foreach (var path in layer.mask.bonePaths) w.Value(path);
+                w.EndArray().Key("paths").BeginArray();
+                foreach (var path in layer.mask.transformPaths) w.Value(path);
+                w.EndArray().EndObject();
+            }
+
+            var entryId = layer.entryId;
+            if (string.IsNullOrEmpty(entryId) && layer.states.Count > 0) entryId = layer.states[0].id;
+            w.Key("entry").Value(entryId);
+
+            w.Key("states").BeginObject();
+            foreach (var state in layer.states)
+            {
+                ctx.stateCount++;
+                if (state.mirror) ctx.mirroredStates++;
+
+                w.Key(state.id).BeginObject()
+                    .Key("name").Value(state.name)
+                    .Key("machine").Value(state.machine ?? string.Empty)
+                    .Key("speed").Value(state.speed)
+                    .Key("mirror").Value(state.mirror)
+                    .Key("writeDefaults").Value(state.writeDefaults);
+
+                if (state.speedParam != null) w.Key("speedParam").Value(state.speedParam);
+
+                w.Key("motion");
+                if (state.clipKey != null)
+                    w.BeginObject().Key("kind").Value("clip").Key("clip").Value(state.clipKey).EndObject();
+                else if (state.tree != null)
+                    WriteTree(w, state.tree);
+                else
+                    w.Null();
+
+                w.Key("behaviours").BeginArray();
+                foreach (var b in state.behaviours) WriteBehaviour(w, b, ctx);
+                w.EndArray();
+
+                w.Key("transitions").BeginArray();
+            foreach (var t in state.transitions)
+            {
+                ctx.transitionCount++;
+                WriteTransition(w, t);
+            }
+            w.EndArray().EndObject();
+            }
+            w.EndObject();
+
+            w.Key("root").Value(layer.rootMachine ?? string.Empty);
+            w.Key("machines").BeginObject();
+            foreach (var machine in layer.machines)
+            {
+                w.Key(machine.id).BeginObject()
+                    .Key("name").Value(machine.name);
+
+                if (!string.IsNullOrEmpty(machine.parent)) w.Key("parent").Value(machine.parent);
+                if (!string.IsNullOrEmpty(machine.defaultState)) w.Key("default").Value(machine.defaultState);
+
+                w.Key("entries").BeginArray();
+                foreach (var t in machine.entries) WriteTransition(w, t);
+                w.EndArray();
+
+                w.Key("anyState").BeginArray();
+                foreach (var t in machine.anyState) WriteTransition(w, t);
+                w.EndArray();
+
+                w.Key("exits").BeginArray();
+                foreach (var t in machine.exits) WriteTransition(w, t);
+                w.EndArray().EndObject();
+            }
+            w.EndObject().EndObject();
+        }
+
+        static void WriteTransition(JsonWriter w, TransitionRec t)
+        {
+            w.BeginObject()
+                .Key("to").Value(t.to ?? string.Empty)
+                .Key("duration").Value(t.duration)
+                .Key("hasExitTime").Value(t.hasExitTime)
+                .Key("exitTime").Value(t.exitTime);
+
+            if (!string.IsNullOrEmpty(t.toMachine)) w.Key("toMachine").Value(t.toMachine);
+            if (t.exit) w.Key("exit").Value(true);
+
+            w.Key("conditions").BeginArray();
+            foreach (var c in t.conditions)
+            {
+                w.BeginObject()
+                    .Key("param").Value(c.param)
+                    .Key("mode").Value(c.mode)
+                    .Key("threshold").Value(c.threshold)
+                    .EndObject();
+            }
+            w.EndArray().EndObject();
+        }
+
+        static void WriteBehaviour(JsonWriter w, BehaviourRec b, ExportContext ctx)
+        {
+            switch (b.kind)
+            {
+                case "setParams":
+                    w.BeginObject().Key("kind").Value("setParams")
+                        .Key("on").Value("enter")
+                        .Key("params").BeginArray();
+                    foreach (var p in b.paramsList)
+                    {
+                        w.BeginObject()
+                            .Key("name").Value(p.name)
+                            .Key("op").Value(p.op)
+                            .Key("value").Value(p.value);
+                        if (!string.IsNullOrEmpty(p.source)) w.Key("source").Value(p.source);
+                        if (p.op == "random") w.Key("min").Value(p.min).Key("max").Value(p.max);
+                        w.EndObject();
+                    }
+                    w.EndArray().EndObject();
+                    break;
+
+                case "setLayerWeight":
+                    // 控制器内某一层的权重（VRCAnimatorLayerControl）
+                    ctx.layerControlCount++;
+                    w.BeginObject().Key("kind").Value("setLayerWeight")
+                        .Key("on").Value("enter")
+                        .Key("playable").Value(b.playable ?? "FX")
+                        .Key("layer").Value(b.layerIndex)
+                        .Key("weight").Value(b.weight)
+                        .Key("duration").Value(b.duration)
+                        .EndObject();
+                    break;
+
+                case "setPlayableWeight":
+                    // 整个播放层（Base / Additive / Gesture / Action / FX）的权重。
+                    // VRCPlayableLayerControl 只能指向 Action/FX/Gesture/Additive 四层。
+                    ctx.playableControlCount++;
+                    w.BeginObject().Key("kind").Value("setPlayableWeight")
+                        .Key("on").Value("enter")
+                        .Key("playable").Value(b.playable ?? "Action")
+                        .Key("weight").Value(b.weight)
+                        .Key("duration").Value(b.duration)
+                        .EndObject();
+                    break;
+
+                default:
+                    ctx.ignoredBehaviours++;
+                    w.BeginObject().Key("kind").Value("noop").Key("type").Value(b.typeName).EndObject();
+                    break;
+            }
+        }
+
+        static void WriteTree(JsonWriter w, TreeRec tree)
+        {
+            w.BeginObject().Key("kind").Value("tree")
+                .Key("blendType").Value(tree.blendType)
+                .Key("param").Value(tree.param ?? string.Empty);
+
+            if (tree.paramY != null) w.Key("paramY").Value(tree.paramY);
+
+            w.Key("children").BeginArray();
+            foreach (var child in tree.children)
+            {
+                w.BeginObject()
+                    .Key("threshold").Value(child.threshold)
+                    .Key("pos").BeginArray().Value(child.pos.x).Value(child.pos.y).EndArray()
+                    .Key("speed").Value(child.speed)
+                    .Key("motion");
+
+                if (child.clipKey != null)
+                    w.BeginObject().Key("kind").Value("clip").Key("clip").Value(child.clipKey).EndObject();
+                else if (child.tree != null)
+                    WriteTree(w, child.tree);
+                else
+                    w.Null();
+
+                w.EndObject();
+            }
+            w.EndArray().EndObject();
+        }
+
+        static void WriteClip(JsonWriter w, string key, AnimationClip clip, ExportContext ctx)
+        {
+            w.Key(key).BeginObject()
+                .Key("name").Value(clip.name)
+                .Key("duration").Value(clip.length)
+                .Key("loop").Value(AnimationUtility.GetAnimationClipSettings(clip).loopTime)
+                .Key("curves").BeginArray();
+
+            if (ctx.bakedCurves.TryGetValue(key, out var curves))
+                foreach (var curve in curves)
+                    curve.Write(w);
+
+            w.EndArray().EndObject();
+        }
+    }
+
+    // =====================================================================
+    // 状态机图读取
+    // =====================================================================
+
+    public sealed class LayerGraph
+    {
+        public int index;
+        public string name;
+        public float defaultWeight;
+        public MaskRec mask;
+        public string entryId;
+        public string rootMachine;
+        public List<StateRec> states = new List<StateRec>();
+        public List<MachineRec> machines = new List<MachineRec>();
+    }
+
+    /**
+     * 子状态机。Unity 的 layer 本身就是一棵状态机树：机器有自己的入口转移（按参数挑初始 state）、
+     * anyState，以及「从这台机器出发」的转移（GetStateMachineTransitions，父机器上存）。
+     * VRChat 的 Input Converter 就是靠「state 的 exit 转移 → 机器转移 → 目标机器入口转移」
+     * 这条链把手势翻译成参数，拍平成一层 state 列表会把 477 条 exit 转移全丢掉。
+     */
+    public sealed class MachineRec
+    {
+        public string id;
+        public string name;
+        public string parent;
+        public string defaultState;
+        public List<TransitionRec> entries = new List<TransitionRec>();
+        public List<TransitionRec> anyState = new List<TransitionRec>();
+        public List<TransitionRec> exits = new List<TransitionRec>();
+    }
+
+    public sealed class MaskRec
+    {
+        public List<string> humanoidParts = new List<string>();
+        /** humanoidParts 展开后的骨骼路径（AvatarMaskBodyPart → HumanBodyBones） */
+        public List<string> bonePaths = new List<string>();
+        public List<string> transformPaths = new List<string>();
+    }
+
+    public sealed class StateRec
+    {
+        public string id;
+        public string name;
+        /** 所属子状态机 id */
+        public string machine;
+        public float speed;
+        public string speedParam;
+        public bool mirror;
+        public bool writeDefaults;
+        public string clipKey;
+        public TreeRec tree;
+        public List<TransitionRec> transitions = new List<TransitionRec>();
+        public List<BehaviourRec> behaviours = new List<BehaviourRec>();
+    }
+
+    public sealed class TransitionRec
+    {
+        public string to;
+        /** 目标是子状态机时填机器 id；运行时走该机器的入口转移，而不是直接跳到默认 state */
+        public string toMachine;
+        public float duration;
+        public bool hasExitTime;
+        public float exitTime;
+        /** isExit：这条转移是「退出当前子状态机」，目标由机器的 exits 决定 */
+        public bool exit;
+        public bool viaMachine;
+        public List<CondRec> conditions = new List<CondRec>();
+    }
+
+    public struct CondRec
+    {
+        public string param;
+        public string mode;
+        public float threshold;
+    }
+
+    public sealed class BehaviourRec
+    {
+        public string kind;
+        public string typeName;
+        public List<ParamSet> paramsList = new List<ParamSet>();
+        public int layerIndex;
+        /** VRCPlayableLayerControl / VRCAnimatorLayerControl 的 playable 枚举名 */
+        public string playable;
+        public float weight;
+        public float duration;
+    }
+
+    public struct ParamSet
+    {
+        public string name;
+        public string op;
+        public float value;
+        /** op = copy 时的来源参数名 */
+        public string source;
+        /** op = random 时的取值区间 */
+        public float min;
+        public float max;
+    }
+
+    public sealed class TreeRec
+    {
+        /** Simple1D / SimpleDirectional2D / FreeformDirectional2D / FreeformCartesian2D / Direct */
+        public string blendType;
+        public string param;
+        public string paramY;
+        public List<TreeChild> children = new List<TreeChild>();
+    }
+
+    public sealed class TreeChild
+    {
+        public string clipKey;
+        public TreeRec tree;
+        public float threshold;
+        public Vector2 pos;
+        public float speed = 1f;
+    }
+
+    public sealed class GraphData
+    {
+        public List<LayerGraph> layers = new List<LayerGraph>();
+    }
+
+    public static class GraphReader
+    {
+        /**
+         * AvatarMask 的 body part → 骨骼。Unity 的 mask UI 只有这 13 个开关，
+         * 且没有公开 API 反查「哪些骨骼属于该 part」，所以按官方 UI 的分组手工映射。
+         * 未列出的 part（HandIK / FootIK 里的 IK goal）没有对应骨骼，返回空。
+         */
+        static HumanBodyBones[] BonesOf(AvatarMaskBodyPart part)
+        {
+            switch (part)
+            {
+                case AvatarMaskBodyPart.Root:
+                    return new[] { HumanBodyBones.Hips };
+                case AvatarMaskBodyPart.Body:
+                    return new[]
+                    {
+                        HumanBodyBones.Spine, HumanBodyBones.Chest,
+                        HumanBodyBones.UpperChest, HumanBodyBones.Neck,
+                    };
+                case AvatarMaskBodyPart.Head:
+                    return new[]
+                    {
+                        HumanBodyBones.Head, HumanBodyBones.LeftEye,
+                        HumanBodyBones.RightEye, HumanBodyBones.Jaw,
+                    };
+                case AvatarMaskBodyPart.LeftArm:
+                    return new[]
+                    {
+                        HumanBodyBones.LeftShoulder, HumanBodyBones.LeftUpperArm,
+                        HumanBodyBones.LeftLowerArm, HumanBodyBones.LeftHand,
+                    };
+                case AvatarMaskBodyPart.RightArm:
+                    return new[]
+                    {
+                        HumanBodyBones.RightShoulder, HumanBodyBones.RightUpperArm,
+                        HumanBodyBones.RightLowerArm, HumanBodyBones.RightHand,
+                    };
+                case AvatarMaskBodyPart.LeftLeg:
+                    return new[] { HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg };
+                case AvatarMaskBodyPart.RightLeg:
+                    return new[] { HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg };
+                case AvatarMaskBodyPart.LeftFingers:
+                    return new[]
+                    {
+                        HumanBodyBones.LeftThumbProximal, HumanBodyBones.LeftThumbIntermediate,
+                        HumanBodyBones.LeftThumbDistal,
+                        HumanBodyBones.LeftIndexProximal, HumanBodyBones.LeftIndexIntermediate,
+                        HumanBodyBones.LeftIndexDistal,
+                        HumanBodyBones.LeftMiddleProximal, HumanBodyBones.LeftMiddleIntermediate,
+                        HumanBodyBones.LeftMiddleDistal,
+                        HumanBodyBones.LeftRingProximal, HumanBodyBones.LeftRingIntermediate,
+                        HumanBodyBones.LeftRingDistal,
+                        HumanBodyBones.LeftLittleProximal, HumanBodyBones.LeftLittleIntermediate,
+                        HumanBodyBones.LeftLittleDistal,
+                    };
+                case AvatarMaskBodyPart.RightFingers:
+                    return new[]
+                    {
+                        HumanBodyBones.RightThumbProximal, HumanBodyBones.RightThumbIntermediate,
+                        HumanBodyBones.RightThumbDistal,
+                        HumanBodyBones.RightIndexProximal, HumanBodyBones.RightIndexIntermediate,
+                        HumanBodyBones.RightIndexDistal,
+                        HumanBodyBones.RightMiddleProximal, HumanBodyBones.RightMiddleIntermediate,
+                        HumanBodyBones.RightMiddleDistal,
+                        HumanBodyBones.RightRingProximal, HumanBodyBones.RightRingIntermediate,
+                        HumanBodyBones.RightRingDistal,
+                        HumanBodyBones.RightLittleProximal, HumanBodyBones.RightLittleIntermediate,
+                        HumanBodyBones.RightLittleDistal,
+                    };
+                case AvatarMaskBodyPart.LeftFootIK:
+                    return new[] { HumanBodyBones.LeftFoot, HumanBodyBones.LeftToes };
+                case AvatarMaskBodyPart.RightFootIK:
+                    return new[] { HumanBodyBones.RightFoot, HumanBodyBones.RightToes };
+                default:
+                    return new HumanBodyBones[0];
+            }
+        }
+
+        public static GraphData Read(AnimatorController controller, ExportContext ctx)
+        {
+            var data = new GraphData();
+            var layers = controller.layers;
+
+            for (var i = 0; i < layers.Length; i++)
+            {
+                var layer = layers[i];
+                var graph = new LayerGraph
+                {
+                    index = i,
+                    name = layer.name,
+                    defaultWeight = layer.defaultWeight,
+                };
+
+                if (layer.avatarMask != null)
+                {
+                    graph.mask = new MaskRec();
+                    for (var p = 0; p < (int)AvatarMaskBodyPart.LastBodyPart; p++)
+                    {
+                        if (layer.avatarMask.GetHumanoidBodyPartActive((AvatarMaskBodyPart)p))
+                            graph.mask.humanoidParts.Add(((AvatarMaskBodyPart)p).ToString());
+                    }
+
+                    // humanoid 部分 → 骨骼路径。运行时靠这张表判断「这条骨骼曲线该不该写」，
+                    // 不用在前端复刻 Unity 的 body part 语义。
+                    var seenBones = new HashSet<string>();
+                    foreach (var part in graph.mask.humanoidParts)
+                    {
+                        AvatarMaskBodyPart parsed;
+                        if (!Enum.TryParse(part, out parsed)) continue;
+                        foreach (var bone in BonesOf(parsed))
+                        {
+                            var t = ctx.animator != null ? ctx.animator.GetBoneTransform(bone) : null;
+                            if (t == null) continue;
+                            var path = AnimationUtility.CalculateTransformPath(t, ctx.root);
+                            if (string.IsNullOrEmpty(path)) continue;
+                            if (seenBones.Add(path)) graph.mask.bonePaths.Add(path);
+                        }
+                    }
+
+                    for (var t = 0; t < layer.avatarMask.transformCount; t++)
+                    {
+                        if (layer.avatarMask.GetTransformActive(t))
+                            graph.mask.transformPaths.Add(layer.avatarMask.GetTransformPath(t));
+                    }
+                }
+
+                var ids = new Dictionary<AnimatorState, string>();
+                var used = new HashSet<string>();
+                var machinePairs = new List<KeyValuePair<AnimatorStateMachine, MachineRec>>();
+                var rootRec = new MachineRec { id = layer.name, name = layer.name, parent = null };
+                graph.machines.Add(rootRec);
+                machinePairs.Add(new KeyValuePair<AnimatorStateMachine, MachineRec>(layer.stateMachine, rootRec));
+
+                CollectStates(layer.stateMachine, layer.name, rootRec, ids, used, machinePairs, graph, ctx);
+
+                graph.rootMachine = rootRec.id;
+                rootRec.defaultState = DefaultStateId(layer.stateMachine, ids);
+                graph.entryId = rootRec.defaultState;
+
+                var byId = new Dictionary<string, StateRec>();
+                foreach (var s in graph.states) byId[s.id] = s;
+
+                var parentOf = new Dictionary<string, KeyValuePair<AnimatorStateMachine, MachineRec>>();
+                foreach (var pair in machinePairs) parentOf[pair.Value.id] = pair;
+
+                foreach (var pair in machinePairs)
+                {
+                    var machine = pair.Key;
+                    var rec = pair.Value;
+
+                    foreach (var cs in machine.states)
+                    {
+                        if (!ids.TryGetValue(cs.state, out var stateId)) continue;
+                        if (!byId.TryGetValue(stateId, out var stateRec)) continue;
+                        foreach (var t in cs.state.transitions)
+                        {
+                            var tr = ToTransition(t, ids, machinePairs, ctx);
+                            if (tr != null) stateRec.transitions.Add(tr);
+                        }
+                    }
+
+                    foreach (var t in machine.entryTransitions)
+                    {
+                        var tr = ToTransition(t, ids, machinePairs, ctx);
+                        if (tr != null) rec.entries.Add(tr);
+                    }
+
+                    foreach (var t in machine.anyStateTransitions)
+                    {
+                        var tr = ToTransition(t, ids, machinePairs, ctx);
+                        if (tr != null) rec.anyState.Add(tr);
+                    }
+
+                    // 从这台机器出发的转移存在父机器上
+                    if (rec.parent != null && parentOf.TryGetValue(rec.parent, out var parentPair))
+                    {
+                        foreach (var t in parentPair.Key.GetStateMachineTransitions(machine))
+                        {
+                            var tr = ToTransition(t, ids, machinePairs, ctx);
+                            if (tr != null)
+                            {
+                                tr.viaMachine = false;
+                                rec.exits.Add(tr);
+                            }
+                        }
+                    }
+
+                    ctx.transitionCount += rec.entries.Count + rec.anyState.Count + rec.exits.Count;
+                }
+
+                data.layers.Add(graph);
+            }
+
+            return data;
+        }
+
+        static void CollectStates(AnimatorStateMachine machine, string prefix, MachineRec machineRec,
+            Dictionary<AnimatorState, string> ids, HashSet<string> used,
+            List<KeyValuePair<AnimatorStateMachine, MachineRec>> machinePairs, LayerGraph graph,
+            ExportContext ctx)
+        {
+            foreach (var cs in machine.states)
+            {
+                var baseId = prefix + "/" + cs.state.name;
+                var unique = baseId;
+                var n = 2;
+                while (!used.Add(unique)) unique = baseId + "#" + n++;
+
+                ids[cs.state] = unique;
+                graph.states.Add(new StateRec
+                {
+                    id = unique,
+                    name = cs.state.name,
+                    machine = machineRec.id,
+                    speed = cs.state.speed,
+                    speedParam = cs.state.speedParameterActive ? cs.state.speedParameter : null,
+                    mirror = cs.state.mirror,
+                    writeDefaults = cs.state.writeDefaultValues,
+                    clipKey = GraphReader.MotionToClipKey(cs.state.motion, ctx),
+                    tree = GraphReader.MotionToTree(cs.state.motion, ctx),
+                    transitions = new List<TransitionRec>(),
+                    behaviours = ReadBehaviours(cs.state, graph),
+                });
+            }
+
+            foreach (var cm in machine.stateMachines)
+            {
+                var childBase = machineRec.id + "/" + cm.stateMachine.name;
+                var childId = childBase;
+                var dup = 2;
+                while (machinePairs.Exists(p => p.Value.id == childId)) childId = childBase + "#" + dup++;
+
+                var childRec = new MachineRec
+                {
+                    id = childId,
+                    name = cm.stateMachine.name,
+                    parent = machineRec.id,
+                };
+                graph.machines.Add(childRec);
+                machinePairs.Add(new KeyValuePair<AnimatorStateMachine, MachineRec>(cm.stateMachine, childRec));
+
+                CollectStates(cm.stateMachine, prefix + "/" + cm.stateMachine.name, childRec, ids, used,
+                    machinePairs, graph, ctx);
+                childRec.defaultState = DefaultStateId(cm.stateMachine, ids);
+            }
+        }
+
+        static string DefaultStateId(AnimatorStateMachine machine, Dictionary<AnimatorState, string> ids)
+        {
+            if (machine.defaultState != null && ids.TryGetValue(machine.defaultState, out var id)) return id;
+            if (machine.states.Length > 0 && ids.TryGetValue(machine.states[0].state, out var first)) return first;
+            foreach (var cm in machine.stateMachines)
+            {
+                var nested = DefaultStateId(cm.stateMachine, ids);
+                if (!string.IsNullOrEmpty(nested)) return nested;
+            }
+
+            return string.Empty;
+        }
+
+        /**
+         * 状态转移是 AnimatorStateTransition，入口 / 机器转移是 AnimatorTransition，
+         * 两者共同基类是 AnimatorTransitionBase（没有继承关系，不能只写其中一个）。
+         */
+        static TransitionRec ToTransition(AnimatorTransitionBase t, Dictionary<AnimatorState, string> ids,
+            List<KeyValuePair<AnimatorStateMachine, MachineRec>> machinePairs, ExportContext ctx)
+        {
+            if (t.mute) return null;
+
+            var state = t as AnimatorStateTransition;
+            var rec = new TransitionRec
+            {
+                duration = state != null ? state.duration : 0f,
+                hasExitTime = state != null && state.hasExitTime,
+                exitTime = state != null ? state.exitTime : 0f,
+                exit = state != null && state.isExit,
+            };
+
+            if (!rec.exit && !FillTarget(rec, t, ids, machinePairs)) return null;
+
+            FillConditions(rec, t, ctx);
+            return rec;
+        }
+
+        static bool FillTarget(TransitionRec rec, AnimatorTransitionBase t, Dictionary<AnimatorState, string> ids,
+            List<KeyValuePair<AnimatorStateMachine, MachineRec>> machinePairs)
+        {
+            if (t.destinationState != null)
+            {
+                string to;
+                if (ids.TryGetValue(t.destinationState, out to)) rec.to = to;
+            }
+            else if (t.destinationStateMachine != null)
+            {
+                var pair = machinePairs.Find(p => p.Key == t.destinationStateMachine);
+                if (pair.Value != null)
+                {
+                    rec.toMachine = pair.Value.id;
+                    rec.viaMachine = true;
+                    rec.to = pair.Value.defaultState;
+                }
+            }
+
+            return !string.IsNullOrEmpty(rec.to) || !string.IsNullOrEmpty(rec.toMachine);
+        }
+
+        static void FillConditions(TransitionRec rec, AnimatorTransitionBase t, ExportContext ctx)
+        {
+            foreach (var c in t.conditions)
+            {
+                rec.conditions.Add(new CondRec
+                {
+                    param = c.parameter,
+                    mode = ConditionMode(c.mode, ctx),
+                    threshold = c.threshold,
+                });
+            }
+        }
+
+        static string ConditionMode(AnimatorConditionMode mode, ExportContext ctx)
+        {
+            switch (mode)
+            {
+                case AnimatorConditionMode.If: return "if";
+                case AnimatorConditionMode.IfNot: return "ifNot";
+                case AnimatorConditionMode.Greater: return "greater";
+                case AnimatorConditionMode.Less: return "less";
+                case AnimatorConditionMode.Equals: return "equals";
+                case AnimatorConditionMode.NotEqual: return "notEqual";
+                default:
+                    ctx.unknownConditionModes.Add(((int)mode).ToString());
+                    return ((int)mode).ToString(CultureInfo.InvariantCulture);
+            }
+        }
+
+        static List<BehaviourRec> ReadBehaviours(AnimatorState state, LayerGraph graph)
+        {
+            var list = new List<BehaviourRec>();
+            foreach (var behaviour in state.behaviours)
+            {
+                if (behaviour == null) continue;
+                var name = behaviour.GetType().Name;
+                var so = new SerializedObject(behaviour);
+
+                if (name == "VRCAvatarParameterDriver")
+                {
+                    var rec = new BehaviourRec { kind = "setParams", typeName = name };
+                    var arr = so.FindProperty("parameters");
+                    if (arr != null && arr.isArray)
+                    {
+                        for (var i = 0; i < arr.arraySize; i++)
+                        {
+                            var el = arr.GetArrayElementAtIndex(i);
+                            var elType = el.FindPropertyRelative("type")?.intValue ?? 0;
+                            var op = DriverOp(elType);
+                            rec.paramsList.Add(new ParamSet
+                            {
+                                name = el.FindPropertyRelative("name")?.stringValue ?? string.Empty,
+                                op = op,
+                                value = el.FindPropertyRelative("value")?.floatValue ?? 0f,
+                                // 字段名是 source（反射 VRC_AvatarParameterDriver.Parameter 得到），不是 sourceParam
+                                source = op == "copy" ? el.FindPropertyRelative("source")?.stringValue : null,
+                                min = el.FindPropertyRelative("valueMin")?.floatValue ?? 0f,
+                                max = el.FindPropertyRelative("valueMax")?.floatValue ?? 0f,
+                            });
+                        }
+                    }
+
+                    list.Add(rec);
+                }
+                else if (name == "VRCPlayableLayerControl")
+                {
+                    // 注意：这个组件改的是「整个播放层」的权重，不是层索引。
+                    // 它的 `layer` 是 BlendableLayer 枚举（Action=0/FX=1/Gesture=2/Additive=3）。
+                    list.Add(new BehaviourRec
+                    {
+                        kind = "setPlayableWeight",
+                        typeName = name,
+                        playable = PlayableName(so.FindProperty("layer")?.intValue ?? 0),
+                        weight = so.FindProperty("goalWeight")?.floatValue ?? 0f,
+                        duration = so.FindProperty("blendDuration")?.floatValue ?? 0f,
+                    });
+                }
+                else if (name == "VRCAnimatorLayerControl")
+                {
+                    list.Add(new BehaviourRec
+                    {
+                        kind = "setLayerWeight",
+                        typeName = name,
+                        playable = PlayableName(so.FindProperty("playable")?.intValue ?? 1),
+                        layerIndex = so.FindProperty("layer")?.intValue ?? 0,
+                        weight = so.FindProperty("goalWeight")?.floatValue ?? 0f,
+                        duration = so.FindProperty("blendDuration")?.floatValue ?? 0f,
+                    });
+                }
+                else
+                {
+                    list.Add(new BehaviourRec { kind = "noop", typeName = name });
+                }
+            }
+
+            return list;
+        }
+
+        // VRC_PlayableLayerControl.BlendableLayer 的顺序（实测 SDK 3.9）：
+        // Action=0 / FX=1 / Gesture=2 / Additive=3
+        static string PlayableName(int value)
+        {
+            switch (value)
+            {
+                case 0: return "Action";
+                case 1: return "FX";
+                case 2: return "Gesture";
+                case 3: return "Additive";
+                default: return "FX";
+            }
+        }
+
+        static string DriverOp(int type)
+        {
+            switch (type)
+            {
+                case 0: return "set";
+                case 1: return "add";
+                case 2: return "random";
+                case 3: return "copy";
+                default: return "set";
+            }
+        }
+
+        public static string MotionToClipKey(Motion motion, ExportContext ctx)
+        {
+            var clip = motion as AnimationClip;
+            return clip == null ? null : ctx.RegisterClip(clip);
+        }
+
+        public static TreeRec MotionToTree(Motion motion, ExportContext ctx)
+        {
+            var tree = motion as BlendTree;
+            if (tree == null) return null;
+
+            var is1D = tree.blendType == BlendTreeType.Simple1D;
+            var rec = new TreeRec
+            {
+                blendType = tree.blendType.ToString(),
+                param = tree.blendParameter,
+                paramY = is1D ? null : tree.blendParameterY,
+            };
+
+            foreach (var child in tree.children)
+            {
+                rec.children.Add(new TreeChild
+                {
+                    clipKey = MotionToClipKey(child.motion, ctx),
+                    tree = MotionToTree(child.motion, ctx),
+                    threshold = child.threshold,
+                    pos = child.position,
+                    speed = child.timeScale,
+                });
+            }
+
+            return rec;
+        }
+    }
+
+    // =====================================================================
+    // 导出上下文：clip 注册、曲线烘焙、humanoid 采样
+    // =====================================================================
+
+    public sealed class ExportContext
+    {
+        public Transform root;
+        public Animator animator;
+        public HumanPoseHandler humanPose;
+        public HumanPose pose;
+        public readonly Dictionary<string, AnimationClip> clips = new Dictionary<string, AnimationClip>();
+        public readonly Dictionary<string, List<CurveRec>> bakedCurves =
+            new Dictionary<string, List<CurveRec>>();
+        public readonly Dictionary<string, bool> activeDefaults = new Dictionary<string, bool>();
+        public readonly HashSet<string> activePaths = new HashSet<string>();
+        public readonly HashSet<string> unknownConditionModes = new HashSet<string>();
+        public readonly Dictionary<string, int> unsupportedProps = new Dictionary<string, int>();
+
+        public int layerCount;
+        public int stateCount;
+        public int transitionCount;
+        public int curveCount;
+        public int unsupportedCurves;
+        public int ignoredBehaviours;
+        public int humanoidClipCount;
+        public int mirroredStates;
+        public int layerControlCount;
+        public int playableControlCount;
+
+        readonly Dictionary<AnimationClip, string> clipKeys = new Dictionary<AnimationClip, string>();
+
+        static void ctxCount(Dictionary<string, int> map, string key)
+        {
+            if (string.IsNullOrEmpty(key)) key = "(empty)";
+            map.TryGetValue(key, out var n);
+            map[key] = n + 1;
+        }
+
+        public string RegisterClip(AnimationClip clip)
+        {
+            if (clip == null) return null;
+            if (clipKeys.TryGetValue(clip, out var existing)) return existing;
+
+            var baseKey = "c_" + clip.name;
+            var key = baseKey;
+            var n = 2;
+            while (clips.ContainsKey(key)) key = baseKey + "#" + n++;
+
+            clipKeys[clip] = key;
+            clips[key] = clip;
+            return key;
+        }
+
+        public void Bake(AnimationClip clip, string key)
+        {
+            var list = new List<CurveRec>();
+            var groups = new Dictionary<string, CurveGroup>();
+
+            foreach (var binding in AnimationUtility.GetCurveBindings(clip))
+            {
+                var curve = AnimationUtility.GetEditorCurve(clip, binding);
+                if (curve == null || curve.length == 0) continue;
+
+                // humanoid 肌肉曲线（classID 95）：整体走 HumanPoseHandler 采样
+                if (binding.type == typeof(Animator))
+                {
+                    HumanoidBaker.Collect(clip, binding.propertyName, curve, this);
+                    continue;
+                }
+
+                var prop = binding.propertyName;
+                if (prop == "m_IsActive")
+                {
+                    activePaths.Add(binding.path);
+                    list.Add(CurveRec.Scalar(binding.path, "active", curve, true));
+                    continue;
+                }
+
+                if (prop.StartsWith("blendShape.", StringComparison.Ordinal))
+                {
+                    list.Add(CurveRec.Scalar(binding.path, "morph", curve, false,
+                        prop.Substring("blendShape.".Length), 0.01f));
+                    continue;
+                }
+
+                if (prop.StartsWith("material.", StringComparison.Ordinal) ||
+                    prop.StartsWith("materials.", StringComparison.Ordinal))
+                {
+                    MaterialChannel(binding.path, prop, curve, groups);
+                    continue;
+                }
+
+                if (!TransformChannel(binding.path, prop, curve, groups))
+                {
+                    unsupportedCurves++;
+                    ctxCount(unsupportedProps, prop);
+                }
+            }
+
+            foreach (var group in groups.Values)
+            {
+                var rec = group.Build();
+                if (rec != null) list.Add(rec);
+            }
+
+            HumanoidBaker.Flush(this, clip, key, list);
+
+            curveCount += list.Count;
+            bakedCurves[key] = list;
+        }
+
+        static void MaterialChannel(string path, string prop, AnimationCurve curve,
+            Dictionary<string, CurveGroup> groups)
+        {
+            var body = prop;
+            var prefixEnd = body.IndexOf('.');
+            if (prefixEnd < 0) return;
+            body = body.Substring(prefixEnd + 1);
+
+            var dot = body.LastIndexOf('.');
+            var component = string.Empty;
+            if (dot > 0 && body.Length - dot == 2)
+            {
+                component = body.Substring(dot + 1);
+                body = body.Substring(0, dot);
+            }
+
+            var key = "mat|" + path + "|" + body;
+            if (!groups.TryGetValue(key, out var group))
+                groups[key] = group = new CurveGroup(path, "mat", body);
+            group.Add(component, curve);
+        }
+
+        static bool TransformChannel(string path, string prop, AnimationCurve curve,
+            Dictionary<string, CurveGroup> groups)
+        {
+            string channel;
+            string component;
+
+            if (prop.StartsWith("m_LocalPosition.", StringComparison.Ordinal))
+            {
+                channel = "pos";
+                component = prop.Substring("m_LocalPosition.".Length);
+            }
+            else if (prop.StartsWith("m_LocalRotation.", StringComparison.Ordinal))
+            {
+                channel = "rot";
+                component = prop.Substring("m_LocalRotation.".Length);
+            }
+            else if (prop.StartsWith("m_LocalScale.", StringComparison.Ordinal))
+            {
+                channel = "scale";
+                component = prop.Substring("m_LocalScale.".Length);
+            }
+            else if (prop.IndexOf("EulerAngles", StringComparison.Ordinal) >= 0)
+            {
+                channel = "euler";
+                component = prop.Substring(prop.LastIndexOf('.') + 1);
+            }
+            else
+            {
+                return false;
+            }
+
+            var key = channel + "|" + path;
+            if (!groups.TryGetValue(key, out var group))
+                groups[key] = group = new CurveGroup(path, channel, null);
+            group.Add(component, curve);
+            return true;
+        }
+    }
+
+    // 同一条通道的多个分量（x/y/z/w），合并成一条曲线记录
+    public sealed class CurveGroup
+    {
+        readonly string path;
+        readonly string channel;
+        readonly string target;
+        readonly Dictionary<string, AnimationCurve> components = new Dictionary<string, AnimationCurve>();
+
+        public CurveGroup(string path, string channel, string target)
+        {
+            this.path = path;
+            this.channel = channel;
+            this.target = target;
+        }
+
+        public void Add(string component, AnimationCurve curve)
+        {
+            components[component ?? string.Empty] = curve;
+        }
+
+        public CurveRec Build()
+        {
+            // 材质标量属性（如 _Cutoff）没有 .r 后缀，按一个分量处理
+            var scalarChannel = channel == "mat" && components.ContainsKey(string.Empty);
+            var order = scalarChannel ? new List<string> { string.Empty } : ChannelOrder(channel);
+
+            var curves = new List<AnimationCurve>();
+            foreach (var c in order)
+            {
+                if (components.TryGetValue(c, out var curve) && curve.length > 0) curves.Add(curve);
+                else curves.Add(Constant(c == "w" ? 1f : 0f));
+            }
+
+            var times = UnionTimes(curves);
+            if (times.Length == 0) return null;
+
+            return CurveRec.Vector(path, channel, target, order.Count, curves, times);
+        }
+
+        static AnimationCurve Constant(float value)
+        {
+            var c = new AnimationCurve();
+            c.AddKey(0f, value);
+            c.AddKey(1f, value);
+            return c;
+        }
+
+        static List<string> ChannelOrder(string channel)
+        {
+            switch (channel)
+            {
+                case "rot": return new List<string> { "x", "y", "z", "w" };
+                case "pos":
+                case "scale":
+                case "euler": return new List<string> { "x", "y", "z" };
+                case "mat": return new List<string> { "r", "g", "b", "a" };
+                default: return new List<string> { string.Empty };
+            }
+        }
+
+        static float[] UnionTimes(List<AnimationCurve> curves)
+        {
+            var all = new List<float>();
+            foreach (var curve in curves)
+                foreach (var k in curve.keys) all.Add(k.time);
+            all.Sort();
+
+            var result = new List<float>();
+            foreach (var t in all)
+                if (result.Count == 0 || t - result[result.Count - 1] > 1e-4f)
+                    result.Add(t);
+            return result.ToArray();
+        }
+    }
+
+    // =====================================================================
+    // humanoid 肌肉曲线 → 骨骼局部旋转
+    // =====================================================================
+
+    public static class HumanoidBaker
+    {
+        sealed class ClipMuscles
+        {
+            public readonly Dictionary<int, AnimationCurve> muscles = new Dictionary<int, AnimationCurve>();
+            public readonly Dictionary<string, AnimationCurve> rootT = new Dictionary<string, AnimationCurve>();
+            public readonly Dictionary<string, AnimationCurve> rootQ = new Dictionary<string, AnimationCurve>();
+            public readonly HashSet<string> ikTargets = new HashSet<string>();
+
+            public bool Any => muscles.Count > 0 || rootT.Count > 0 || rootQ.Count > 0;
+        }
+
+        static readonly Dictionary<AnimationClip, ClipMuscles> cache =
+            new Dictionary<AnimationClip, ClipMuscles>();
+
+        // clip 里写的肌肉名是 "RightHand.Thumb.1 Stretched"，HumanTrait 里是 "Right Thumb 1 Stretched"，
+        // 两套命名都要能吃，统一归一化后建索引。
+        static Dictionary<string, int> muscleIndex;
+
+        static void EnsureIndex()
+        {
+            if (muscleIndex != null) return;
+            muscleIndex = new Dictionary<string, int>();
+            for (var i = 0; i < HumanTrait.MuscleCount; i++)
+                muscleIndex[Normalize(HumanTrait.MuscleName[i])] = i;
+        }
+
+        static string Normalize(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return string.Empty;
+            var s = name.Replace("LeftHand.", "Left ").Replace("RightHand.", "Right ");
+            var sb = new StringBuilder(s.Length);
+            foreach (var c in s.ToLowerInvariant())
+                if (char.IsLetterOrDigit(c)) sb.Append(c);
+            return sb.ToString();
+        }
+
+        public static void Reset()
+        {
+            cache.Clear();
+            muscleIndex = null;
+        }
+
+        static bool IsIkTarget(string name)
+        {
+            if (name.Length < 7) return false;
+            var side = name.StartsWith("Left", StringComparison.Ordinal) ||
+                       name.StartsWith("Right", StringComparison.Ordinal);
+            if (!side) return false;
+            var rest = name.Substring(5);
+            return rest.StartsWith("FootT.", StringComparison.Ordinal) ||
+                   rest.StartsWith("FootQ.", StringComparison.Ordinal) ||
+                   rest.StartsWith("HandT.", StringComparison.Ordinal) ||
+                   rest.StartsWith("HandQ.", StringComparison.Ordinal);
+        }
+
+        static ClipMuscles Get(AnimationClip clip)
+        {
+            if (!cache.TryGetValue(clip, out var entry))
+                cache[clip] = entry = new ClipMuscles();
+            return entry;
+        }
+
+        public static void Collect(AnimationClip clip, string muscleName, AnimationCurve curve,
+            ExportContext ctx)
+        {
+            var entry = Get(clip);
+
+            if (muscleName.StartsWith("RootT.", StringComparison.Ordinal))
+            {
+                entry.rootT[muscleName.Substring(6)] = curve;
+                return;
+            }
+
+            if (muscleName.StartsWith("RootQ.", StringComparison.Ordinal))
+            {
+                entry.rootQ[muscleName.Substring(6)] = curve;
+                return;
+            }
+
+            // 手脚 IK 目标，浏览器端不跑 IK，单独计数
+            if (IsIkTarget(muscleName))
+            {
+                entry.ikTargets.Add(muscleName);
+                return;
+            }
+
+            EnsureIndex();
+            if (!muscleIndex.TryGetValue(Normalize(muscleName), out var index))
+            {
+                ctx.unsupportedCurves++;
+                if (!ctx.unsupportedProps.ContainsKey(muscleName)) ctx.unsupportedProps[muscleName] = 0;
+                ctx.unsupportedProps[muscleName]++;
+                return;
+            }
+
+            entry.muscles[index] = curve;
+        }
+
+        public static void Flush(ExportContext ctx, AnimationClip clip, string clipKey, List<CurveRec> into)
+        {
+            if (!cache.TryGetValue(clip, out var entry) || !entry.Any) return;
+
+            var times = new List<float>();
+            foreach (var c in entry.muscles.Values) foreach (var k in c.keys) times.Add(k.time);
+            foreach (var c in entry.rootT.Values) foreach (var k in c.keys) times.Add(k.time);
+            foreach (var c in entry.rootQ.Values) foreach (var k in c.keys) times.Add(k.time);
+            times.Sort();
+
+            var sampled = new List<float>();
+            foreach (var t in times)
+                if (sampled.Count == 0 || t - sampled[sampled.Count - 1] > 1e-4f)
+                    sampled.Add(t);
+            if (sampled.Count == 0) { cache.Remove(clip); return; }
+
+            ctx.humanoidClipCount++;
+
+            var animator = ctx.root.GetComponent<Animator>();
+            var bones = new List<Transform>();
+            foreach (HumanBodyBones bone in Enum.GetValues(typeof(HumanBodyBones)))
+            {
+                if (bone == HumanBodyBones.LastBone) continue;
+                var t = animator != null ? animator.GetBoneTransform(bone) : null;
+                if (t != null && !bones.Contains(t)) bones.Add(t);
+            }
+
+            var hips = animator != null ? animator.GetBoneTransform(HumanBodyBones.Hips) : null;
+
+            // rest 基准：所有肌肉归零后的姿势，用来判断某根骨骼这一段有没有真的动
+            var restPose = new HumanPose { muscles = new float[HumanTrait.MuscleCount] };
+            ctx.humanPose.GetHumanPose(ref restPose);
+
+            var rest = new Dictionary<Transform, Quaternion>();
+            foreach (var bone in bones) rest[bone] = bone.localRotation;
+            var restHips = hips != null ? hips.localPosition : Vector3.zero;
+
+            var rotations = new Dictionary<Transform, List<Quaternion>>();
+            var hipsPositions = new List<Vector3>();
+            foreach (var bone in bones) rotations[bone] = new List<Quaternion>();
+
+            var pose = ctx.pose;
+            foreach (var t in sampled)
+            {
+                for (var i = 0; i < pose.muscles.Length; i++) pose.muscles[i] = 0f;
+                foreach (var kv in entry.muscles) pose.muscles[kv.Key] = kv.Value.Evaluate(t);
+
+                pose.bodyPosition = entry.rootT.Count > 0
+                    ? new Vector3(Eval(entry.rootT, "x", t), Eval(entry.rootT, "y", t), Eval(entry.rootT, "z", t))
+                    : restPose.bodyPosition;
+                pose.bodyRotation = entry.rootQ.Count > 0
+                    ? new Quaternion(Eval(entry.rootQ, "x", t), Eval(entry.rootQ, "y", t),
+                        Eval(entry.rootQ, "z", t), Eval(entry.rootQ, "w", t))
+                    : restPose.bodyRotation;
+
+                ctx.humanPose.SetHumanPose(ref pose);
+
+                foreach (var bone in bones) rotations[bone].Add(bone.localRotation);
+                if (hips != null) hipsPositions.Add(hips.localPosition);
+            }
+
+            foreach (var kv in rotations)
+            {
+                if (kv.Value.Count == 0) continue;
+
+                var moved = Quaternion.Angle(rest[kv.Key], kv.Value[0]) > 0.01f;
+                for (var i = 1; i < kv.Value.Count && !moved; i++)
+                    if (Quaternion.Angle(kv.Value[0], kv.Value[i]) > 0.01f) moved = true;
+                if (!moved) continue;
+
+                var values = new float[sampled.Count * 4];
+                for (var i = 0; i < sampled.Count; i++)
+                {
+                    var q = kv.Value[i];
+                    values[i * 4] = q.x;
+                    values[i * 4 + 1] = q.y;
+                    values[i * 4 + 2] = q.z;
+                    values[i * 4 + 3] = q.w;
+                }
+
+                var path = AnimationUtility.CalculateTransformPath(kv.Key, ctx.root);
+                into.Add(CurveRec.Raw(path, "rot", null, "linear", sampled.ToArray(), values, 4));
+            }
+
+            if (hips != null && hipsPositions.Count > 0)
+            {
+                var moved = Vector3.Distance(restHips, hipsPositions[0]) > 1e-4f;
+                for (var i = 1; i < hipsPositions.Count && !moved; i++)
+                    if (Vector3.Distance(hipsPositions[0], hipsPositions[i]) > 1e-4f) moved = true;
+
+                if (moved)
+                {
+                    var values = new float[sampled.Count * 3];
+                    for (var i = 0; i < sampled.Count; i++)
+                    {
+                        values[i * 3] = hipsPositions[i].x;
+                        values[i * 3 + 1] = hipsPositions[i].y;
+                        values[i * 3 + 2] = hipsPositions[i].z;
+                    }
+
+                    var path = AnimationUtility.CalculateTransformPath(hips, ctx.root);
+                    into.Add(CurveRec.Raw(path, "pos", null, "linear", sampled.ToArray(), values, 3));
+                }
+            }
+
+            cache.Remove(clip);
+        }
+
+        static float Eval(Dictionary<string, AnimationCurve> curves, string key, float t) =>
+            curves.TryGetValue(key, out var c) ? c.Evaluate(t) : 0f;
+    }
+
+    // =====================================================================
+    // 曲线记录
+    // =====================================================================
+
+    public sealed class CurveRec
+    {
+        public string path;
+        public string channel;
+        public string target;
+        public string mode;
+        public float[] times;
+        public float[] values;
+        public float[] inTangents;
+        public float[] outTangents;
+
+        public static CurveRec Scalar(string path, string channel, AnimationCurve curve, bool step,
+            string target = null, float scale = 1f)
+        {
+            var keys = curve.keys;
+            var allSame = true;
+            for (var i = 1; i < keys.Length; i++)
+                if (Mathf.Abs(keys[i].value - keys[0].value) > 1e-6f) { allSame = false; break; }
+
+            var times = new List<float>();
+            var values = new List<float>();
+
+            if (allSame)
+            {
+                times.Add(keys[0].time);
+                values.Add(keys[0].value * scale);
+            }
+            else
+            {
+                foreach (var k in keys)
+                {
+                    times.Add(k.time);
+                    values.Add(k.value * scale);
+                }
+            }
+
+            return Raw(path, channel, target, step ? "step" : "linear",
+                times.ToArray(), values.ToArray(), 1);
+        }
+
+        public static CurveRec Vector(string path, string channel, string target, int arity,
+            List<AnimationCurve> curves, float[] times)
+        {
+            var values = new float[times.Length * arity];
+            var inT = new float[times.Length * arity];
+            var outT = new float[times.Length * arity];
+            var cubic = false;
+
+            for (var i = 0; i < times.Length; i++)
+            {
+                for (var c = 0; c < arity; c++)
+                {
+                    var curve = curves[c];
+                    var idx = i * arity + c;
+                    values[idx] = curve.Evaluate(times[i]);
+
+                    var slope = SlopeAt(curve, times[i]);
+                    inT[idx] = slope;
+                    outT[idx] = slope;
+
+                    // 只有位置/缩放走 Hermite；旋转用 nlerp 更稳，避免稀疏关键帧下的过冲
+                    if ((channel == "pos" || channel == "scale") && Mathf.Abs(slope) > 1e-4f)
+                        cubic = true;
+                }
+            }
+
+            if (channel == "euler")
+            {
+                var rot = new float[times.Length * 4];
+                for (var i = 0; i < times.Length; i++)
+                {
+                    var q = Quaternion.Euler(values[i * 3], values[i * 3 + 1], values[i * 3 + 2]);
+                    rot[i * 4] = q.x;
+                    rot[i * 4 + 1] = q.y;
+                    rot[i * 4 + 2] = q.z;
+                    rot[i * 4 + 3] = q.w;
+                }
+
+                return Raw(path, "rot", null, "linear", times, rot, 4);
+            }
+
+            if (channel == "rot")
+            {
+                for (var i = 0; i < times.Length; i++) Normalize(values, i * 4);
+                return Raw(path, "rot", null, "linear", times, values, 4);
+            }
+
+            return Raw(path, channel, target, cubic ? "cubic" : "linear", times, values, arity,
+                cubic ? inT : null, cubic ? outT : null);
+        }
+
+        static void Normalize(float[] values, int offset)
+        {
+            var x = values[offset];
+            var y = values[offset + 1];
+            var z = values[offset + 2];
+            var w = values[offset + 3];
+            var len = Mathf.Sqrt(x * x + y * y + z * z + w * w);
+            if (len < 1e-6f)
+            {
+                values[offset] = 0;
+                values[offset + 1] = 0;
+                values[offset + 2] = 0;
+                values[offset + 3] = 1;
+                return;
+            }
+
+            values[offset] = x / len;
+            values[offset + 1] = y / len;
+            values[offset + 2] = z / len;
+            values[offset + 3] = w / len;
+        }
+
+        static float SlopeAt(AnimationCurve curve, float time)
+        {
+            var keys = curve.keys;
+            for (var i = 0; i < keys.Length; i++)
+                if (Mathf.Abs(keys[i].time - time) < 1e-4f)
+                    return (keys[i].inTangent + keys[i].outTangent) * 0.5f;
+
+            const float d = 1e-3f;
+            return (curve.Evaluate(time + d) - curve.Evaluate(time - d)) / (2 * d);
+        }
+
+        public static CurveRec Raw(string path, string channel, string target, string mode,
+            float[] times, float[] values, int arity,
+            float[] inT = null, float[] outT = null)
+        {
+            return new CurveRec
+            {
+                path = path ?? string.Empty,
+                channel = channel,
+                target = target,
+                mode = mode,
+                times = times,
+                values = values,
+                inTangents = inT,
+                outTangents = outT,
+            };
+        }
+
+        public void Write(JsonWriter w)
+        {
+            w.BeginObject().Key("path").Value(path).Key("ch").Value(channel);
+            if (!string.IsNullOrEmpty(target)) w.Key("target").Value(target);
+            w.Key("mode").Value(mode).Key("t").BeginArray();
+            foreach (var t in times) w.Value(t);
+            w.EndArray().Key("v").BeginArray();
+            foreach (var v in values) w.Value(v);
+            w.EndArray();
+
+            if (inTangents != null)
+            {
+                w.Key("i").BeginArray();
+                foreach (var v in inTangents) w.Value(v);
+                w.EndArray().Key("o").BeginArray();
+                foreach (var v in outTangents) w.Value(v);
+                w.EndArray();
+            }
+
+            w.EndObject();
+        }
+    }
+
+    // ---------- 收尾：active 默认值 ----------
+
+    public static class EdgeCases
+    {
+        public static void Resolve(GameObject instance, ExportContext ctx)
+        {
+            foreach (var path in ctx.activePaths)
+            {
+                var t = string.IsNullOrEmpty(path) ? instance.transform : instance.transform.Find(path);
+                if (t == null) continue;
+                ctx.activeDefaults[path] = t.gameObject.activeSelf;
+            }
+        }
+    }
+
+    // =====================================================================
+    // JSON 写入
+    // =====================================================================
+
+    public sealed class JsonWriter
+    {
+        readonly StringBuilder sb = new StringBuilder(1 << 20);
+        readonly Stack<bool> first = new Stack<bool>();
+        bool afterKey;
+
+        public JsonWriter BeginObject() { Separator(); sb.Append('{'); first.Push(true); return this; }
+        public JsonWriter EndObject() { sb.Append('}'); first.Pop(); return this; }
+        public JsonWriter BeginArray() { Separator(); sb.Append('['); first.Push(true); return this; }
+        public JsonWriter EndArray() { sb.Append(']'); first.Pop(); return this; }
+
+        public JsonWriter Key(string key)
+        {
+            Separator();
+            sb.Append('"').Append(Escape(key)).Append("\":");
+            afterKey = true;
+            return this;
+        }
+
+        public JsonWriter Value(string v)
+        {
+            Separator();
+            sb.Append('"').Append(Escape(v ?? string.Empty)).Append('"');
+            return this;
+        }
+
+        public JsonWriter Value(float v)
+        {
+            Separator();
+            if (float.IsNaN(v) || float.IsInfinity(v)) v = 0f;
+            if (Mathf.Abs(v) < 1e-7f) v = 0f;
+            sb.Append(v.ToString("0.######", CultureInfo.InvariantCulture));
+            return this;
+        }
+
+        public JsonWriter Value(int v)
+        {
+            Separator();
+            sb.Append(v.ToString(CultureInfo.InvariantCulture));
+            return this;
+        }
+
+        public JsonWriter Value(bool v)
+        {
+            Separator();
+            sb.Append(v ? "true" : "false");
+            return this;
+        }
+
+        public JsonWriter Null()
+        {
+            Separator();
+            sb.Append("null");
+            return this;
+        }
+
+        void Separator()
+        {
+            if (afterKey) { afterKey = false; return; }
+            if (first.Count == 0) return;
+            if (!first.Peek()) sb.Append(',');
+            first.Pop();
+            first.Push(false);
+        }
+
+        static string Escape(string s)
+        {
+            var outSb = new StringBuilder(s.Length + 8);
+            foreach (var c in s)
+            {
+                switch (c)
+                {
+                    case '"': outSb.Append("\\\""); break;
+                    case '\\': outSb.Append("\\\\"); break;
+                    case '\n': outSb.Append("\\n"); break;
+                    case '\r': outSb.Append("\\r"); break;
+                    case '\t': outSb.Append("\\t"); break;
+                    default:
+                        if (c < 0x20) outSb.Append("\\u").Append(((int)c).ToString("x4"));
+                        else outSb.Append(c);
+                        break;
+                }
+            }
+
+            return outSb.ToString();
+        }
+
+        public override string ToString() => sb.ToString();
+    }
+}
+#endif

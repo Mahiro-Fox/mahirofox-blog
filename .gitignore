@@ -39,6 +39,9 @@ next-env.d.ts
 /data/
 /uploads/
 
+# 本地测试用头像资产：bundle 由 Unity 导出器生成，体积大且可重建，不入库
+/public/avatar/
+
 # ai editor
 
 /.claude/

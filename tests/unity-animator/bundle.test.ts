@@ -1,0 +1,174 @@
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import {
+  buildNodeIndex,
+  findDanglingRefs,
+  parseBundle,
+  resolveNode,
+  summarize,
+} from '@/lib/unity-animator/bundle';
+import type { AvatarBundle } from '@/lib/unity-animator/types';
+
+function minimalBundle(over: Partial<AvatarBundle> = {}): AvatarBundle {
+  return {
+    version: 3,
+    avatar: { name: 'test', vrm: '/test.vrm', rotationY: 0 },
+    params: [{ name: 'HAT_ENABLE', type: 'bool', default: 0 }],
+    playables: [
+      {
+        id: 'fx',
+        name: 'FX',
+        weight: 1,
+        blend: 'override',
+        layers: [
+          {
+            index: 0,
+            name: 'Hat',
+            weight: 0,
+            mask: null,
+            entry: 'Hat/INIT',
+            root: 'Hat',
+            machines: {
+              Hat: {
+                name: 'Hat',
+                default: 'Hat/INIT',
+                entries: [],
+                anyState: [],
+                exits: [],
+              },
+            },
+            states: {
+              'Hat/INIT': {
+                name: 'INIT',
+                machine: 'Hat',
+                speed: 1,
+                mirror: false,
+                writeDefaults: false,
+                motion: null,
+                behaviours: [],
+                transitions: [
+                  {
+                    to: 'Hat/ON',
+                    duration: 0,
+                    hasExitTime: false,
+                    exitTime: 0.75,
+                    conditions: [
+                      { param: 'HAT_ENABLE', mode: 'if', threshold: 0 },
+                    ],
+                  },
+                ],
+              },
+              'Hat/ON': {
+                name: 'ON',
+                machine: 'Hat',
+                speed: 1,
+                mirror: false,
+                writeDefaults: false,
+                motion: { kind: 'clip', clip: 'c_hat_on' },
+                behaviours: [],
+                transitions: [],
+              },
+            },
+          },
+        ],
+      },
+    ],
+    defaults: { active: { khr_hat: true } },
+    clips: {
+      c_hat_on: {
+        name: 'hat_on',
+        duration: 0,
+        loop: false,
+        curves: [
+          { path: 'khr_hat', ch: 'active', mode: 'step', t: [0], v: [1] },
+        ],
+      },
+    },
+    stats: {
+      layers: 1,
+      states: 2,
+      transitions: 1,
+      clips: 1,
+      curves: 1,
+      unsupportedCurves: 0,
+      ignoredBehaviours: 0,
+      humanoidClips: 0,
+      mirroredStates: 0,
+    },
+    ...over,
+  };
+}
+
+describe('bundle 解析', () => {
+  it('版本不一致直接报错', () => {
+    expect(() => parseBundle({ ...minimalBundle(), version: 1 })).toThrow(
+      /版本/
+    );
+  });
+
+  it('缺少 vrm 报错', () => {
+    const bundle = minimalBundle();
+    expect(() =>
+      parseBundle({ ...bundle, avatar: { name: 'x', rotationY: 0 } })
+    ).toThrow(/vrm/);
+  });
+
+  it('正常 bundle 可以解析并给出摘要', () => {
+    const bundle = parseBundle(minimalBundle());
+    expect(summarize(bundle).clips).toBe(1);
+  });
+});
+
+describe('节点索引', () => {
+  const buildScene = () => {
+    const root = new THREE.Group();
+    root.name = 'Body';
+    const arm = new THREE.Group();
+    arm.name = 'khr_arm';
+    const hips = new THREE.Group();
+    hips.name = 'Hips';
+    const hat = new THREE.Mesh();
+    hat.name = 'khr_hat';
+    const dup = new THREE.Bone();
+    dup.name = 'Hips';
+
+    root.add(arm, hat);
+    arm.add(hips);
+    hips.add(dup);
+    return { root, arm, hips, hat, dup };
+  };
+
+  it('按完整路径解析，重名节点各自独立', () => {
+    const { root, hips, dup } = buildScene();
+    const index = buildNodeIndex(root);
+
+    expect(index.nodes.size).toBe(5);
+    expect(resolveNode(index, 'khr_arm/Hips')).toBe(hips);
+    expect(resolveNode(index, 'khr_arm/Hips/Hips')).toBe(dup);
+    expect(resolveNode(index, '')).toBe(root);
+    expect(resolveNode(index, 'nope')).toBeNull();
+  });
+
+  it('同名但不同路径不冲突', () => {
+    const { root } = buildScene();
+    const index = buildNodeIndex(root);
+    expect(index.duplicates).toHaveLength(0);
+  });
+});
+
+describe('悬空引用检查', () => {
+  it('指向不存在的 state / clip 会报出来', () => {
+    const bundle = parseBundle(minimalBundle());
+    expect(findDanglingRefs(bundle)).toHaveLength(0);
+
+    bundle.playables[0].layers[0].states['Hat/INIT'].transitions[0].to =
+      'Hat/NOPE';
+    expect(findDanglingRefs(bundle).join()).toMatch(/Hat\/NOPE/);
+
+    bundle.playables[0].layers[0].states['Hat/ON'].motion = {
+      kind: 'clip',
+      clip: 'c_none',
+    };
+    expect(findDanglingRefs(bundle).join()).toMatch(/c_none/);
+  });
+});
