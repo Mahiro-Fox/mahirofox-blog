@@ -299,7 +299,14 @@ export function createLayerRuntime(layer: BundleLayer): LayerRuntime {
     return false;
   }
 
-  /** 退出当前机器：顺着 exits 找到目标，再走目标机器的入口转移；找不到就往父机器冒泡 */
+  /**
+   * 退出当前机器：顺着 exits 找到目标，再走目标机器的入口转移；找不到就往父机器冒泡。
+   *
+   * 机器节点上的「退出到上层」转移（`exit: true`，无目标）是手势链路的关键：
+   * `GestureLeft` 一变，手里的 state 就走 exit → 机器的 exit-up → **父机器的入口转移重跑**
+   * → 按新参数挑到下一个手势 state。少了这一步会卡在 Neutral 不动。
+   * 根机器退出 = 整层重进，同样重跑根机器的入口转移。
+   */
   function exitMachine(host: LayerHost): boolean {
     let machineId = currentMachine;
     let depth = 0;
@@ -312,6 +319,15 @@ export function createLayerRuntime(layer: BundleLayer): LayerRuntime {
         if (exit.toMachine)
           return enterMachine(exit.toMachine, exit.duration, host);
         if (exit.to) return enterState(exit.to, exit.duration, host, exit);
+        // 没有目标 = 退出到上层：让父机器重新走入口转移
+        if (exit.exit) {
+          const parent = machine.parent;
+          return enterMachine(
+            parent && machines[parent] ? parent : machineId,
+            exit.duration,
+            host
+          );
+        }
       }
 
       machineId = machine.parent ?? '';

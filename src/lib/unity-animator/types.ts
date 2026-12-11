@@ -158,6 +158,12 @@ export interface BundleLayer {
   index: number;
   name: string;
   weight: number;
+  /**
+   * 层混合模式（`AnimatorLayerBlendingMode`）。
+   * 是**层级**属性而不是播放层属性：`khr_Additive` 的 Base Layer 是 override，
+   * 只有 `Idle` 层是 additive。
+   */
+  blend: 'override' | 'additive';
   mask: LayerMask | null;
   entry: string;
   /** 根子状态机 id（= 层名） */
@@ -194,7 +200,13 @@ export interface BundleStats {
 
 export interface AvatarBundle {
   version: number;
-  avatar: { name: string; vrm: string; rotationY: number };
+  avatar: {
+    name: string;
+    vrm: string;
+    rotationY: number;
+    /** 人形骨骼名 → 节点路径（相对 Animator 根）；用于把「人形」和「道具」分开 */
+    humanoid?: Record<string, string>;
+  };
   params: BundleParam[];
   playables: BundlePlayable[];
   defaults: { active: Record<string, boolean> };
@@ -203,7 +215,7 @@ export interface AvatarBundle {
 }
 
 /** 当前支持的契约版本；导出器与运行时版本不一致时直接报错，不做静默兼容 */
-export const BUNDLE_VERSION = 3;
+export const BUNDLE_VERSION = 5;
 
 /** 通道的数值元数 */
 export function channelArity(channel: CurveChannel): number {

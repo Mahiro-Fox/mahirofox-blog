@@ -14,6 +14,7 @@ import type {
   ParamType,
 } from '@/lib/unity-animator/types';
 import type { LabControls, LabMode, LabStats } from './_components/lab-canvas';
+import { GesturePad, PlayableWeights } from './_components/lab-panels';
 
 const LabCanvas = dynamic(
   () => import('./_components/lab-canvas').then((m) => m.LabCanvas),
@@ -144,7 +145,11 @@ export function AvatarLab() {
   // M2 默认跑整个 FX 层栈；M0 的单 clip 模式保留作对照
   const [mode, setMode] = useState<LabMode>('stack');
   const [values, setValues] = useState<Record<string, number>>({});
-  const [solo, setSolo] = useState<string | null>(null);
+  const [solo, setSolo] = useState<{ name: string; playable: string } | null>(
+    null
+  );
+  // 播放层权重滑块的本地值：stats 每 400ms 才回来一次，直接绑 stats 会顿
+  const [weights, setWeights] = useState<Record<string, number> | null>(null);
 
   // 播放时间放在可变对象里：每帧读写不触发 React 重渲染
   const controls = useRef<LabControls>({
@@ -180,8 +185,19 @@ export function AvatarLab() {
         for (const param of parsed.params) {
           initial[param.name] = defaultValue(param.type, param.default);
         }
-        // 本地预览：VRChat 里 IsLocal 由客户端置位，网页里手动补上，GATE 层才会走「本地」分支
-        if ('IsLocal' in initial) initial.IsLocal = 1;
+        // 本地预览：这几个参数在 VRChat 里由客户端提供，网页里必须自己补。
+        // - Upright/Grounded 不补，base 会一路 Crouching → Prone；
+        // - TrackingType=6 是 VRChat 的桌面模式：koharu 的 additive / FX 的 Idle 层
+        //   在 6 时切到空 state，否则它们会用 wait 待机把手部骨骼压住，手势层就白跑了。
+        const runtime: Record<string, number> = {
+          IsLocal: 1,
+          Upright: 1,
+          Grounded: 1,
+          TrackingType: 6,
+        };
+        for (const [name, value] of Object.entries(runtime)) {
+          if (name in initial) initial[name] = value;
+        }
         valuesRef.current = initial;
         setValues(initial);
       })
@@ -269,13 +285,30 @@ export function AvatarLab() {
   }, []);
 
   const toggleSolo = useCallback(
-    (name: string) => {
-      const target = solo === name ? null : name;
+    (name: string, playable: string) => {
+      const same = solo?.name === name && solo?.playable === playable;
+      const target = same ? null : { name, playable };
       setSolo(target);
-      animatorRef.current?.setSolo(target);
+      animatorRef.current?.setSolo(target ? name : null, target?.playable);
     },
     [solo]
   );
+
+  const setPlayableWeight = useCallback((id: string, weight: number) => {
+    setWeights((prev) => ({ ...(prev ?? {}), [id]: weight }));
+    animatorRef.current?.setPlayableWeight(id, weight);
+  }, []);
+
+  // 播放层权重以动画器为准（行为会改它），本地只在拖动瞬间领先
+  const playableStats = useMemo(() => {
+    const list = stats?.playables ?? [];
+    if (!weights) return list;
+    return list.map((item) =>
+      weights[item.id] === undefined
+        ? item
+        : { ...item, weight: weights[item.id] }
+    );
+  }, [stats, weights]);
 
   // 面板显示以动画器里的实际值为准（驱动器会改参数），动画器还没挂上时用本地值
   const active = stats?.params ?? values;
@@ -328,7 +361,7 @@ export function AvatarLab() {
           <h1 className="text-sm font-medium">Animator 运行时调试台</h1>
           <p className="text-muted-foreground mt-1 text-[11px] leading-relaxed">
             {mode === 'stack'
-              ? `M2：FX 全 ${layers.length} 层同时 tick（含 0 权重 GATE 层），BlendTree 与 mask 已接。`
+              ? `M3：五个播放层 ${layers.length > 0 ? `（FX ${layers.length} 层）` : ''}按 VRChat 顺序堆叠求值，Base→Additive→Gesture→Action→FX。`
               : 'M0：单 clip 直接写入，用于校验路径绑定与坐标换算。'}
           </p>
         </div>
@@ -368,6 +401,27 @@ export function AvatarLab() {
 
         {mode === 'stack' ? (
           <>
+            <div>
+              <div className="text-muted-foreground mb-1 text-[11px]">
+                五个播放层（实时权重，可拖）
+              </div>
+              <PlayableWeights
+                playables={playableStats}
+                onWeight={setPlayableWeight}
+              />
+            </div>
+
+            <div>
+              <div className="text-muted-foreground mb-1 text-[11px]">
+                手势盘（驱动 GestureLeft / GestureRight）
+              </div>
+              <GesturePad
+                left={active.GestureLeft ?? 0}
+                right={active.GestureRight ?? 0}
+                onChange={(param, value) => setParam(param, value)}
+              />
+            </div>
+
             <div className="grid grid-cols-2 gap-1">
               {quick.map((param) => (
                 <div
@@ -410,43 +464,48 @@ export function AvatarLab() {
                   <button
                     type="button"
                     className="underline"
-                    onClick={() => toggleSolo(solo)}
+                    onClick={() => toggleSolo(solo.name, solo.playable)}
                   >
                     取消 solo
                   </button>
                 )}
               </div>
               <div className="max-h-[260px] space-y-0.5 overflow-y-auto pr-1 font-mono text-[10px]">
-                {(stats?.layers ?? []).map((layer) => (
-                  <button
-                    key={layer.name}
-                    type="button"
-                    onClick={() => toggleSolo(layer.name)}
-                    className={`flex w-full items-center gap-1 rounded px-1 py-0.5 text-left ${
-                      solo === layer.name
-                        ? 'bg-muted'
-                        : layer.weight === 0
-                          ? 'text-muted-foreground/60 hover:bg-muted/50'
-                          : 'hover:bg-muted/50'
-                    }`}
-                  >
-                    <span className="w-5 shrink-0 text-right opacity-50">
-                      {layer.index}
-                    </span>
-                    <span className="w-8 shrink-0 text-center opacity-70">
-                      w{layer.weight}
-                    </span>
-                    {layer.mask >= 0 && (
-                      <span className="shrink-0 text-amber-500">M</span>
-                    )}
-                    <span className="truncate">{layer.state}</span>
-                    {layer.progress !== null && (
-                      <span className="ml-auto shrink-0 opacity-60">
-                        {(layer.progress * 100).toFixed(0)}%
+                {(stats?.layers ?? []).map((layer) => {
+                  const isSolo =
+                    solo?.name === layer.name &&
+                    solo?.playable === layer.playable;
+                  return (
+                    <button
+                      key={`${layer.playable}/${layer.index}/${layer.name}`}
+                      type="button"
+                      onClick={() => toggleSolo(layer.name, layer.playable)}
+                      className={`flex w-full items-center gap-1 rounded px-1 py-0.5 text-left ${
+                        isSolo
+                          ? 'bg-muted'
+                          : layer.weight === 0
+                            ? 'text-muted-foreground/60 hover:bg-muted/50'
+                            : 'hover:bg-muted/50'
+                      }`}
+                    >
+                      <span className="w-9 shrink-0 truncate opacity-50">
+                        {layer.playable}
                       </span>
-                    )}
-                  </button>
-                ))}
+                      <span className="w-8 shrink-0 text-center opacity-70">
+                        w{layer.weight.toFixed(2)}
+                      </span>
+                      {layer.mask >= 0 && (
+                        <span className="shrink-0 text-amber-500">M</span>
+                      )}
+                      <span className="truncate">{layer.state}</span>
+                      {layer.progress !== null && (
+                        <span className="ml-auto shrink-0 opacity-60">
+                          {(layer.progress * 100).toFixed(0)}%
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
                 {!stats?.layers?.length && (
                   <p className="text-[11px] text-amber-600">
                     还没有层快照，检查 bundle 里是否有 FX 播放层。

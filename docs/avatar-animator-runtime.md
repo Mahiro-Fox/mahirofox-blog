@@ -31,27 +31,28 @@
 
 现有链路的四个硬缺口，都是 VRMA 路线的结构性限制，不是实现遗漏：
 
-| 缺口 | 现状 | 后果 |
-| --- | --- | --- |
+| 缺口                    | 现状                                               | 后果                                                 |
+| ----------------------- | -------------------------------------------------- | ---------------------------------------------------- |
 | VRMA 只有 humanoid 骨骼 | 头发 / 翅膀 / 尾巴 / 饰品靠 `boneRotations` 手工补 | 249 个 clip 里绝大多数动的是非 humanoid 骨骼，补不完 |
-| `.anim` 只取第 0 帧 | `unity-facial.ts` 把整份动画压成一个静态表情 | 眨眼、口型、表情演出全丢 |
-| 换装靠 `parts` 手配节点 | 没有 `m_IsActive` 通道 | VRChat 的开关体系（62 个参数）完全进不来 |
-| 只有一层 | 单 mixer 播一个 clip | 手势压不到 idle 上，动作层和表情层无法共存 |
+| `.anim` 只取第 0 帧     | `unity-facial.ts` 把整份动画压成一个静态表情       | 眨眼、口型、表情演出全丢                             |
+| 换装靠 `parts` 手配节点 | 没有 `m_IsActive` 通道                             | VRChat 的开关体系（62 个参数）完全进不来             |
+| 只有一层                | 单 mixer 播一个 clip                               | 手势压不到 idle 上，动作层和表情层无法共存           |
 
 `koharu` 的实测规模（导出器要覆盖的全部对象）：
 
-| 项 | 数值 |
-| --- | --- |
-| 播放层控制器 | 5（`khr_Base` / `khr_Additive` / `khr_Gesture` / `khr_Action` / `khr_FX`） |
-| Animator 层 | 42（FX 35 / Gesture 3 / Additive 2 / Base 1 / Action 1），导出后 39（剔除 3 个无 state 的空层，FX 剩 34） |
-| State | 713（FX 426、Action 146、Gesture 130、Base 9、Additive 2） |
-| 子状态机 | 122（FX 82、Gesture 19、Action 20、Base 1） |
-| Transition | 工程内 1232 条状态转移 + 372 条机器入口 + 110 条机器转移；导出后合计 1608（含 475 条 exit 转移） |
-| BlendTree | 8 个节点（1D 4 个、FreeformDirectional2D 4 个） |
-| 参数 | 62（Float 11 / Int 10 / Bool 40 / Trigger 1，含 `GestureLeft` / `Voice` / `BIKINI_ENABLE` 等） |
-| Clip | 217 个 `.anim`（工程内共 249，其余是 VRLabs 工具自带）、18k 条曲线、53 MB YAML |
-| VRC 行为 | `VRCAvatarParameterDriver` 237、`VRCPlayableLayerControl` 84（改的是**播放层**权重，不是控制器内层索引；40 个在压制/恢复 Action 层）、其余 276 个 no-op |
-| 镜像 State | 14 个（第一版忽略，见 §12） |
+| 项           | 数值                                                                                                                                                    |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 播放层控制器 | 5（`khr_Base` / `khr_Additive` / `khr_Gesture` / `khr_Action` / `khr_FX`）                                                                              |
+| Animator 层  | 42（FX 35 / Gesture 3 / Additive 2 / Base 1 / Action 1），导出后 39（剔除 3 个无 state 的空层，FX 剩 34）                                               |
+| State        | 713（FX 426、Action 146、Gesture 130、Base 9、Additive 2）                                                                                              |
+| 子状态机     | 122（FX 82、Gesture 19、Action 20、Base 1）                                                                                                             |
+| Transition   | 工程内 1232 条状态转移 + 372 条机器入口 + 110 条机器转移；导出后合计 1608（含 475 条 exit 转移）                                                        |
+| BlendTree    | 8 个节点（1D 4 个、FreeformDirectional2D 4 个）                                                                                                         |
+| 参数         | 62（Float 11 / Int 10 / Bool 40 / Trigger 1，含 `GestureLeft` / `Voice` / `BIKINI_ENABLE` 等）                                                          |
+| Clip         | 217 个 `.anim`（工程内共 249，其余是 VRLabs 工具自带）、18k 条曲线、53 MB YAML                                                                          |
+| VRC 行为     | `VRCAvatarParameterDriver` 237、`VRCPlayableLayerControl` 84（改的是**播放层**权重，不是控制器内层索引；40 个在压制/恢复 Action 层）、其余 276 个 no-op |
+| 镜像 State   | 14 个（第一版忽略，见 §12）                                                                                                                             |
+| 播放层权重   | 5 层全部常开（`base/additive/gesture/fx` 权重 1），`action` 默认 0 由 84 条 `setPlayableWeight` 抬起                                                    |
 
 **结论**：解析必须放在 Unity 侧（C#），浏览器只消费已解析的 JSON。实测理由：`.anim` 里存在 `attribute: 2086281974`（哈希属性名）、`RightHand` / `RootQ`（VRLabs 抛掷系统）、`m_Enabled` 等非标准 binding；`.controller` 里出现 `m_ConditionMode: 7`，枚举名在 YAML 里只剩数字。YAML 解析在这些点上是不可靠的，而 C# 侧 `AnimationUtility.GetCurveBindings` + `AnimatorConditionMode` 枚举名是权威值。
 
@@ -81,28 +82,39 @@ Unity 工程 (koharu)                         构建期                    浏�
 
 ---
 
-## 4. 数据契约：`bundle.json` v3
+## 4. 数据契约：`bundle.json` v5
 
 路径：`public/avatar/<slug>/bundle.json`（本地测试用），线上将来同构。
 字段名与 `src/lib/unity-animator/types.ts` 一一对应，改字段必须同步改导出器的序列化代码。
 
 **版本演进**（`BUNDLE_VERSION` 与导出器 `w.Key("version")` 必须同时改）：
 
-| 版本 | 变更 | 原因 |
-| --- | --- | --- |
-| v1 | 首版：参数 / 拍平 state / 列式曲线 | M0 |
-| v2 | `mask.bones`（humanoid 展开后的骨骼路径）、`motion.blendType`、`setParams.source/min/max` | 运行时拿不到 body part → 骨骼的映射；BlendTree 只写 `"2d"` 无法区分算法；`copy` 算子缺来源 |
-| v3 | `layer.root` + `layer.machines`、`state.machine`、`transition.exit` / `toMachine` | 拍平会把 475 条 exit 转移和 372 条机器入口转移全丢掉，Input Converter 这类「机器内循环」直接失效 |
+| 版本 | 变更                                                                                      | 原因                                                                                             |
+| ---- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| v1   | 首版：参数 / 拍平 state / 列式曲线                                                        | M0                                                                                               |
+| v2   | `mask.bones`（humanoid 展开后的骨骼路径）、`motion.blendType`、`setParams.source/min/max` | 运行时拿不到 body part → 骨骼的映射；BlendTree 只写 `"2d"` 无法区分算法；`copy` 算子缺来源       |
+| v3   | `layer.root` + `layer.machines`、`state.machine`、`transition.exit` / `toMachine`         | 拍平会把 475 条 exit 转移和 372 条机器入口转移全丢掉，Input Converter 这类「机器内循环」直接失效 |
+| v4   | `layer.blend`（override / additive）                                                      | 混合模式是**层级**属性：`khr_Additive` 的 Base Layer 是 override，只有 `Idle` 是 additive        |
+| v5   | `avatar.humanoid`（骨骼名 → 路径）                                                        | 要把「人形骨骼」和「道具 / 弹簧骨」分开：FX 层的人形 transform 写入不参与混合（见 6.4）          |
 
 ```jsonc
 {
-  "version": 3,
-  "avatar": { "name": "koharu", "vrm": "/avatar/koharu/koharu.vrm", "rotationY": 0 },
+  "version": 5,
+  "avatar": {
+    "name": "koharu",
+    "vrm": "/avatar/koharu/koharu.vrm",
+    "rotationY": 0,
+    // 53 根人形骨骼 → 节点路径；FX 层据此跳过人形 transform 写入
+    "humanoid": {
+      "Hips": "khr_arm/Hips",
+      "LeftIndexDistal": "khr_arm/.../IndexDistal.L",
+    },
+  },
 
   "params": [
     { "name": "GestureLeft", "type": "int", "default": 0 },
     { "name": "HAT_ENABLE", "type": "bool", "default": 0 },
-    { "name": "EV_PLAY_INDICATOR_SOUND", "type": "trigger", "default": 0 }
+    { "name": "EV_PLAY_INDICATOR_SOUND", "type": "trigger", "default": 0 },
   ],
 
   // 运行时只用到 active 一项；骨骼 rest 由 binder 从 VRM 现场抓，不进文件
@@ -113,58 +125,114 @@ Unity 工程 (koharu)                         构建期                    浏�
       "id": "fx",
       "name": "FX",
       "weight": 1,
-      "blend": "override",          // override | additive
+      "blend": "override", // override | additive
       "layers": [
         {
           "index": 20,
           "name": "Hat",
-          "weight": 1,              // 默认权重；GATE 层是 0，靠 setParams 驱动别的层
-          "mask": {                 // 无 mask 时为 null
+          "weight": 1, // 默认权重；GATE 层是 0，靠 setParams 驱动别的层
+          "blend": "override", // override | additive（层级属性，见 v4）
+          "mask": {
+            // 无 mask 时为 null
             "humanoid": ["Root", "LeftFingers"],
             "bones": ["khr_arm/Hips", "khr_arm/.../Hand.L/IndexProximal.L"],
-            "paths": ["", "khr_hat"]
+            "paths": ["", "khr_hat"],
           },
-          "entry": "Hat/HAT OFF",   // = 根机器的默认 state
-          "root": "Hat",            // 根机器 id（等于层名）
+          "entry": "Hat/HAT OFF", // = 根机器的默认 state
+          "root": "Hat", // 根机器 id（等于层名）
           "machines": {
-            "Hat": { "name": "Hat", "default": "Hat/HAT OFF", "entries": [], "anyState": [], "exits": [] },
+            "Hat": {
+              "name": "Hat",
+              "default": "Hat/HAT OFF",
+              "entries": [],
+              "anyState": [],
+              "exits": [],
+            },
             "INPUT CONVERTER L/EMOTE (VIVE)": {
               "name": "EMOTE (VIVE)",
               "parent": "INPUT CONVERTER L",
               "default": "INPUT CONVERTER L/EMOTE (VIVE)/Neutral",
-              "entries": [          // 机器入口转移：进这台机器时按条件挑 state
-                { "to": ".../Neutral", "duration": 0, "hasExitTime": false, "exitTime": 0,
-                  "conditions": [{ "param": "GestureLeft", "mode": "equals", "threshold": 0 }] }
+              "entries": [
+                // 机器入口转移：进这台机器时按条件挑 state
+                {
+                  "to": ".../Neutral",
+                  "duration": 0,
+                  "hasExitTime": false,
+                  "exitTime": 0,
+                  "conditions": [
+                    {
+                      "param": "GestureLeft",
+                      "mode": "equals",
+                      "threshold": 0,
+                    },
+                  ],
+                },
               ],
               "anyState": [],
-              "exits": [            // 从这台机器出发的转移（Unity 存在父机器上）
-                { "to": ".../Neutral", "toMachine": "INPUT CONVERTER L/EMOTE (QUEST)", "duration": 0,
-                  "hasExitTime": false, "exitTime": 0,
-                  "conditions": [{ "param": "CN_CONTROLLER_TYPE_QUEST", "mode": "if", "threshold": 0 }] }
-              ]
-            }
+              "exits": [
+                // 从这台机器出发的转移（Unity 存在父机器上）
+                {
+                  "to": ".../Neutral",
+                  "toMachine": "INPUT CONVERTER L/EMOTE (QUEST)",
+                  "duration": 0,
+                  "hasExitTime": false,
+                  "exitTime": 0,
+                  "conditions": [
+                    {
+                      "param": "CN_CONTROLLER_TYPE_QUEST",
+                      "mode": "if",
+                      "threshold": 0,
+                    },
+                  ],
+                },
+              ],
+            },
           },
           "states": {
             "Hat/HAT OFF": {
               "name": "HAT OFF",
-              "machine": "Hat",     // 所属子状态机
+              "machine": "Hat", // 所属子状态机
               "speed": 1,
               "mirror": false,
               "writeDefaults": false,
               "motion": { "kind": "clip", "clip": "c__khr_hat_off" },
-              "behaviours": [ { "kind": "setParams", "on": "enter",
-                                "params": [{ "name": "HAT_ENABLE", "op": "set", "value": 0 }] } ],
+              "behaviours": [
+                {
+                  "kind": "setParams",
+                  "on": "enter",
+                  "params": [{ "name": "HAT_ENABLE", "op": "set", "value": 0 }],
+                },
+              ],
               "transitions": [
-                { "to": "Hat/HAT ON", "duration": 0, "hasExitTime": false, "exitTime": 0,
-                  "conditions": [{ "param": "HAT_ENABLE", "mode": "if", "threshold": 0 }] },
-                { "to": "", "exit": true, "duration": 0, "hasExitTime": false, "exitTime": 0,
-                  "conditions": [{ "param": "GestureLeft", "mode": "notEqual", "threshold": 0 }] }
-              ]
-            }
-          }
-        }
-      ]
-    }
+                {
+                  "to": "Hat/HAT ON",
+                  "duration": 0,
+                  "hasExitTime": false,
+                  "exitTime": 0,
+                  "conditions": [
+                    { "param": "HAT_ENABLE", "mode": "if", "threshold": 0 },
+                  ],
+                },
+                {
+                  "to": "",
+                  "exit": true,
+                  "duration": 0,
+                  "hasExitTime": false,
+                  "exitTime": 0,
+                  "conditions": [
+                    {
+                      "param": "GestureLeft",
+                      "mode": "notEqual",
+                      "threshold": 0,
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      ],
+    },
   ],
 
   "clips": {
@@ -173,37 +241,66 @@ Unity 工程 (koharu)                         构建期                    浏�
       "duration": 0.0,
       "loop": false,
       "curves": [
-        { "path": "khr_hat", "ch": "active", "mode": "step", "t": [0], "v": [0] },
-        { "path": "Body", "ch": "morph", "target": "eye_blink", "mode": "linear", "t": [0], "v": [0] },
-        { "path": "khr_arm/Hips", "ch": "rot", "mode": "cubic",
-          "t": [0, 0.5], "v": [0,0,0,1, 0,0.38,0,0.92], "i": [0,0,0,0, 0,0,0,0], "o": [0,0,0,0, 0,0,0,0] }
-      ]
-    }
+        {
+          "path": "khr_hat",
+          "ch": "active",
+          "mode": "step",
+          "t": [0],
+          "v": [0],
+        },
+        {
+          "path": "Body",
+          "ch": "morph",
+          "target": "eye_blink",
+          "mode": "linear",
+          "t": [0],
+          "v": [0],
+        },
+        {
+          "path": "khr_arm/Hips",
+          "ch": "rot",
+          "mode": "cubic",
+          "t": [0, 0.5],
+          "v": [0, 0, 0, 1, 0, 0.38, 0, 0.92],
+          "i": [0, 0, 0, 0, 0, 0, 0, 0],
+          "o": [0, 0, 0, 0, 0, 0, 0, 0],
+        },
+      ],
+    },
   },
 
   // BlendTree：是 state.motion 的另一种 kind
   "motion": {
     "kind": "tree",
-    "blendType": "Simple1D",      // Simple1D | SimpleDirectional2D | FreeformDirectional2D | FreeformCartesian2D | Direct
+    "blendType": "Simple1D", // Simple1D | SimpleDirectional2D | FreeformDirectional2D | FreeformCartesian2D | Direct
     "param": "BLUSH_TOTAL",
     "children": [
-      { "threshold": 0, "pos": [0, 0], "speed": 1, "motion": { "kind": "clip", "clip": "c__khr_other_blush_neutral" } }
-    ]
+      {
+        "threshold": 0,
+        "pos": [0, 0],
+        "speed": 1,
+        "motion": { "kind": "clip", "clip": "c__khr_other_blush_neutral" },
+      },
+    ],
   },
 
-  "stats": { "unsupportedCurves": 453, "ignoredBehaviours": 276, "mirroredStates": 0 }
+  "stats": {
+    "unsupportedCurves": 453,
+    "ignoredBehaviours": 276,
+    "mirroredStates": 0,
+  },
 }
 ```
 
 **编码约定（列式，便于直接喂 `Float32Array`）**
 
-| 字段 | 语义 |
-| --- | --- |
-| `ch` | `pos`(3) / `rot`(4，四元数) / `scale`(3) / `morph`(1) / `active`(1) / `mat`(1 或 4) |
-| `mode` | `step`（`m_IsActive` 专用）/ `linear` / `cubic`（Hermite，切线在 `i` / `o`） |
-| `t` / `v` | 扁平数组，`v` 按通道元数展开 |
-| `path` | Unity 里相对 Animator 根节点名的完整路径，逐段匹配 VRM 节点 |
-| `target` | morph 名或材质属性名（`_Color` 等） |
+| 字段            | 语义                                                                                                                                                |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ch`            | `pos`(3) / `rot`(4，四元数) / `scale`(3) / `morph`(1) / `active`(1) / `mat`(1 或 4)                                                                 |
+| `mode`          | `step`（`m_IsActive` 专用）/ `linear` / `cubic`（Hermite，切线在 `i` / `o`）                                                                        |
+| `t` / `v`       | 扁平数组，`v` 按通道元数展开                                                                                                                        |
+| `path`          | Unity 里相对 Animator 根节点名的完整路径，逐段匹配 VRM 节点                                                                                         |
+| `target`        | morph 名或材质属性名（`_Color` 等）                                                                                                                 |
 | `mask.humanoid` | `AvatarMask` 的 body part 名（调试用）；真正生效的是 `mask.bones`（导出器用 `Animator.GetBoneTransform` 展开）与 `mask.paths`（`GetTransformPath`） |
 
 **几条必须由导出器保证的不变量**（运行时按此假设写，不再防御）
@@ -248,14 +345,14 @@ tools/unity-avatar-exporter/
 
 **BehaviourReader 白名单**
 
-| 类型 | 处理 |
-| --- | --- |
-| `VRCAvatarParameterDriver` | 导出为 `setParams`，`on: "enter"` |
-| `VRCPlayableLayerControl` | 导出为 `setPlayableWeight`（`playable` / `weight` / `duration`）。**注意**：它改的是整个播放层（`BlendableLayer`：Action=0 / FX=1 / Gesture=2 / Additive=3），不是控制器内的层索引；koharu 里 84 个几乎都在抬 Action 层 |
-| `VRCAnimatorLayerControl` | 导出为 `setLayerWeight`（`playable` / `layer` / `weight` / `duration`），本工程 0 个 |
-| `VRCAnimatorTrackingControl` | `kind: "noop"`，只计数 |
-| `VRCAnimatorLocomotionControl` / `VRCAnimatorTemporaryPoseSpace` | 同上 |
-| 其它 / 未知 | 同上 + Console 警告 |
+| 类型                                                             | 处理                                                                                                                                                                                                                    |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VRCAvatarParameterDriver`                                       | 导出为 `setParams`，`on: "enter"`                                                                                                                                                                                       |
+| `VRCPlayableLayerControl`                                        | 导出为 `setPlayableWeight`（`playable` / `weight` / `duration`）。**注意**：它改的是整个播放层（`BlendableLayer`：Action=0 / FX=1 / Gesture=2 / Additive=3），不是控制器内的层索引；koharu 里 84 个几乎都在抬 Action 层 |
+| `VRCAnimatorLayerControl`                                        | 导出为 `setLayerWeight`（`playable` / `layer` / `weight` / `duration`），本工程 0 个                                                                                                                                    |
+| `VRCAnimatorTrackingControl`                                     | `kind: "noop"`，只计数                                                                                                                                                                                                  |
+| `VRCAnimatorLocomotionControl` / `VRCAnimatorTemporaryPoseSpace` | 同上                                                                                                                                                                                                                    |
+| 其它 / 未知                                                      | 同上 + Console 警告                                                                                                                                                                                                     |
 
 **Unity 侧不做的事**：不导出 prefab 层级快照（节点以 VRM 为准）、不导出骨骼绑定姿势（用 VRM 的 rest）。
 
@@ -286,10 +383,10 @@ behaviours.ts      // setParams / setPlayableWeight / setLayerWeight    setParam
 ```ts
 // lab-canvas.tsx
 useFrame((_, delta) => {
-  animator.update(delta);        // ① 五层 tick → 采样 → 累加 → 写 three
-  vrm?.update(delta);            // ② spring bone 模拟（必须在①之后）
-  applyMorphOverride(delta);     // ③ 手动表情覆盖层（最后写，优先级最高）
-  holdStaticSpringBones();       // ④ 无回正力的弹簧骨回绑（沿用现有实现）
+  animator.update(delta); // ① 五层 tick → 采样 → 累加 → 写 three
+  vrm?.update(delta); // ② spring bone 模拟（必须在①之后）
+  applyMorphOverride(delta); // ③ 手动表情覆盖层（最后写，优先级最高）
+  holdStaticSpringBones(); // ④ 无回正力的弹簧骨回绑（沿用现有实现）
 });
 ```
 
@@ -303,6 +400,12 @@ useFrame((_, delta) => {
   2. 当前 state 的普通 `transitions`；
   3. 当前 state 的 **exit** 转移（`exit: true`）：命中后按「机器的 `exits` → 目标机器的 `entries`」继续走，
      目标机器入口转移全不满足时用它的 `default`；本机没有可用 `exits` 就向父机器冒泡。
+  4. 机器节点上的 **exit-up**（`exits` 里那条 `exit: true`、无目标、无条件的）：退出到父机器后**重跑父机器的
+     入口转移**；根机器退出 = 整层重进，同样重跑根机器入口。koharu 的 Gesture 全靠这条：
+     `Hand L` 根入口按 `SYNC_EM_HANDSIGN_PATTERN` 选 `Set N` 机 → `Set N` 入口按 `GestureLeft` 挑手指 state；
+     手指一变 → state exit → 机器 exit-up → 根入口重跑 → 新手势。少了第 4 步会永远停在 Neutral。
+- 带 `toMachine` 的转移（入口 / 机器转移）**必须进入那台机器并跑它的入口转移**，不能直接跳到它的默认 state，
+  否则 `Set N` 里按 `GestureLeft` 挑 state 的那一步就丢了。
 - `hasExitTime` 时必须 `normalized >= exitTime`。
 - `duration > 0` 的转移进入 crossfade：源 state 继续推进，权重按 `elapsed/duration` 线性交接；`duration = 0` 直接切换。
 - 同一层同一时刻只有一个 crossfade；过渡期间不判定新转移。
@@ -320,23 +423,56 @@ useFrame((_, delta) => {
   由 `host.onUnsupported('tree:<blendType>')` 计数并在调试面板暴露；真用到再补精确实现。
 - 子节点 `speed`（`child.timeScale`）只缩放该子节点自己的时间；`motion` 支持嵌套树但导出器当前拍平，遇到只计数。
 
-### 6.4 层与 mask
+### 6.4 五层堆栈、mask 与 FX 的边界
 
-- FX 播放层共 **34 层**（导出器剔掉了 1 个空 state 的层），每帧**全部 tick**。
-  权重为 0 的 8 层（`DANCE GIMICK`、`INPUT CONVERTER L/R`、`FACE EMOTE LOCK/CONTROL/SET CONTROL`）
-  一个曲线都不写，但必须跑状态机——它们靠 `setParams` 决定别的层走哪条分支。
+**播放层顺序固定为 Base → Additive → Gesture → Action → FX**（VRChat 文档口径，后面的覆盖前面的），
+顺序写在 `PLAYABLE_ORDER` 常量里，不依赖 bundle 的数组顺序。
+
+| 播放层   | 层数 | 初始权重 | 混合         | 说明                                                                     |
+| -------- | ---- | -------- | ------------ | ------------------------------------------------------------------------ |
+| base     | 1    | 1        | override     | 移动 / 站立，`Standing` 是 `VelocityX/Z` 的 FreeformDirectional2D        |
+| additive | 1    | 1        | **additive** | `vrc_MusclesOnly` mask；桌面上因 `TrackingType=6` 切到空 state           |
+| gesture  | 2    | 1        | override     | `Hand L` / `Hand R`，各 15 根指骨 mask，65 个 state（Set 1-7 + DEFAULT） |
+| action   | 1    | **0**    | override     | 触发式全身动作，由 `VRCPlayableLayerControl` 抬到 1                      |
+| fx       | 34   | 1        | override     | 表情 / 材质 / 道具，每帧全部 tick                                        |
+
+- **每帧全部 tick，与权重无关**。FX 里 8 个权重 0 的层（`DANCE GIMICK`、`INPUT CONVERTER L/R`、
+  `FACE EMOTE LOCK/CONTROL/SET CONTROL`）一条曲线都不写，但必须跑状态机——它们靠 `setParams`
+  决定别的层走哪条分支。
 - 层内合成：crossfade / BlendTree 子节点的贡献先过 `accumulator`（`Σw*v` 归一），得到「这一层的值」。
-- 层间合成：**顺序叠加**，`result = lerp(result, layerValue, layerWeight)`，从 index 小到大。
-  不能一次性加权平均：两层权重都是 1 时平均会各让一半，帽子/鞋/包这种同目标多层开关会互相吃掉。
+- 层间合成：**顺序叠加**，`result = lerp(result, layerValue, layerWeight)`，按播放层顺序 + 层 index 从小到大。
+  不能一次性加权平均：两层权重都是 1 时平均会各让一半，帽子 / 鞋 / 包这种同目标多层开关会互相吃掉。
   每帧以 binder 抓的静止姿势为起点，未触碰的槽位不写（交给 spring bone）。
-- `mask` 在采样阶段过滤（`buildMaskFilter` → `Uint8Array`）：
-  - `mask.bones`（humanoid 部位展开的骨骼路径）与 `mask.paths`（勾选的 transform 路径）都按**精确路径**匹配；
-    `PB_wing_head` 下面没勾中的子骨骼不放行——Unity 也不放行。
-  - `morph` / `mat` 通道不受 mask 影响（见 §12 风险表）。
-  - koharu 里只有 4 个层带 mask：`additive/Idle`（49 骨骼）、`gesture/Hand L,R`（各 15 指骨）、`fx/ACTION`（53 骨骼 + 47 路径）。
-    `ACTION` 的 146 个 state 里只有 9 个碰到被挡路径（书 + `PB_outer` 发束），都是弹簧骨，视觉影响可忽略。
-- `blend === "additive"` 的 playable：取值减去该 clip 第 0 帧作为 delta，四元数用 `q_delta = q_ref⁻¹ * q`，位置直接相加，morph 相加。
-- 播放层权重（`setPlayableWeight`）与控制器内层权重（`setLayerWeight`）分别留给 M3 / M4，目前只计数。
+- **additive 层加的是增量**：`value + (clipValue − rest) * w`，四元数 `q * slerp(identity, clipQ * restQ⁻¹, w)`；
+  参考姿势取 binder 抓的静止姿势（= VRM 的 T-pose），与 Unity humanoid 的 additive reference 一致。
+  `active` / `mat` 通道没有增量语义，退回 override。
+- **索引 0 的层权重恒为 1**：Unity 里基础层权重不可编辑，控制器资产里存的是 0（VRChat 的
+  Base / Action 控制器都是这样），导出时已固化成 1，否则整层一帧都不动。
+
+**FX 层不写人形骨骼**（`buildFxHumanoidFilter`）。这是实测结论，不是口味问题：
+
+- koharu 的 `fx/ACTION` 层恒定按权重 1 写全身（`IDLE Stand` = `c__khr_wait_base`，52 条曲线含手指，
+  整层 7561 条人形曲线），`fx/Idle` 的 `Upright Idle` 再补一层 `c__khr_wait_additive`。
+- 照文档顺序叠加（FX 最后）实测：`VelocityZ=2` 时 `UpperLeg.L` 一动不动、`GestureLeft=1` 时
+  `IndexDistal.L` 不变——**走路和手势被同时压死**；把 FX 播放层权重置 0，两者立刻恢复。
+  而 VRChat 里这个头像走路 / 手势都正常，说明 FX 的人形 transform 写入并不参与混合。
+- 因此 `avatar.humanoid`（53 根骨骼路径）里的 **transform 通道**在 FX 层一律不采信；
+  挂在 `Hand.R` 下的枪、`khr_hat` 这类道具，以及 morph / active / 材质通道照旧生效，
+  FX 的本职工作不受影响（实测帽子显隐仍然 false→true→false）。
+- 调试台留了 `fxHumanoidWrites` 开关做对照。
+
+`mask` 在采样阶段过滤（`buildMaskFilter` → `Uint8Array`）：
+
+- `mask.bones`（humanoid 部位展开的骨骼路径）与 `mask.paths`（勾选的 transform 路径）都按**精确路径**匹配；
+  `PB_wing_head` 下面没勾中的子骨骼不放行——Unity 也不放行。
+- `morph` / `mat` 通道不受 mask 影响（见 §12 风险表）。
+- koharu 里只有 4 个层带 mask：`additive/Idle`（49 骨骼）、`gesture/Hand L,R`（各 15 指骨）、
+  `fx/ACTION`（53 骨骼 + 47 路径，`khr_OnlyWing` 其实勾满了 13 个 humanoid 部位）。
+  `ACTION` 的 146 个 state 里只有 9 个碰到被挡路径（书 + `PB_outer` 发束），都是弹簧骨。
+
+**播放层权重（`setPlayableWeight`）**在本里程碑接通：`VRCPlayableLayerControl` 的 84 条行为写的是
+「整个播放层」的权重（`Action` 在表情期间压 0、结束放回 1），带 `blendDuration` 时按时间线性淡入。
+控制器内层权重（`setLayerWeight`）本工程 0 个，留给 M4。
 
 ### 6.5 writeDefaults
 
@@ -359,12 +495,12 @@ koharu 的 713 个 state 里 **0 个** `m_WriteDefaultValues: 1`，所以这条�
 
 ### 6.7 写冲突仲裁
 
-| 目标 | 优先级 |
-| --- | --- |
-| `vrc.*` morph | 只归 `expressionManager`；Animator 命中 `vrc.*` 直接丢弃 |
-| 其它 morph | Animator 写 → 手动表情面板作为覆盖层最后写（面板选中的 morph 屏蔽 Animator） |
-| `visible` | 有 animator 时 `parts` 面板改写 bool 参数，由状态机自己改 `visible`；`parts` 直写只保留给无 bundle 的旧模型 |
-| 骨骼 TRS | Animator 独占；`boneRotations` 旧通道在有 bundle 时禁用 |
+| 目标          | 优先级                                                                                                      |
+| ------------- | ----------------------------------------------------------------------------------------------------------- |
+| `vrc.*` morph | 只归 `expressionManager`；Animator 命中 `vrc.*` 直接丢弃                                                    |
+| 其它 morph    | Animator 写 → 手动表情面板作为覆盖层最后写（面板选中的 morph 屏蔽 Animator）                                |
+| `visible`     | 有 animator 时 `parts` 面板改写 bool 参数，由状态机自己改 `visible`；`parts` 直写只保留给无 bundle 的旧模型 |
+| 骨骼 TRS      | Animator 独占；`boneRotations` 旧通道在有 bundle 时禁用                                                     |
 
 ---
 
@@ -466,16 +602,33 @@ FX 全 34 层 tick：条件、exit time、crossfade、子状态机、mask、Blen
 - 单测 63 条（`tests/unity-animator/`），新增 `blend-tree` / `mask` / `layer-stack` 三组。
 
 **M2 踩到的坑**：
+
 1. `VRC_AvatarParameterDriver` 的 copy 来源字段叫 `source`（不是 `sourceParam`），反射到才发现；13 条 copy 之前全被静默丢掉。
 2. **子状态机拍平会丢掉 exit 转移**（v2 漏了 475 条 + 372 条机器入口转移）。症状很像「参数没生效」：`GestureLeft` 改了、`EM_EMOTE_SELECT_L` 不动，状态机停在 `Neutral`。
 3. `AnimatorStateTransition` 与 `AnimatorTransition` 是兄弟类型，共同基类才是 `AnimatorTransitionBase`——入口转移和状态转移不能只写其中一个签名。
 4. 多层不能一次性加权平均。M1 只有一层看不出差别，M2 两层同权时会把帽子/鞋/包的写入各削一半。
 
-### M3 五层堆栈
+### M3 五层堆栈（已完成）
 
-Base / Additive / Gesture / Action / FX 同时求值 + 权重混合；手势 pad 驱动 `GestureLeft/Right`。
+Base / Additive / Gesture / Action / FX 同时求值 + 顺序权重混合；手势盘驱动 `GestureLeft/Right`；
+`VRCPlayableLayerControl` 的 84 条 `setPlayableWeight` 接通（带 `blendDuration` 线性淡入）。
 
 - 验收：8 个手势左右手都对；手势层退出后 idle 完整恢复（无残留旋转）。
+- 实测（docker + headless Chrome，`/experience/avatar-lab`）：`tick 39 层`（1+1+2+1+34）、
+  `写 276 槽`、`applied 276`、`missing* 0`、60 fps；播放层权重 `base/additive/gesture/fx = 1`、`action = 0`。
+- 手势：左右手各 7 个非中立手势，两两姿态差异 **> 1°**（clash = 0），最大变化落在
+  `Index/Ring/Little Intermediate`（47.7°～81°）；state 逐个对得上
+  （`Fist / HandOpen / FingerPoint / Victory / RockNRoll / HandGun / ThumbsUp`）。
+- 恢复：14 次「切手势 → 回 0」后，32 根手部骨骼的最大夹角 **0.00°**（无残留旋转）。
+- 五个坑（都已修，回归用例钉住）：
+  1. **机器 exit-up 丢失**：导出器只在 `AnimatorStateTransition` 上读 `isExit`，机器节点的转移是
+     `AnimatorTransition`（`isExit` 在基类 `AnimatorTransitionBase` 上），被当成空转移丢掉 → 手势永远停在 Neutral。
+  2. **入口转移带 `toMachine` 时要进机器**：直接跳到机器默认 state 会跳过「按 `GestureLeft` 挑 state」那一步。
+  3. **FX 层压死全场**：见 6.4。`fx/ACTION` 恒定权重 1 写全身，按文档顺序叠加后走路和手势都不动。
+  4. **`TrackingType=6`（桌面）必须补**：koharu 的 `additive/Idle` 与 `fx/Idle` 在 6 时切空 state，
+     否则 wait 待机会把手压住；`Upright=1` / `Grounded=1` 也不能少，否则 base 会 Crouching → Prone。
+  5. **关节比较不能比四元数分量**：`q` 与 `-q` 是同一姿态，分量差能到 1.2；用 `2*acos(|dot|)` 判夹角。
+     另外要排除 `*_ss` / `Outer*` 这类弹簧骨，否则物理沉降会把判定污染成几十度。
 
 ### M4 VRC 行为
 
@@ -493,14 +646,14 @@ Base / Additive / Gesture / Action / FX 同时求值 + 权重混合；手势 pad
 
 ## 11. 代码落点
 
-| 路径 | 职责 |
-| --- | --- |
-| `tools/unity-avatar-exporter/*.cs` | Unity 侧导出器（仓库内为源，手动同步到 Unity 工程） |
-| `public/avatar/koharu/{bundle.json,koharu.vrm}` | 本地测试资产（`bundle.json` 与 `.vrm` 均 gitignore） |
-| `src/lib/unity-animator/*.ts` | 运行时（纯 TS） |
-| `src/app/[lang]/(bare)/experience/avatar-lab/**` | 调试台页面 |
-| `tests/unity-animator/*.test.ts` | 单测（`pnpm test` 只扫这里） |
-| `public/language/experience/avatar-lab/locale.json` | 文案 |
+| 路径                                                | 职责                                                 |
+| --------------------------------------------------- | ---------------------------------------------------- |
+| `tools/unity-avatar-exporter/*.cs`                  | Unity 侧导出器（仓库内为源，手动同步到 Unity 工程）  |
+| `public/avatar/koharu/{bundle.json,koharu.vrm}`     | 本地测试资产（`bundle.json` 与 `.vrm` 均 gitignore） |
+| `src/lib/unity-animator/*.ts`                       | 运行时（纯 TS）                                      |
+| `src/app/[lang]/(bare)/experience/avatar-lab/**`    | 调试台页面                                           |
+| `tests/unity-animator/*.test.ts`                    | 单测（`pnpm test` 只扫这里）                         |
+| `public/language/experience/avatar-lab/locale.json` | 文案                                                 |
 
 不改动：`backend-go/`、`src/actions/admin/viewer-model-actions.ts`、`viewer_models` 表、R2 目录约定。
 
@@ -508,20 +661,21 @@ Base / Additive / Gesture / Action / FX 同时求值 + 权重混合；手势 pad
 
 ## 12. 风险与判定手段
 
-| 风险 | 概率 | 判定 / 缓解 |
-| --- | --- | --- |
-| 坐标系换算错（整只反了 / 手臂反向） | ~~中~~ 已关闭 | M0 实测：VRM 装配用 identity 即正确，镜像方案会让四肢折进身体；已在 `binder` 默认值与单测钉住 |
-| VRM 导出裁掉了未激活的换装件 | 中 | M0 就核对 `khr_hat` / `khr_shoes` / `khr_bikini` / `khr_bag` 存在；缺失则调 Mochiya 导出设置重导 |
-| 材质属性名对不上 lilToon uniform | 中 | 写前查 `lilToonProperties`，未命中计数并在面板列出；不静默、不替换材质 |
-| `setPlayableWeight` 未生效：Action 层被反复压到 0 却不恢复，表情/动作层永久失效 | 高 | 契约已补 `setPlayableWeight`（84 条）。M3 接权重累加时优先实现，并在调试台显示五个播放层的实时权重 |
-| 四元数分量各自插值导致关节抖动 | 高 | 导出器按时间轴合并 + 单位化；单测钉住「两关键帧中间值模长为 1」 |
-| 68 MB VRM 首屏卡顿 | 高 | 已有分帧预热方案；加载遮罩不撤 |
-| bundle 体积失控 | 低 | 常量曲线压缩 + 单文件上限 8 MB；超了按 playable 分片 |
-| 14 个镜像 state 行为不对 | 低 | 第一版按非镜像播并计数；第二期实现 `mirror`（绕 YZ 翻转局部旋转） |
-| 表情锁 / 眨眼两套系统打架 | 中 | `vrc.*` 独占给 `expressionManager`；`BLINK` 层若用 `eye_blink`（非 `vrc.*`），面板覆盖层要能屏蔽 |
-| mask 是否也该挡住 blendShape / 材质曲线 | 中 | 目前只挡 transform / 骨骼通道（`morph` / `mat` 一律放行）。AvatarMask 的 UI 只有 humanoid 与 transform 两段，但 Unity 内部是按「曲线绑定的 transform 路径」筛的，理论上会连 blendShape 一起挡。koharu 只有 `fx/ACTION` 带 mask 且它不写 morph，验收项不受影响；真机对照时用「ACTION 层播放带表情的动作」这条路径复核 |
-| `FreeformCartesian2D` / `SimpleDirectional2D` 走兜底算法 | 低 | 本项目 6 棵树里没有这两种（3 棵 Simple1D + 3 棵 FreeformDirectional2D），兜底会自己报 `tree:<type>` 计数 |
-| Unity MCP 只用于导出，不进构建 | — | 运行时与页面不得引用任何 `D:\` 路径；CI 不依赖 Unity |
+| 风险                                                     | 概率          | 判定 / 缓解                                                                                                                                                                                                                                                                                                          |
+| -------------------------------------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 坐标系换算错（整只反了 / 手臂反向）                      | ~~中~~ 已关闭 | M0 实测：VRM 装配用 identity 即正确，镜像方案会让四肢折进身体；已在 `binder` 默认值与单测钉住                                                                                                                                                                                                                        |
+| VRM 导出裁掉了未激活的换装件                             | 中            | M0 就核对 `khr_hat` / `khr_shoes` / `khr_bikini` / `khr_bag` 存在；缺失则调 Mochiya 导出设置重导                                                                                                                                                                                                                     |
+| 材质属性名对不上 lilToon uniform                         | 中            | 写前查 `lilToonProperties`，未命中计数并在面板列出；不静默、不替换材质                                                                                                                                                                                                                                               |
+| ~~`setPlayableWeight` 未生效~~                           | —             | M3 已接（含 `blendDuration` 淡入），调试台可实时改五个播放层权重                                                                                                                                                                                                                                                     |
+| FX 层按文档顺序叠加会压死人形骨骼                        | 高            | 已按实测改成「FX 不写人形 transform」（§6.4）。若将来换头像、其 FX 层确实需要驱动骨骼（例如坐姿在 FX 里裁），要用 `fxHumanoidWrites` 对照复核                                                                                                                                                                        |
+| 四元数分量各自插值导致关节抖动                           | 高            | 导出器按时间轴合并 + 单位化；单测钉住「两关键帧中间值模长为 1」                                                                                                                                                                                                                                                      |
+| 68 MB VRM 首屏卡顿                                       | 高            | 已有分帧预热方案；加载遮罩不撤                                                                                                                                                                                                                                                                                       |
+| bundle 体积失控                                          | 低            | 常量曲线压缩 + 单文件上限 8 MB；超了按 playable 分片                                                                                                                                                                                                                                                                 |
+| 14 个镜像 state 行为不对                                 | 低            | 第一版按非镜像播并计数；第二期实现 `mirror`（绕 YZ 翻转局部旋转）                                                                                                                                                                                                                                                    |
+| 表情锁 / 眨眼两套系统打架                                | 中            | `vrc.*` 独占给 `expressionManager`；`BLINK` 层若用 `eye_blink`（非 `vrc.*`），面板覆盖层要能屏蔽                                                                                                                                                                                                                     |
+| mask 是否也该挡住 blendShape / 材质曲线                  | 中            | 目前只挡 transform / 骨骼通道（`morph` / `mat` 一律放行）。AvatarMask 的 UI 只有 humanoid 与 transform 两段，但 Unity 内部是按「曲线绑定的 transform 路径」筛的，理论上会连 blendShape 一起挡。koharu 只有 `fx/ACTION` 带 mask 且它不写 morph，验收项不受影响；真机对照时用「ACTION 层播放带表情的动作」这条路径复核 |
+| `FreeformCartesian2D` / `SimpleDirectional2D` 走兜底算法 | 低            | 本项目 6 棵树里没有这两种（3 棵 Simple1D + 3 棵 FreeformDirectional2D），兜底会自己报 `tree:<type>` 计数                                                                                                                                                                                                             |
+| Unity MCP 只用于导出，不进构建                           | —             | 运行时与页面不得引用任何 `D:\` 路径；CI 不依赖 Unity                                                                                                                                                                                                                                                                 |
 
 ---
 
@@ -529,7 +683,7 @@ Base / Additive / Gesture / Action / FX 同时求值 + 权重混合；手势 pad
 
 ```bash
 pnpm lint && pnpm typecheck
-pnpm test                      # 127 passed / 1 skipped，其中 tests/unity-animator 63 条
+pnpm test                      # 137 passed / 1 skipped，其中 tests/unity-animator 75 条
 docker compose up -d --build next-frontend   # http://127.0.0.1:3000/experience/avatar-lab
 ```
 
@@ -538,14 +692,15 @@ docker compose up -d --build next-frontend   # http://127.0.0.1:3000/experience/
 - [x] 帽子 / 鞋 / 包 开关互不影响；`BIKINI_ENABLE` 会把鞋切成凉鞋（M2 无头实测）
 - [x] `BLUSH_TOTAL` 滑杆 0→1 有连续渐变（材质 `_Color2nd` 的 alpha 精确跟随）
 - [x] 0 权重 GATE 层生效（`GestureLeft=3` → `EM_EMOTE_SELECT_L=3`）
-- [ ] 默认姿势与 Unity idle 一致，脚底贴地，朝向正确（M2 只挂 FX，姿势来自 `ACTION/IDLE Stand`，M3 挂 Base 后再判）
-- [ ] 8 个手势左右手都对，松手后完整回到 idle
-- [ ] 切换开关时层权重淡入（>100 ms 可见过渡但不闪；`setPlayableWeight` 仍未接）
+- [x] 默认姿势与 Unity idle 一致（M3 挂上 Base 后由 `Base Layer/Standing` 提供，`Upright=1` / `TrackingType=6` 缺一不可）
+- [x] 8 个手势左右手都对，松手后完整回到 idle（14 次切换，32 根手骨最大夹角 0.00°）
+- [x] `setPlayableWeight` 接通（84 条）：带 `blendDuration` 时线性淡入，`Action` 表情期间 1→0→1
+- [ ] 切换开关时层权重淡入目视无闪跳（M4 用真实表情流程复核）
 - [ ] 表情面板选中的 morph 不被 Animator 覆盖回去
 - [ ] 眨眼 / 口型正常，与表情面板不叠两套
 - [ ] 状态检查器显示的 state 与 Unity Animator 窗口一致
-- [x] 未支持曲线计数与导出器统计一致（`missingNode/missingMorph/missingMaterial = 0`；`ignored` 只剩 `setPlayableWeight`）
-- [ ] 中端独显 60 fps，集显 ≥ 30 fps（当前 60 fps / 416 槽 / 34 层）
+- [x] 未支持曲线计数与导出器统计一致（`missingNode/missingMorph/missingMaterial = 0`；`ignored` 已无 `setPlayableWeight`）
+- [ ] 中端独显 60 fps，集显 ≥ 30 fps（当前 60 fps / 276 槽 / 39 层）
 
 ---
 

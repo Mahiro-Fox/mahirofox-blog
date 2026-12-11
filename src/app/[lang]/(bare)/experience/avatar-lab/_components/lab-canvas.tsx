@@ -14,25 +14,28 @@ import { createBindingTable } from '@/lib/unity-animator/bindings';
 import { buildNodeIndex } from '@/lib/unity-animator/bundle';
 import type { AvatarBundle, BundleClip } from '@/lib/unity-animator/types';
 
-/** M2 跑整个 FX 播放层的 34 层；M3 会再并上 Base / Additive / Gesture / Action */
-const TARGET_PLAYABLE = 'fx';
-
-/** 播放控制放在可变对象里，滑动时间轴不触发 React 重渲染 */
-export interface LabControls {
-  playing: boolean;
-  time: number;
-  mirror: boolean;
-}
-
+/** M3：五个播放层（Base / Additive / Gesture / Action / FX）同时求值 */
 export interface LabLayerStat {
   index: number;
   name: string;
+  /** 所属播放层 id */
+  playable: string;
+  /** 有效权重 = 层权重 × 播放层权重 */
   weight: number;
   state: string;
   normalized: number;
   progress: number | null;
   mask: number;
   contributing: boolean;
+}
+
+export interface LabPlayableStat {
+  id: string;
+  name: string;
+  blend: 'override' | 'additive';
+  weight: number;
+  goal: number;
+  layers: number;
 }
 
 export interface LabStats {
@@ -48,7 +51,15 @@ export interface LabStats {
   /** M0 单 clip 模式的播放时间 */
   time: number;
   layers?: LabLayerStat[];
+  playables?: LabPlayableStat[];
   params?: Record<string, number>;
+}
+
+/** 播放控制放在可变对象里，滑动时间轴不触发 React 重渲染 */
+export interface LabControls {
+  playing: boolean;
+  time: number;
+  mirror: boolean;
 }
 
 export type LabMode = 'stack' | 'clip';
@@ -89,10 +100,7 @@ function Scene({
     [scene, table]
   );
   const animator = useMemo(
-    () =>
-      binder
-        ? createAnimator(bundle, binder, { playableId: TARGET_PLAYABLE })
-        : null,
+    () => (binder ? createAnimator(bundle, binder) : null),
     [binder, bundle]
   );
 
@@ -156,6 +164,7 @@ function Scene({
         layers: snapshot.layers.map((layer) => ({
           index: layer.index,
           name: layer.name,
+          playable: layer.playable,
           weight: layer.weight,
           state: layer.stateName,
           normalized: layer.normalized,
@@ -163,6 +172,7 @@ function Scene({
           mask: layer.mask,
           contributing: layer.contributing,
         })),
+        playables: snapshot.playables.map((item) => ({ ...item })),
         params: snapshot.params,
       };
     } else if (clip) {

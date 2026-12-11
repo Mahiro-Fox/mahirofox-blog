@@ -45,3 +45,46 @@ export function maskCovers(layer: BundleLayer): number {
   if (!layer.mask) return -1;
   return (layer.mask.bones?.length ?? 0) + (layer.mask.paths?.length ?? 0);
 }
+
+/**
+ * FX 播放层的人形骨骼过滤器。
+ *
+ * 为什么需要：Unity 里 FX 是最后叠加的播放层，但它的职责是表情 / 材质 / 道具。koharu 的
+ * FX/ACTION 层恒定按权重 1 写全身（`IDLE Stand` = `c__khr_wait_base`，52 条曲线含手指，
+ * 整层 7561 条人形曲线），照 Unity 的顺序叠加会把 **base 的移动和 Gesture 的手势一起压死**
+ * ——实测 `VelocityZ=2` 时 `UpperLeg.L` 一动不动、`GestureLeft=1` 时手指不变。
+ * 而 VRChat 里这个头像走路和手势都正常，说明 FX 层的人形 transform 写入不参与混合
+ * （docs §6.4 有实测数据）。
+ *
+ * 只挡「人形骨骼自己的 transform 通道」：挂在 `Hand.R` 下的枪、`khr_hat` 这类道具，
+ * 以及 morph / active / 材质通道都不受影响，FX 的本职工作照旧。
+ */
+export function buildFxHumanoidFilter(
+  table: BindingTable,
+  humanoid: ReadonlySet<string>
+): Uint8Array | null {
+  if (humanoid.size === 0) return null;
+  const flags = new Uint8Array(table.refs.length).fill(1);
+  let blocked = 0;
+  for (let i = 0; i < table.refs.length; i++) {
+    const ref = table.refs[i];
+    if (ref.ch === 'morph' || ref.ch === 'mat' || ref.ch === 'active') continue;
+    if (humanoid.has(ref.path)) {
+      flags[i] = 0;
+      blocked += 1;
+    }
+  }
+  return blocked > 0 ? flags : null;
+}
+
+/** 合并两张过滤器（都允许才允许） */
+export function intersectFilters(
+  a: Uint8Array | null,
+  b: Uint8Array | null
+): Uint8Array | null {
+  if (!a) return b;
+  if (!b) return a;
+  const merged = new Uint8Array(a.length);
+  for (let i = 0; i < a.length; i++) merged[i] = a[i] && b[i] ? 1 : 0;
+  return merged;
+}

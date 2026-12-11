@@ -366,6 +366,122 @@ describe('子状态机（Input Converter 形态）', () => {
     expect(runtime.snapshot().stateName).toBe('E3');
     expect(store.get('SEL')).toBe(3);
   });
+
+  /**
+   * koharu 的 Gesture 是「机器 exit-up」形态：state 的 exit 先落到机器节点上的
+   * `exit: true` 转移，再回到根机器的入口转移，重新按参数挑一次。少了这一步，
+   * 手指永远停在 Neutral（M3 真机就是这个症状）。
+   */
+  function gestureLayer(): BundleLayer {
+    return layer(
+      'Hand L',
+      'SET0/N',
+      [
+        state('SET0/N', {
+          machine: 'Hand L/SET0',
+          transitions: [
+            {
+              to: '',
+              exit: true,
+              duration: 0,
+              hasExitTime: false,
+              exitTime: 0,
+              conditions: [{ param: 'G', mode: 'notEqual', threshold: 0 }],
+            },
+          ],
+        }),
+        state('SET0/F', {
+          machine: 'Hand L/SET0',
+          transitions: [
+            {
+              to: '',
+              exit: true,
+              duration: 0,
+              hasExitTime: false,
+              exitTime: 0,
+              conditions: [{ param: 'G', mode: 'notEqual', threshold: 1 }],
+            },
+          ],
+        }),
+      ],
+      {
+        machines: {
+          'Hand L': {
+            name: 'Hand L',
+            default: 'Hand L/SET0/N',
+            entries: [
+              {
+                to: 'Hand L/SET0/N',
+                toMachine: 'Hand L/SET0',
+                duration: 0,
+                hasExitTime: false,
+                exitTime: 0,
+                conditions: [{ param: 'SET', mode: 'equals', threshold: 0 }],
+              },
+            ],
+            anyState: [],
+            exits: [],
+          },
+          'Hand L/SET0': {
+            name: 'SET0',
+            parent: 'Hand L',
+            default: 'Hand L/SET0/N',
+            entries: [
+              {
+                to: 'Hand L/SET0/N',
+                duration: 0,
+                hasExitTime: false,
+                exitTime: 0,
+                conditions: [{ param: 'G', mode: 'equals', threshold: 0 }],
+              },
+              {
+                to: 'Hand L/SET0/F',
+                duration: 0,
+                hasExitTime: false,
+                exitTime: 0,
+                conditions: [{ param: 'G', mode: 'equals', threshold: 1 }],
+              },
+            ],
+            anyState: [],
+            // 机器节点自己的 exit-up：退出到上层，让根机器重新走入口转移
+            exits: [
+              {
+                to: '',
+                exit: true,
+                duration: 0,
+                hasExitTime: false,
+                exitTime: 0,
+                conditions: [],
+              },
+            ],
+          },
+        },
+      }
+    );
+  }
+
+  it('机器 exit-up 后重跑父机器入口转移（手势能来回切）', () => {
+    const { store, host } = setup(
+      [
+        { name: 'G', type: 'int', default: 0 },
+        { name: 'SET', type: 'int', default: 0 },
+      ],
+      HAT_CLIPS
+    );
+    const runtime = createLayerRuntime(gestureLayer());
+
+    runtime.update(0.016, host, 1);
+    expect(runtime.snapshot().stateName).toBe('SET0/N');
+    expect(runtime.snapshot().machine).toBe('Hand L/SET0');
+
+    store.set('G', 1);
+    runtime.update(0.016, host, 1);
+    expect(runtime.snapshot().stateName).toBe('SET0/F');
+
+    store.set('G', 0);
+    runtime.update(0.016, host, 1);
+    expect(runtime.snapshot().stateName).toBe('SET0/N');
+  });
 });
 
 describe('参数与行为', () => {

@@ -63,6 +63,7 @@ export function layer(
     index: 0,
     name,
     weight: 1,
+    blend: 'override',
     mask: null,
     entry: entryId,
     root: name,
@@ -79,6 +80,10 @@ export function makeBundle(input: {
   clips?: Record<string, BundleClip>;
   layers?: BundleLayer[];
   playableWeight?: number;
+  /** 多播放层场景（M3 五层堆栈）；传了就忽略 `layers` */
+  playables?: BundlePlayable[];
+  /** 人形骨骼名 → 路径（FX 层过滤用） */
+  humanoid?: Record<string, string>;
 }): AvatarBundle {
   const playable: BundlePlayable = {
     id: 'fx',
@@ -87,16 +92,22 @@ export function makeBundle(input: {
     blend: 'override',
     layers: input.layers ?? [],
   };
+  const playables = input.playables ?? [playable];
 
   return {
-    version: 3,
-    avatar: { name: 'test', vrm: '/test.vrm', rotationY: 0 },
+    version: 5,
+    avatar: {
+      name: 'test',
+      vrm: '/test.vrm',
+      rotationY: 0,
+      humanoid: input.humanoid,
+    },
     params: input.params ?? [],
-    playables: [playable],
+    playables,
     defaults: { active: {} },
     clips: input.clips ?? {},
     stats: {
-      layers: playable.layers.length,
+      layers: playables.reduce((sum, item) => sum + item.layers.length, 0),
       states: 0,
       transitions: 0,
       clips: Object.keys(input.clips ?? {}).length,
@@ -107,4 +118,13 @@ export function makeBundle(input: {
       mirroredStates: 0,
     },
   };
+}
+
+/** 单个播放层的小包装，供五层堆栈的用例拼装 */
+export function playable(
+  id: string,
+  layers: BundleLayer[],
+  blend: 'override' | 'additive' = 'override'
+): BundlePlayable {
+  return { id, name: id.toUpperCase(), weight: 1, blend, layers };
 }

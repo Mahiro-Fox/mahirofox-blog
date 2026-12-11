@@ -9,6 +9,11 @@
  *
  * 每帧都以静止姿势（binder 抓的绑定姿势）为起点，未被子节点触碰的槽位不写，
  * 交给 spring bone 与其它系统；这与 docs §6.1「只写有层写入的绑定」一致。
+ *
+ * additive 层（`khr_Additive` 的 Idle）走另一条路：它加的是「相对静止姿势的增量」，
+ * 不是绝对值。Unity 的公式是 `value + (clipValue − referencePose) * weight`，
+ * 四元数是 `q * slerp(identity, clipQ * inverse(restQ), weight)`。参考姿势取 binder
+ * 抓到的静止姿势（= VRM 的 T-pose），与 Unity 里 humanoid 的 additive reference 一致。
  */
 
 import * as THREE from 'three';
@@ -17,8 +22,10 @@ import type { BindingTable } from './bindings';
 
 export interface Compositor {
   beginFrame(): void;
-  /** 叠加一层的结果值（`values` 是层内已归一的值，`weight` 是该层的有效权重） */
+  /** 叠加一层 override 结果（`values` 是层内已归一的值，`weight` 是该层的有效权重） */
   blend(index: number, values: number[], weight: number): void;
+  /** 叠加一层 additive 增量（`values` 是绝对采样值，内部减去静止姿势） */
+  blendAdditive(index: number, values: number[], weight: number): void;
   /** 把槽位按 `weight` 拉回静止值（writeDefaults 用） */
   blendRest(index: number, weight: number): void;
   /** 把本帧结果写进 three */
@@ -42,6 +49,9 @@ export function createCompositor(
   const out = [0, 0, 0, 0];
   const quatA = new THREE.Quaternion();
   const quatB = new THREE.Quaternion();
+  const quatRest = new THREE.Quaternion();
+  const quatRestInv = new THREE.Quaternion();
+  const IDENTITY = new THREE.Quaternion();
   let size = 0;
 
   function arityOf(index: number): number {
@@ -102,6 +112,68 @@ export function createCompositor(
     }
   }
 
+  /**
+   * additive：加「相对静止姿势的增量」。
+   * `active`（0/1 step）与 `mat`（材质属性）在 additive 层没有「增量」语义，退回 override；
+   * 绑不到静止值的槽位同样退回 override，避免写出 NaN。
+   */
+  function blendAdditive(index: number, incoming: number[], weight: number) {
+    if (weight <= EPS) return;
+    const channel = table.refs[index].ch;
+    if (
+      channel === 'active' ||
+      channel === 'mat' ||
+      !binder.base(index, base)
+    ) {
+      blend(index, incoming, weight);
+      return;
+    }
+    ensure(index);
+    const offset = index * MAX_ARITY;
+    const arity = arityOf(index);
+    const w = Math.min(1, weight);
+
+    if (channel === 'rot') {
+      quatRest.set(base[0], base[1], base[2], base[3]);
+      if (quatRest.lengthSq() < 1e-8) {
+        blend(index, incoming, w);
+        return;
+      }
+      quatRest.normalize();
+      // delta = clipQ ∘ restQ⁻¹，再按权重向单位四元数收缩
+      quatB
+        .set(
+          incoming[0] ?? 0,
+          incoming[1] ?? 0,
+          incoming[2] ?? 0,
+          incoming[3] ?? 1
+        )
+        .normalize();
+      quatRestInv.copy(quatRest).invert();
+      quatB.multiply(quatRestInv);
+      quatB.slerp(IDENTITY, 1 - w);
+
+      quatA.set(
+        values[offset],
+        values[offset + 1],
+        values[offset + 2],
+        values[offset + 3]
+      );
+      if (quatA.lengthSq() < 1e-8) quatA.identity();
+      quatA.multiply(quatB).normalize();
+      values[offset] = quatA.x;
+      values[offset + 1] = quatA.y;
+      values[offset + 2] = quatA.z;
+      values[offset + 3] = quatA.w;
+      return;
+    }
+
+    for (let k = 0; k < arity; k++) {
+      const reference = base[k] ?? 0;
+      values[offset + k] += ((incoming[k] ?? reference) - reference) * w;
+    }
+  }
+
   function blendRest(index: number, weight: number) {
     if (weight <= EPS) return;
     ensure(index);
@@ -125,6 +197,7 @@ export function createCompositor(
       size = 0;
     },
     blend,
+    blendAdditive,
     blendRest,
     commit,
     count: () => size,

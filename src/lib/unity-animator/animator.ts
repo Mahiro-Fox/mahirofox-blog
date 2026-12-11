@@ -1,19 +1,29 @@
 /**
- * 运行时门面：参数 + 播放层内所有层的状态机 + 顺序合成 + 写盘。
+ * 运行时门面：参数 + 五个播放层内所有层的状态机 + 顺序合成 + 写盘。
  *
- * M2 的口径（docs §6.4 / §10 M2）：
+ * 口径（docs §6.4 / §10 M2-M3）：
  * - **所有层都 tick，不管层权重**。koharu 的 FX 里有 8 个权重 0 的层，其中 6 个是 GATE 层，
  *   它们一个曲线都不写，只靠 `setParams` 决定别的层走哪条分支；跳过 tick 会让整条开关链路失效。
- * - 层内先按状态机给出的贡献在累加器里合成一份「这一层的值」，再按层权重顺序叠加到帧结果上。
+ * - **五个播放层按 VRChat 的固定顺序堆叠**：Base → Additive → Gesture → Action → FX。
+ *   顺序决定谁压谁，不能按 bundle 里的数组顺序随便来（导出顺序目前一致，但语义要靠常量钉住）。
+ * - 层内先按状态机给出的贡献在累加器里合成一份「这一层的值」，再按有效权重叠加到帧结果上。
+ *   additive 层走 `blendAdditive`（加相对静止姿势的增量），其余走 override。
+ * - **播放层的初始权重见 `PLAYABLE_DEFAULT_WEIGHT`**：Base / Additive / Gesture / FX 常开，
+ *   Action 默认 0，由 `VRCPlayableLayerControl` 抬起来；控制器资产里的层权重不是播放层权重。
+ *   （Unity 里索引 0 的层权重恒为 1，这一点在导出时已经固化。）
  * - mask 在采样阶段过滤（`buildMaskFilter`），不做写盘阶段的二次判断。
- * - 层权重 = `layer.weight`（M4 再由 setLayerWeight 动态改）；`solo` 只是调试开关。
+ * - solo 只是调试开关：被 solo 掉的层权重按 0 算，但**照常 tick**（否则 GATE 链路会断）。
  */
 
 import { createAccumulator } from './accumulator';
 import { emptyStats, type ApplyStats, type Binder } from './binder';
 import { createCompositor } from './composite';
 import { curveArity, sampleCurve } from './curve';
-import { buildMaskFilter } from './mask';
+import {
+  buildFxHumanoidFilter,
+  buildMaskFilter,
+  intersectFilters,
+} from './mask';
 import { createParams, type ParamStore } from './params';
 import {
   createLayerRuntime,
@@ -29,9 +39,28 @@ import type {
   Motion,
 } from './types';
 
+/** VRChat 五层的堆叠顺序；不在表里的播放层排在最后 */
+export const PLAYABLE_ORDER = ['base', 'additive', 'gesture', 'action', 'fx'];
+
+/**
+ * 播放层初始权重。VRChat 运行时口径：Base / Additive / Gesture / FX 常开，
+ * **Action 默认 0**，由 Action 状态里的 `VRCPlayableLayerControl` 抬到 1（koharu 有 42 条）。
+ * 控制器资产里的 defaultWeight 是「层」的字段，不是播放层的，不能直接拿来当初始值。
+ */
+export const PLAYABLE_DEFAULT_WEIGHT: Record<string, number> = {
+  base: 1,
+  additive: 1,
+  gesture: 1,
+  action: 0,
+  fx: 1,
+};
+
 export interface LayerStatus extends LayerSnapshot {
   index: number;
   name: string;
+  /** 所属播放层 id（base / additive / gesture / action / fx） */
+  playable: string;
+  /** 有效权重 = 层权重 × 播放层权重（含淡入淡出与 solo） */
   weight: number;
   /** mask 覆盖的路径数；-1 表示没有 mask */
   mask: number;
@@ -39,8 +68,21 @@ export interface LayerStatus extends LayerSnapshot {
   contributing: boolean;
 }
 
+export interface PlayableStatus {
+  id: string;
+  name: string;
+  blend: 'override' | 'additive';
+  /** 当前权重（淡入淡出中会与 goal 不同） */
+  weight: number;
+  /** 目标权重 */
+  goal: number;
+  layers: number;
+}
+
 export interface AnimatorSnapshot {
+  /** 主播放层（默认 fx），单层模式下就是它自己 */
   playable: string;
+  playables: PlayableStatus[];
   layers: LayerStatus[];
   params: Record<string, number>;
   /** 本帧被写过的槽位数 */
@@ -57,26 +99,61 @@ export interface Animator {
   snapshot(): AnimatorSnapshot;
   /** 未实现的行为 / 曲线计数，调试面板用 */
   ignored(): Record<string, number>;
-  /** 只看某一层（其余层权重按 0 处理但仍 tick），传 null 取消 */
-  setSolo(layerName: string | null): boolean;
+  /** 只看某一层（其余层权重按 0 处理但仍 tick）；`playable` 用于消歧同名层（两个 Idle） */
+  setSolo(layerName: string | null, playable?: string): boolean;
   solo(): string | null;
   playable(): BundlePlayable | null;
+  /** 直接设置播放层权重（不走淡入）；id 为 base / additive / gesture / action / fx */
+  setPlayableWeight(id: string, weight: number, duration?: number): boolean;
 }
 
 export interface AnimatorOptions {
-  /** 默认 'fx'；M3 会同时挂五个播放层 */
+  /**
+   * 只挂某一个播放层（调试/单层定位用）；不传则按五层堆栈。
+   * M2 的调试台传的就是 'fx'。
+   */
   playableId?: string;
+  /**
+   * 允许 FX 层写人形骨骼（默认 false）。默认行为与 VRChat 一致：
+   * FX 只负责表情 / 材质 / 道具，不抢 base 的移动与 Gesture 的手势。
+   * 打开只用于对照「按 Unity 顺序叠加会怎样」。
+   */
+  fxHumanoidWrites?: boolean;
+}
+
+interface PlayableState {
+  id: string;
+  name: string;
+  blend: 'override' | 'additive';
+  weight: number;
+  goal: number;
+  /** 淡入淡出速率（单位/秒），0 表示已到位 */
+  rate: number;
+  layers: number;
 }
 
 interface Entry {
+  playable: PlayableState;
   layer: BundleLayer;
   runtime: LayerRuntime;
   filter: Uint8Array | null;
   maskCount: number;
+  /** 层自身权重；索引 0 恒为 1 */
   weight: number;
   host: LayerHost;
   /** 本层所有 clip 会写到的槽位（writeDefaults 用） */
   slots?: number[];
+}
+
+const EPS = 1e-6;
+
+function clamp01(value: number): number {
+  return value < 0 ? 0 : value > 1 ? 1 : value;
+}
+
+/** "Action" / "FX" / "Gesture" / "Additive" → bundle 里的播放层 id */
+export function playableIdOf(name: string): string {
+  return name.toLowerCase();
 }
 
 export function createAnimator(
@@ -91,17 +168,51 @@ export function createAnimator(
   const scratch = [0, 0, 0, 0];
   const ignoredCounts: Record<string, number> = {};
 
-  const selected =
-    bundle.playables.find((item) => item.id === (options.playableId ?? 'fx')) ??
-    bundle.playables[0] ??
+  const stack = [...bundle.playables].sort(
+    (a, b) => rankOf(a.id) - rankOf(b.id)
+  );
+  const active = options.playableId
+    ? stack.filter((item) => item.id === options.playableId)
+    : stack;
+
+  const playables: PlayableState[] = active.map((item) => {
+    const initial = PLAYABLE_DEFAULT_WEIGHT[item.id] ?? 1;
+    return {
+      id: item.id,
+      name: item.name,
+      blend: item.blend,
+      weight: initial,
+      goal: initial,
+      rate: 0,
+      layers: item.layers.length,
+    };
+  });
+
+  const primary =
+    active.find((item) => item.id === (options.playableId ?? 'fx')) ??
+    active[0] ??
     null;
 
   const entries: Entry[] = [];
 
+  // FX 层不覆盖人形骨骼（见 mask.ts 的 buildFxHumanoidFilter 与 docs §6.4）
+  const humanoidPaths = new Set(
+    Object.values(bundle.avatar.humanoid ?? {}).filter(Boolean)
+  );
+  const fxFilter = options.fxHumanoidWrites
+    ? null
+    : buildFxHumanoidFilter(table, humanoidPaths);
+
   const resetCache = new Map<BundleState, number[]>();
   let soloName: string | null = null;
+  let soloPlayable: string | null = null;
   let stats: ApplyStats = emptyStats();
   let composited = 0;
+
+  function rankOf(id: string): number {
+    const rank = PLAYABLE_ORDER.indexOf(id);
+    return rank < 0 ? PLAYABLE_ORDER.length : rank;
+  }
 
   function slotsOfMotion(motion: Motion | null): Set<number> {
     const slots = new Set<number>();
@@ -147,6 +258,39 @@ export function createAnimator(
     return slots;
   }
 
+  function setPlayableWeight(
+    id: string,
+    weight: number,
+    duration = 0
+  ): boolean {
+    const target = playables.find((item) => item.id === playableIdOf(id));
+    if (!target) return false;
+    const next = clamp01(weight);
+    target.goal = next;
+    if (duration <= EPS) {
+      target.weight = next;
+      target.rate = 0;
+    } else {
+      target.rate = (next - target.weight) / duration;
+    }
+    return true;
+  }
+
+  /** 淡入淡出推进；koharu 的 Action 层靠这条从 1 压到 0 再放回 1 */
+  function tickPlayableWeights(delta: number) {
+    for (const item of playables) {
+      if (item.rate === 0) continue;
+      item.weight += item.rate * delta;
+      if (
+        (item.rate > 0 && item.weight >= item.goal) ||
+        (item.rate < 0 && item.weight <= item.goal)
+      ) {
+        item.weight = item.goal;
+        item.rate = 0;
+      }
+    }
+  }
+
   const host: LayerHost = {
     clip(key) {
       return bundle.clips[key] ?? null;
@@ -161,13 +305,11 @@ export function createAnimator(
       params.consumeTrigger(name);
     },
     onLayerWeight() {
-      // M4：控制器内层权重
+      // M4：控制器内层权重（VRCAnimatorLayerControl，本工程 0 个）
       ignoredCounts.setLayerWeight = (ignoredCounts.setLayerWeight ?? 0) + 1;
     },
-    onPlayableWeight() {
-      // M3：播放层权重（koharu 的 Action 层靠它从 1 压到 0）
-      ignoredCounts.setPlayableWeight =
-        (ignoredCounts.setPlayableWeight ?? 0) + 1;
+    onPlayableWeight(playable, weight, duration) {
+      setPlayableWeight(playable, weight, duration);
     },
     onUnsupported(what) {
       ignoredCounts[what] = (ignoredCounts[what] ?? 0) + 1;
@@ -179,15 +321,20 @@ export function createAnimator(
     return { ...host, resetSlots: (state) => resetSlotsFor(state, entry) };
   }
 
-  if (selected) {
-    for (const layer of selected.layers) {
+  for (const playable of playables) {
+    const source = active.find((item) => item.id === playable.id);
+    if (!source) continue;
+    for (const layer of source.layers) {
+      const base = buildMaskFilter(layer, table);
       const entry: Entry = {
+        playable,
         layer,
         runtime: createLayerRuntime(layer),
-        filter: buildMaskFilter(layer, table),
+        filter: playable.id === 'fx' ? intersectFilters(base, fxFilter) : base,
         maskCount: layer.mask
           ? (layer.mask.bones?.length ?? 0) + (layer.mask.paths?.length ?? 0)
           : -1,
+        // 层权重直接取导出值；索引 0 的「恒为 1」已在导出时固化（见 docs §6.4）
         weight: layer.weight,
         host: null as unknown as LayerHost,
       };
@@ -197,18 +344,23 @@ export function createAnimator(
   }
 
   function effectiveWeight(entry: Entry): number {
-    if (soloName && entry.layer.name !== soloName) return 0;
-    return entry.weight;
+    if (soloName) {
+      if (entry.layer.name !== soloName) return 0;
+      if (soloPlayable && entry.playable.id !== soloPlayable) return 0;
+    }
+    return entry.weight * entry.playable.weight;
   }
 
   function update(delta: number): ApplyStats {
     stats = emptyStats();
     compositor.beginFrame();
+    tickPlayableWeights(delta);
 
     for (const entry of entries) {
       const weight = effectiveWeight(entry);
       // 权重 0 也要 tick：GATE 层就是靠这个改参数
       const contributions = entry.runtime.update(delta, entry.host, weight);
+      const additive = entry.layer.blend === 'additive';
 
       if (weight > 0) {
         for (const contribution of contributions) {
@@ -228,7 +380,8 @@ export function createAnimator(
       }
 
       accumulator.flush((index, values, layerWeight) => {
-        compositor.blend(index, values, layerWeight);
+        if (additive) compositor.blendAdditive(index, values, layerWeight);
+        else compositor.blend(index, values, layerWeight);
       });
       accumulator.reset();
 
@@ -258,17 +411,27 @@ export function createAnimator(
     snapshot() {
       const layers: LayerStatus[] = entries.map((entry) => {
         const snap = entry.runtime.snapshot();
+        const weight = effectiveWeight(entry);
         return {
           ...snap,
           index: entry.layer.index,
           name: entry.layer.name,
-          weight: effectiveWeight(entry),
+          playable: entry.playable.id,
+          weight,
           mask: entry.maskCount,
-          contributing: effectiveWeight(entry) > 0,
+          contributing: weight > 0,
         };
       });
       return {
-        playable: selected?.id ?? '',
+        playable: primary?.id ?? '',
+        playables: playables.map((item) => ({
+          id: item.id,
+          name: item.name,
+          blend: item.blend,
+          weight: item.weight,
+          goal: item.goal,
+          layers: item.layers,
+        })),
         layers,
         params: params.snapshot(),
         composited,
@@ -278,16 +441,25 @@ export function createAnimator(
     ignored() {
       return { ...ignoredCounts };
     },
-    setSolo(layerName) {
+    setSolo(layerName, playable) {
       if (layerName === null) {
         soloName = null;
+        soloPlayable = null;
         return true;
       }
-      const found = entries.some((entry) => entry.layer.name === layerName);
-      if (found) soloName = layerName;
+      const found = entries.some(
+        (entry) =>
+          entry.layer.name === layerName &&
+          (!playable || entry.playable.id === playable)
+      );
+      if (found) {
+        soloName = layerName;
+        soloPlayable = playable ?? null;
+      }
       return found;
     },
     solo: () => soloName,
-    playable: () => selected,
+    playable: () => primary,
+    setPlayableWeight,
   };
 }

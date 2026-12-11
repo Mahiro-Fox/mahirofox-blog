@@ -108,12 +108,29 @@ namespace AvatarAnimatorExporter
                 w.BeginObject();
                 // v3：子状态机（entries / anyState / exits）+ exit 转移 + state.machine
                 // v2：mask 增加 humanoid 展开后的骨骼路径、BlendTree 增加 blendType
-                w.Key("version").Value(3);
+                w.Key("version").Value(5);
                 w.Key("avatar").BeginObject()
                     .Key("name").Value(Path.GetFileNameWithoutExtension(prefabPath))
                     .Key("vrm").Value("/avatar/koharu/koharu.vrm")
-                    .Key("rotationY").Value(0f)
-                    .EndObject();
+                    .Key("rotationY").Value(0f);
+
+                // 人形骨骼路径表：运行时要把「人形骨骼」和「道具/弹簧骨」分开。
+                // FX 播放层在 Unity 里是最后叠加的，但它写人形骨骼会把 base 的移动和手势层
+                // 一起压死（koharu 的 FX/ACTION 恒定按权重 1 写全身 7561 条人形曲线），
+                // 而 VRChat 里的 FX 只承担表情/材质/道具这些非人形的东西。
+                w.Key("humanoid").BeginObject();
+                foreach (HumanBodyBones bone in Enum.GetValues(typeof(HumanBodyBones)))
+                {
+                    if (bone == HumanBodyBones.LastBone || ctx.animator == null) continue;
+                    var t = ctx.animator.GetBoneTransform(bone);
+                    if (t == null) continue;
+                    var path = AnimationUtility.CalculateTransformPath(t, ctx.root);
+                    if (string.IsNullOrEmpty(path)) continue;
+                    w.Key(bone.ToString()).Value(path);
+                }
+                w.EndObject();
+
+                w.EndObject();
 
                 w.Key("params").BeginArray();
                 foreach (var p in ReadParameters(layers))
@@ -300,7 +317,13 @@ namespace AvatarAnimatorExporter
             w.BeginObject()
                 .Key("index").Value(layer.index)
                 .Key("name").Value(layer.name)
-                .Key("weight").Value(layer.defaultWeight);
+                // 索引 0 是 Unity 的基础层：Inspector 里权重不可编辑、运行时恒为 1，
+                // 控制器资产里保存的 defaultWeight=0 只是这个不可编辑字段的占位值。
+                // VRChat 的 Base / Action 控制器都是这么存的，照抄会让整层一帧都不动。
+                .Key("weight").Value(layer.index == 0 ? 1f : layer.defaultWeight)
+                // 混合模式是**层级**属性：khr_Additive 的 Base Layer 是 Override、
+                // 只有 Idle 层是 Additive，按播放层整体判定会把空层也算成 additive。
+                .Key("blend").Value(layer.additive ? "additive" : "override");
 
             if (layer.mask == null)
             {
@@ -514,6 +537,8 @@ namespace AvatarAnimatorExporter
         public int index;
         public string name;
         public float defaultWeight;
+        /** m_BlendingMode == Additive；层级属性，见 WriteLayer */
+        public bool additive;
         public MaskRec mask;
         public string entryId;
         public string rootMachine;
@@ -721,6 +746,8 @@ namespace AvatarAnimatorExporter
                     index = i,
                     name = layer.name,
                     defaultWeight = layer.defaultWeight,
+                    additive =
+                        layer.blendingMode == AnimatorLayerBlendingMode.Additive,
                 };
 
                 if (layer.avatarMask != null)
@@ -905,7 +932,10 @@ namespace AvatarAnimatorExporter
                 duration = state != null ? state.duration : 0f,
                 hasExitTime = state != null && state.hasExitTime,
                 exitTime = state != null ? state.exitTime : 0f,
-                exit = state != null && state.isExit,
+                // isExit 在基类上（AnimatorTransition 也有）。之前只在 AnimatorStateTransition
+                // 上读，机器节点那条「退出到上层」的转移就被当成无目标的空转移丢掉了，
+                // 表现是手势切走后回不来（子机退出后父机的入口转移不重跑）。
+                exit = t.isExit,
             };
 
             if (!rec.exit && !FillTarget(rec, t, ids, machinePairs)) return null;

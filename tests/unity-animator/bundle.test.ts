@@ -11,7 +11,7 @@ import type { AvatarBundle } from '@/lib/unity-animator/types';
 
 function minimalBundle(over: Partial<AvatarBundle> = {}): AvatarBundle {
   return {
-    version: 3,
+    version: 5,
     avatar: { name: 'test', vrm: '/test.vrm', rotationY: 0 },
     params: [{ name: 'HAT_ENABLE', type: 'bool', default: 0 }],
     playables: [
@@ -25,6 +25,7 @@ function minimalBundle(over: Partial<AvatarBundle> = {}): AvatarBundle {
             index: 0,
             name: 'Hat',
             weight: 0,
+            blend: 'override',
             mask: null,
             entry: 'Hat/INIT',
             root: 'Hat',
