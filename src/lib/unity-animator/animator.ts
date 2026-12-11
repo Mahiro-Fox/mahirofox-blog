@@ -33,6 +33,7 @@ import {
 } from './state-machine';
 import type {
   AvatarBundle,
+  BundleClip,
   BundleLayer,
   BundlePlayable,
   BundleState,
@@ -167,6 +168,28 @@ export function createAnimator(
   const table = binder.table;
   const scratch = [0, 0, 0, 0];
   const ignoredCounts: Record<string, number> = {};
+
+  /**
+   * additive 层的参考姿势：Unity 默认取「该 clip 自己的第 0 帧」而不是骨架 bind pose。
+   * 每个 clip 只算一次，之后按槽位查表；本工程只有 `_khr_wait_additive` 会用到。
+   */
+  const clipRefs = new WeakMap<BundleClip, Map<number, Float32Array>>();
+  function referencesOf(clip: BundleClip): Map<number, Float32Array> {
+    const cached = clipRefs.get(clip);
+    if (cached) return cached;
+    const map = new Map<number, Float32Array>();
+    for (const curve of clip.curves) {
+      const index = table.indexOf(curve);
+      if (index < 0) continue;
+      sampleCurve(curve, 0, scratch);
+      const arity = curveArity(curve);
+      const ref = new Float32Array(arity);
+      for (let k = 0; k < arity; k++) ref[k] = scratch[k];
+      map.set(index, ref);
+    }
+    clipRefs.set(clip, map);
+    return map;
+  }
 
   const stack = [...bundle.playables].sort(
     (a, b) => rankOf(a.id) - rankOf(b.id)
@@ -364,6 +387,21 @@ export function createAnimator(
       const contributions = entry.runtime.update(delta, entry.host, weight);
       const additive = entry.layer.blend === 'additive';
 
+      // additive 层的参考姿势取「本帧权重最大的那段 clip」的第 0 帧；
+      // 本工程的 additive 层是单 state 单 clip，跨 clip 的 crossfade 只剩理论误差。
+      let references: Map<number, Float32Array> | null = null;
+      if (additive && weight > 0) {
+        let dominant: BundleClip | null = null;
+        let dominantWeight = -1;
+        for (const contribution of contributions) {
+          if (contribution.weight > dominantWeight) {
+            dominant = contribution.clip;
+            dominantWeight = contribution.weight;
+          }
+        }
+        if (dominant) references = referencesOf(dominant);
+      }
+
       if (weight > 0) {
         for (const contribution of contributions) {
           for (const curve of contribution.clip.curves) {
@@ -382,7 +420,13 @@ export function createAnimator(
       }
 
       accumulator.flush((index, values, layerWeight) => {
-        if (additive) compositor.blendAdditive(index, values, layerWeight);
+        if (additive)
+          compositor.blendAdditive(
+            index,
+            values,
+            layerWeight,
+            references?.get(index)
+          );
         else compositor.blend(index, values, layerWeight);
       });
       accumulator.reset();

@@ -10,10 +10,17 @@
  * 每帧都以静止姿势（binder 抓的绑定姿势）为起点，未被子节点触碰的槽位不写，
  * 交给 spring bone 与其它系统；这与 docs §6.1「只写有层写入的绑定」一致。
  *
- * additive 层（`khr_Additive` 的 Idle）走另一条路：它加的是「相对静止姿势的增量」，
- * 不是绝对值。Unity 的公式是 `value + (clipValue − referencePose) * weight`，
- * 四元数是 `q * slerp(identity, clipQ * inverse(restQ), weight)`。参考姿势取 binder
- * 抓到的静止姿势（= VRM 的 T-pose），与 Unity 里 humanoid 的 additive reference 一致。
+ * additive 层（`khr_Additive` 的 Idle）走另一条路：加的是「相对参考姿势的增量」，不是绝对值。
+ * 参考姿势**不是骨架的 bind pose，而是该 clip 自己的第 0 帧**——Unity 官方文档写得很清楚
+ * （`AnimationUtility.SetAdditiveReferencePose`：*By default, an animation clip used in an
+ * additive layer uses the pose at time 0 as its reference pose*）。拿 bind pose 当参考，
+ * 呼吸层的「手臂在待机姿势上多转了 17°」会被整段加到 base 上，实测手臂比 Unity 多转 53.8°。
+ *
+ *   rot:    delta = clipQ(t) ∘ refQ⁻¹（父空间），result = slerp(identity, delta, w) ∘ 已有值
+ *           —— 预乘而不是后乘，实测 51 根人形骨骼与 Unity 的平均误差 0.09°（后乘 0.86°）。
+ *   其它:   result = value + (clipValue − refValue) * w
+ *
+ * `active`（显隐）与 `mat`（材质）在 additive 层没有「增量」语义，仍按 override 处理。
  */
 
 import * as THREE from 'three';
@@ -24,8 +31,13 @@ export interface Compositor {
   beginFrame(): void;
   /** 叠加一层 override 结果（`values` 是层内已归一的值，`weight` 是该层的有效权重） */
   blend(index: number, values: number[], weight: number): void;
-  /** 叠加一层 additive 增量（`values` 是绝对采样值，内部减去静止姿势） */
-  blendAdditive(index: number, values: number[], weight: number): void;
+  /** 叠加一层 additive 增量；`reference` 是该层 clip 第 0 帧的值，缺省退回静止姿势 */
+  blendAdditive(
+    index: number,
+    values: number[],
+    weight: number,
+    reference?: Float32Array | null
+  ): void;
   /** 把槽位按 `weight` 拉回静止值（writeDefaults 用） */
   blendRest(index: number, weight: number): void;
   /** 把本帧结果写进 three */
@@ -113,34 +125,46 @@ export function createCompositor(
   }
 
   /**
-   * additive：加「相对静止姿势的增量」。
+   * additive：加「相对参考姿势的增量」，参考姿势默认取该 clip 的第 0 帧（`reference`）。
    * `active`（0/1 step）与 `mat`（材质属性）在 additive 层没有「增量」语义，退回 override；
-   * 绑不到静止值的槽位同样退回 override，避免写出 NaN。
+   * 既没给参考值、又绑不到静止值的槽位同样退回 override，避免写出 NaN。
    */
-  function blendAdditive(index: number, incoming: number[], weight: number) {
+  function blendAdditive(
+    index: number,
+    incoming: number[],
+    weight: number,
+    reference?: Float32Array | null
+  ) {
     if (weight <= EPS) return;
     const channel = table.refs[index].ch;
-    if (
-      channel === 'active' ||
-      channel === 'mat' ||
-      !binder.base(index, base)
-    ) {
+    if (channel === 'active' || channel === 'mat') {
       blend(index, incoming, weight);
       return;
     }
-    ensure(index);
-    const offset = index * MAX_ARITY;
     const arity = arityOf(index);
     const w = Math.min(1, weight);
+    const hasRef = !!reference && reference.length >= arity;
 
     if (channel === 'rot') {
-      quatRest.set(base[0], base[1], base[2], base[3]);
+      if (hasRef) {
+        quatRest.set(
+          reference![0],
+          reference![1],
+          reference![2],
+          reference![3]
+        );
+      } else if (!binder.base(index, base)) {
+        blend(index, incoming, w);
+        return;
+      } else {
+        quatRest.set(base[0], base[1], base[2], base[3]);
+      }
       if (quatRest.lengthSq() < 1e-8) {
         blend(index, incoming, w);
         return;
       }
       quatRest.normalize();
-      // delta = clipQ ∘ restQ⁻¹，再按权重向单位四元数收缩
+      // delta = clipQ ∘ refQ⁻¹（父空间），再按权重向单位四元数收缩
       quatB
         .set(
           incoming[0] ?? 0,
@@ -153,6 +177,8 @@ export function createCompositor(
       quatB.multiply(quatRestInv);
       quatB.slerp(IDENTITY, 1 - w);
 
+      ensure(index);
+      const offset = index * MAX_ARITY;
       quatA.set(
         values[offset],
         values[offset + 1],
@@ -160,7 +186,8 @@ export function createCompositor(
         values[offset + 3]
       );
       if (quatA.lengthSq() < 1e-8) quatA.identity();
-      quatA.multiply(quatB).normalize();
+      // 预乘：增量作用在父空间，等价于 Unity 里把这层当「绕父关节再转一点」
+      quatA.premultiply(quatB).normalize();
       values[offset] = quatA.x;
       values[offset + 1] = quatA.y;
       values[offset + 2] = quatA.z;
@@ -168,9 +195,15 @@ export function createCompositor(
       return;
     }
 
+    if (!hasRef && !binder.base(index, base)) {
+      blend(index, incoming, w);
+      return;
+    }
+    ensure(index);
+    const offset = index * MAX_ARITY;
     for (let k = 0; k < arity; k++) {
-      const reference = base[k] ?? 0;
-      values[offset + k] += ((incoming[k] ?? reference) - reference) * w;
+      const ref = hasRef ? reference![k] : base[k];
+      values[offset + k] += ((incoming[k] ?? ref) - ref) * w;
     }
   }
 

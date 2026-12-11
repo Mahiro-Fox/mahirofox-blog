@@ -18,8 +18,13 @@ function sceneWithAvatar() {
   body.name = 'BodyMesh';
   body.morphTargetDictionary = { eye_blink: 0 };
   body.morphTargetInfluences = [0];
-  root.add(body);
-  return { root, body };
+  const arm = new THREE.Group();
+  arm.name = 'khr_arm';
+  const hips = new THREE.Group();
+  hips.name = 'Hips';
+  arm.add(hips);
+  root.add(body, arm);
+  return { root, body, hips };
 }
 
 /** 单通道 morph 的常量 clip，方便断言「谁压了谁」 */
@@ -45,6 +50,43 @@ const CLIPS: Record<string, BundleClip> = {
   v05: morphAt('v05', 0.5),
   v08: morphAt('v08', 0.8),
   v09: morphAt('v09', 0.9),
+  // 0.2 → 0.9 的线性斜坡：用来验证 additive 的增量是「相对第 0 帧」
+  ramp: clip('ramp', {
+    curves: [
+      {
+        path: 'BodyMesh',
+        ch: 'morph',
+        target: 'eye_blink',
+        mode: 'linear',
+        t: [0, 1],
+        v: [0.2, 0.9],
+      },
+    ],
+  }),
+  // 恒定 20°（绕 X）：base 用的姿势
+  rotBase: clip('rotBase', {
+    curves: [
+      {
+        path: 'khr_arm/Hips',
+        ch: 'rot',
+        mode: 'linear',
+        t: [0],
+        v: [0.1736482, 0, 0, 0.9848078],
+      },
+    ],
+  }),
+  // 0° → 30°（绕 Y）：additive 用，第 0 帧是单位四元数
+  rotAdd: clip('rotAdd', {
+    curves: [
+      {
+        path: 'khr_arm/Hips',
+        ch: 'rot',
+        mode: 'linear',
+        t: [0, 1],
+        v: [0, 0, 0, 1, 0, 0.2588190451, 0, 0.9659258263],
+      },
+    ],
+  }),
 };
 
 function soloLayer(
@@ -72,9 +114,9 @@ function setup(
       playable(id, [item], id === 'additive' ? 'additive' : 'override')
     ),
   });
-  const { root, body } = sceneWithAvatar();
+  const { root, body, hips } = sceneWithAvatar();
   const binder = createBinder(buildNodeIndex(root), createBindingTable(bundle));
-  return { animator: createAnimator(bundle, binder), body };
+  return { animator: createAnimator(bundle, binder), body, hips };
 }
 
 function morphOf(body: THREE.Mesh) {
@@ -104,15 +146,45 @@ describe('五层堆栈', () => {
     expect(morphOf(body)).toBeCloseTo(0.8, 4);
   });
 
-  it('additive 层加的是相对静止姿势的增量', () => {
+  it('additive 的参考姿势是 clip 自己第 0 帧，不是骨架 bind pose', () => {
     const { animator, body } = setup({
       base: soloLayer('base', 'v04'),
-      additive: soloLayer('additive', 'v09', 0.5, 'additive'),
+      additive: soloLayer('additive', 'v09', 1, 'additive'),
     });
     animator.update(0.016);
 
-    // 静止 0 → 增量 0.9 × 0.5 = 0.45，叠在 base 的 0.4 上；当覆盖层算会得到 0.9
-    expect(morphOf(body)).toBeCloseTo(0.85, 4);
+    // clip 全程 0.9、第 0 帧也是 0.9，增量恒为 0 → 结果就是 base 的 0.4。
+    // 按 bind pose(0) 当参考会得到 0.4+0.9=1.3，实测手臂会比 Unity 多转 53.8°。
+    expect(morphOf(body)).toBeCloseTo(0.4, 4);
+  });
+
+  it('additive 加的是「第 0 帧之后」的增量', () => {
+    const { animator, body } = setup({
+      base: soloLayer('base', 'v04'),
+      additive: soloLayer('additive', 'ramp', 0.5, 'additive'),
+    });
+    animator.update(0.5);
+
+    // ramp 在 t=0.5 是 0.55，增量 0.55 − 0.2 = 0.35，×0.5 叠到 0.4 上
+    expect(morphOf(body)).toBeCloseTo(0.575, 3);
+  });
+
+  it('additive 的旋转按父空间预乘（delta ∘ 已有值）', () => {
+    const { animator, hips } = setup({
+      base: soloLayer('base', 'rotBase'),
+      additive: soloLayer('additive', 'rotAdd', 1, 'additive'),
+    });
+    animator.update(0.5);
+
+    // base 20°(X)；additive 在 t=0.5 是 15°(Y)，参考 0° → delta 15°(Y)
+    const base = new THREE.Quaternion(0.1736482, 0, 0, 0.9848078);
+    const delta = new THREE.Quaternion().setFromAxisAngle(
+      new THREE.Vector3(0, 1, 0),
+      Math.PI / 12
+    );
+    const expected = delta.clone().multiply(base);
+    const got = hips.quaternion;
+    expect(Math.abs(got.dot(expected))).toBeGreaterThan(0.9999);
   });
 
   it('Action 播放层默认 0，抬到 1 才生效', () => {

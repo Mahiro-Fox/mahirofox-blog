@@ -444,8 +444,14 @@ useFrame((_, delta) => {
 - 层间合成：**顺序叠加**，`result = lerp(result, layerValue, layerWeight)`，按播放层顺序 + 层 index 从小到大。
   不能一次性加权平均：两层权重都是 1 时平均会各让一半，帽子 / 鞋 / 包这种同目标多层开关会互相吃掉。
   每帧以 binder 抓的静止姿势为起点，未触碰的槽位不写（交给 spring bone）。
-- **additive 层加的是增量**：`value + (clipValue − rest) * w`，四元数 `q * slerp(identity, clipQ * restQ⁻¹, w)`；
-  参考姿势取 binder 抓的静止姿势（= VRM 的 T-pose），与 Unity humanoid 的 additive reference 一致。
+- **additive 层的参考姿势是「该 clip 自己的第 0 帧」，不是骨架 bind pose**（Unity 官方文档：
+  `AnimationUtility.SetAdditiveReferencePose` — _By default, an animation clip used in an additive layer
+  uses the pose at time 0 as its reference pose_）。
+  `value + (clipValue − clipValue(0)) * w`；四元数 `result = slerp(identity, clipQ(t) ∘ clipQ(0)⁻¹, w) ∘ 已有值`
+  ——**预乘**（增量作用在父空间），后乘会让误差从 0.09° 涨到 0.86°。
+  拿 bind pose 当参考是错的：`_khr_wait_additive` 的手臂比 bind 多转 16.7°，整段加到 base 上，
+  网页手臂比 Unity 多转 **53.8°**（就是用户截图里「手臂的角度不同」）。改对之后 51 根人形骨骼对账：
+  base 层 0.00°、base+additive 平均 0.97°/最大 1.47°（残差是呼吸相位差，Unity 采的是另一时刻）。
   `active` / `mat` 通道没有增量语义，退回 override。
 - **索引 0 的层权重恒为 1**：Unity 里基础层权重不可编辑，控制器资产里存的是 0（VRChat 的
   Base / Action 控制器都是这样），导出时已固化成 1，否则整层一帧都不动。
@@ -674,6 +680,23 @@ Base / Additive / Gesture / Action / FX 同时求值 + 顺序权重混合；手�
 - 手势仍成立：14 次切换后手骨最大残留 **2.58°**（原 0.00° 是「世界冻结」的假象，现在是呼吸造成的漂移）。
 - 单测：删掉两条「镜像开关」用例（换算已挪到导出侧），总数 134 passed / 1 skipped。
 
+**补记（同一轮反馈的第 4 条：手臂角度）**：坐标换算修好后手臂仍和 Unity 差一截，
+根因在 additive 的参考姿势——见 §6.4。用 Unity 现场对账钉死了这件事：
+
+- 在 Unity 里用 `manage_editor play` + `AnimatorController.CreateAnimatorControllerAtPath` 临时搭
+  「Base(override) + Additive」两层控制器，`Animator.Update()` 推 20 帧后读 `GetBoneTransform` 的
+  `localRotation`，得到 Unity 自己的合成结果（`_khr_wait_base` + `_khr_wait_additive`）。
+- 一个坑：`AnimatorController.layers` 是**拷贝**，直接写 `layers[1].blendingMode = Additive` 不生效
+  （读回来还是 Override，结果看起来「additive 完全覆盖」）。要改 `SerializedObject` 的
+  `m_AnimatorLayers[i].m_BlendingMode`，改完读回校验。
+- 判别实验：同一 clip 当 Override / Additive 各跑一次，Additive 时 w=1 只让手臂转 1.46°，
+  而 clip 相对 bind pose 偏离 16.7° → 参考姿势不是 bind pose。官方文档确认是「clip 第 0 帧」。
+- 六种公式的误差（51 根人形骨骼，对 Unity W1）：`base∘(clip·bind⁻¹)` 平均 40.01°、
+  `base∘(clip·clip0⁻¹)` 0.86°、**`(clip·clip0⁻¹)∘base` 0.09°（最大 1.01°）**、clip 绝对值 20.87°。
+- 网页端逐骨骼对账（容器 + 无头 Chrome）：base 层 0.00°、base+additive 平均 0.97°/最大 1.47°；
+  手骨在 additive 开/关之间 **0.00°** 变化（手势层在 additive 之后写手指，Unity 那边没有手势层，
+  这一项不可比）。呼吸仍在：1.2 s 内 146 个节点在动，`applied 414`，书 `visible false`。
+
 ### M4 VRC 行为
 
 `setParams`（237 个）+ `setPlayableWeight`（84 个，带 `blendDuration` 淡入）+ `setLayerWeight`（本工程 0 个）。
@@ -708,6 +731,7 @@ Base / Additive / Gesture / Action / FX 同时求值 + 顺序权重混合；手�
 | 风险                                                     | 概率          | 判定 / 缓解                                                                                                                                                                                                                                                                                                          |
 | -------------------------------------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 坐标系换算错（整只反了 / 手臂反向）                      | ~~中~~ 已解决 | M0 的「identity 即正确」是误判（只看腿/躯干，旋转几乎只绕 X）。实测 Unity↔VRM 必须换算（旋转 y/z 取反、位移 x 取反），已固化在导出器 `CurveRec.Write`，bundle v6；症状清单与骨骼对照表见 §6.6 / §10 M3.5                                                                                                            |
+| additive 参考姿势取错（手臂比 Unity 多转）               | ~~中~~ 已解决 | 参考是「clip 自己的第 0 帧」，不是骨架 bind pose；拿 bind pose 当参考会让呼吸层把「手臂比 bind 多转的 16.7°」整段加到 base 上（实测多转 53.8°）。已改 `blendAdditive`（预乘增量 + 按 clip 缓存第 0 帧），逐骨骼对账 ≤1.47°，见 §6.4 / §10 M3.5 补记                                                                  |
 | VRM 导出裁掉了未激活的换装件                             | 中            | M0 就核对 `khr_hat` / `khr_shoes` / `khr_bikini` / `khr_bag` 存在；缺失则调 Mochiya 导出设置重导                                                                                                                                                                                                                     |
 | 材质属性名对不上 lilToon uniform                         | 中            | 写前查 `lilToonProperties`，未命中计数并在面板列出；不静默、不替换材质                                                                                                                                                                                                                                               |
 | ~~`setPlayableWeight` 未生效~~                           | —             | M3 已接（含 `blendDuration` 淡入），调试台可实时改五个播放层权重                                                                                                                                                                                                                                                     |
