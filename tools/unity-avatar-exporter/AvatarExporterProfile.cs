@@ -17,36 +17,71 @@ using UnityEngine;
 
 namespace AvatarAnimatorExporter
 {
+    /// <summary>一次导出需要的参数：导哪个 prefab、写到哪个文件。</summary>
+    public struct ExportRequest
+    {
+        public string prefabPath;
+        public string outputPath;
+    }
+
     public static class Exporter
     {
-        const string DefaultOutput =
-            @"D:\soft\myFile\code\mahirofox-blog\public\avatar\koharu\bundle.json";
+        /// <summary>最近一次成功导出的摘要，给 Inspector 直接显示，免得去翻 Console。</summary>
+        public static string LastSummary { get; private set; }
 
-        const string DefaultPrefab = "Assets/Koharu/Models/Prefabs/koharu.prefab";
-
-        [MenuItem("Tools/Avatar Runtime/Export Bundle")]
-        static void ExportFromDefaultPrefab() => Export(DefaultPrefab, DefaultOutput);
-
-        [MenuItem("Tools/Avatar Runtime/Export Bundle (Selected Prefab)")]
-        static void ExportFromSelection()
+        /// <summary>默认写到 Unity 工程根目录：`&lt;工程根&gt;/&lt;prefab 名&gt;.bundle.json`。</summary>
+        public static string DefaultOutputPath(string prefabPath)
         {
-            var prefab = Selection.activeObject as GameObject;
-            if (prefab == null)
-            {
-                Debug.LogError("[AvatarRuntime] 先在 Project 里选中一个头像 prefab");
-                return;
-            }
-
-            Export(AssetDatabase.GetAssetPath(prefab), DefaultOutput);
+            var projectRoot = Directory.GetParent(Application.dataPath).FullName;
+            var name = Path.GetFileNameWithoutExtension(prefabPath);
+            return Path.Combine(projectRoot, name + ".bundle.json");
         }
 
-        static void Export(string prefabPath, string outputPath)
+        [MenuItem("Tools/Avatar Runtime/Create Exporter Profile")]
+        static void CreateProfile()
         {
+            // 不用 SaveFilePanel：模态框在批处理 / MCP 调用里会卡住，直接把资产建在
+            // 当前选中项所在目录（没选中就放 Assets 根）。
+            var folder = "Assets";
+            var selectedPath = Selection.activeObject == null
+                ? null
+                : AssetDatabase.GetAssetPath(Selection.activeObject);
+            if (!string.IsNullOrEmpty(selectedPath))
+            {
+                folder = AssetDatabase.IsValidFolder(selectedPath)
+                    ? selectedPath
+                    : (Path.GetDirectoryName(selectedPath) ?? "Assets").Replace('\\', '/');
+            }
+
+            var path = AssetDatabase.GenerateUniqueAssetPath($"{folder}/AvatarExporter.asset");
+            var profile = ScriptableObject.CreateInstance<AvatarExporterProfile>();
+
+            var selectedPrefab = Selection.activeObject as GameObject;
+            if (selectedPrefab != null && AssetDatabase.Contains(selectedPrefab))
+                profile.prefab = selectedPrefab;
+
+            // 直接 CreateAsset：CreateAssetMenu 要求类名与文件名一致，
+            // 而本文件要同时放导出器、Profile 和 Inspector，只能靠这个入口兜住。
+            AssetDatabase.CreateAsset(profile, path);
+            AssetDatabase.SaveAssets();
+            EditorGUIUtility.PingObject(profile);
+            Selection.activeObject = profile;
+            Debug.Log($"[AvatarRuntime] 已创建导出配置 {path}：把 prefab 拖进 Inspector 的框，点「导出 bundle」。");
+        }
+
+        /// <summary>导出入口。返回 null 表示成功，否则返回给 UI 直接显示的错误原因。</summary>
+        public static string Export(ExportRequest req)
+        {
+            var prefabPath = req.prefabPath;
+            var outputPath = req.outputPath;
+            LastSummary = null;
+
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
             if (prefab == null)
             {
-                Debug.LogError($"[AvatarRuntime] 找不到 prefab: {prefabPath}");
-                return;
+                var msg = $"找不到 prefab: {prefabPath}";
+                Debug.LogError($"[AvatarRuntime] {msg}");
+                return msg;
             }
 
             var ctx = new ExportContext();
@@ -61,15 +96,17 @@ namespace AvatarAnimatorExporter
                 var descriptor = FindDescriptor(instance);
                 if (descriptor == null)
                 {
-                    Debug.LogError("[AvatarRuntime] prefab 上没有 VRCAvatarDescriptor");
-                    return;
+                    const string msg = "prefab 上没有 VRCAvatarDescriptor";
+                    Debug.LogError($"[AvatarRuntime] {msg}");
+                    return msg;
                 }
 
                 var animator = instance.GetComponent<Animator>();
                 if (animator == null || animator.avatar == null || !animator.avatar.isHuman)
                 {
-                    Debug.LogError("[AvatarRuntime] 需要一个带 humanoid Avatar 的 Animator");
-                    return;
+                    const string msg = "需要一个带 humanoid Avatar 的 Animator";
+                    Debug.LogError($"[AvatarRuntime] {msg}");
+                    return msg;
                 }
 
                 ctx.root = instance.transform;
@@ -82,8 +119,9 @@ namespace AvatarAnimatorExporter
                 var layers = ReadPlayableLayers(descriptor);
                 if (layers.Count == 0)
                 {
-                    Debug.LogError("[AvatarRuntime] descriptor 里没有可用的播放层控制器");
-                    return;
+                    const string msg = "descriptor 里没有可用的播放层控制器";
+                    Debug.LogError($"[AvatarRuntime] {msg}");
+                    return msg;
                 }
 
                 // 先读完图（同时注册 clip），再烘曲线，最后写 JSON
@@ -110,9 +148,11 @@ namespace AvatarAnimatorExporter
                 // v3：子状态机（entries / anyState / exits）+ exit 转移 + state.machine
                 // v2：mask 增加 humanoid 展开后的骨骼路径、BlendTree 增加 blendType
                 w.Key("version").Value(6);
+                var avatarName = Path.GetFileNameWithoutExtension(prefabPath);
                 w.Key("avatar").BeginObject()
-                    .Key("name").Value(Path.GetFileNameWithoutExtension(prefabPath))
-                    .Key("vrm").Value("/avatar/koharu/koharu.vrm")
+                    .Key("name").Value(avatarName)
+                    // 约定：VRM 与 bundle 同名同目录，网页端按 `<name>.vrm` 去加载。
+                    .Key("vrm").Value($"/avatar/{avatarName}/{avatarName}.vrm")
                     .Key("rotationY").Value(0f);
 
                 // 人形骨骼路径表：运行时要把「人形骨骼」和「道具/弹簧骨」分开。
@@ -190,6 +230,11 @@ namespace AvatarAnimatorExporter
 
                 foreach (var mode in ctx.unknownConditionModes)
                     Debug.LogWarning($"[AvatarRuntime] 未知过渡条件枚举值: {mode}");
+
+                LastSummary =
+                    $"layers={ctx.layerCount} states={ctx.stateCount} transitions={ctx.transitionCount} " +
+                    $"clips={ctx.clips.Count} curves={ctx.curveCount} 体积 {mb:0.00} MB";
+                return null;
             }
             finally
             {
@@ -1894,6 +1939,212 @@ namespace AvatarAnimatorExporter
         }
 
         public override string ToString() => sb.ToString();
+    }
+
+    // ---------- 可拖入预制体的导出配置 ----------
+
+    /// <summary>
+    /// 导出配置资产：把头像 prefab 拖进来，点「导出 bundle」。
+    /// 输出固定为 Unity 工程根目录下的 `&lt;prefab 名&gt;.bundle.json`，不在这里配路径。
+    /// </summary>
+    [CreateAssetMenu(fileName = "AvatarExporter", menuName = "Tools/Avatar Runtime/Exporter Profile")]
+    public sealed class AvatarExporterProfile : ScriptableObject
+    {
+        [Tooltip("头像 prefab，需要带 VRCAvatarDescriptor 和 humanoid Animator")]
+        public GameObject prefab;
+
+        [HideInInspector] public string lastPath;
+        [HideInInspector] public string lastResult;
+        [HideInInspector] public bool lastSucceeded;
+
+        public string PrefabPath =>
+            prefab == null ? null : AssetDatabase.GetAssetPath(prefab);
+
+        public ExportRequest ToRequest()
+        {
+            var path = PrefabPath;
+            return new ExportRequest
+            {
+                prefabPath = path,
+                outputPath = string.IsNullOrEmpty(path) ? null : Exporter.DefaultOutputPath(path),
+            };
+        }
+    }
+
+    [CustomEditor(typeof(AvatarExporterProfile))]
+    public sealed class AvatarExporterProfileEditor : Editor
+    {
+        static readonly Color IdleBg = new Color(0.5f, 0.5f, 0.5f, 0.1f);
+        static readonly Color HoverBg = new Color(0.24f, 0.52f, 0.9f, 0.22f);
+        static readonly Color RejectBg = new Color(0.85f, 0.3f, 0.3f, 0.22f);
+        static readonly Color EdgeColor = new Color(0.5f, 0.5f, 0.5f, 0.4f);
+
+        AvatarExporterProfile profile;
+        SerializedProperty prefabProp;
+        GUIStyle titleStyle;
+        GUIStyle subStyle;
+
+        void OnEnable()
+        {
+            profile = (AvatarExporterProfile)target;
+            prefabProp = serializedObject.FindProperty("prefab");
+        }
+
+        public override void OnInspectorGUI()
+        {
+            serializedObject.Update();
+
+            DrawDropZone();
+            EditorGUILayout.Space(8);
+            EditorGUILayout.PropertyField(prefabProp, new GUIContent("头像 prefab"));
+            serializedObject.ApplyModifiedProperties();
+
+            var problem = Validate();
+            if (problem != null) EditorGUILayout.HelpBox(problem, MessageType.Warning);
+
+            EditorGUILayout.Space(6);
+            using (new EditorGUI.DisabledScope(problem != null))
+            {
+                if (GUILayout.Button("导出 bundle", GUILayout.Height(30))) RunExport();
+            }
+
+            if (!string.IsNullOrEmpty(profile.lastPath))
+            {
+                EditorGUILayout.Space(4);
+                EditorGUILayout.LabelField(
+                    profile.lastSucceeded ? "已导出到" : "上次导出的位置",
+                    EditorStyles.miniBoldLabel);
+                EditorGUILayout.SelectableLabel(
+                    profile.lastPath,
+                    EditorStyles.textField,
+                    GUILayout.Height(EditorGUIUtility.singleLineHeight));
+            }
+
+            if (!string.IsNullOrEmpty(profile.lastResult))
+                EditorGUILayout.HelpBox(
+                    profile.lastResult,
+                    profile.lastSucceeded ? MessageType.Info : MessageType.Error);
+        }
+
+        /// <summary>拖拽区：接 Project 面板里的 .prefab，接了就写进 prefab 字段。</summary>
+        void DrawDropZone()
+        {
+            if (titleStyle == null)
+            {
+                titleStyle = new GUIStyle(EditorStyles.boldLabel)
+                {
+                    alignment = TextAnchor.MiddleCenter,
+                };
+                subStyle = new GUIStyle(EditorStyles.miniLabel)
+                {
+                    alignment = TextAnchor.MiddleCenter,
+                    wordWrap = true,
+                };
+            }
+
+            var rect = GUILayoutUtility.GetRect(0f, 76f, GUILayout.ExpandWidth(true));
+            var hover = rect.Contains(Event.current.mousePosition);
+
+            if (
+                hover
+                && (
+                    Event.current.type == EventType.DragUpdated
+                    || Event.current.type == EventType.DragPerform
+                )
+            )
+            {
+                var candidate = FirstPrefab(DragAndDrop.objectReferences);
+                DragAndDrop.visualMode =
+                    candidate != null ? DragAndDropVisualMode.Copy : DragAndDropVisualMode.Rejected;
+
+                if (candidate != null && Event.current.type == EventType.DragPerform)
+                {
+                    DragAndDrop.AcceptDrag();
+                    prefabProp.objectReferenceValue = candidate;
+                    serializedObject.ApplyModifiedProperties();
+                }
+
+                Event.current.Use();
+            }
+
+            var rejecting = hover && DragAndDrop.visualMode == DragAndDropVisualMode.Rejected;
+            EditorGUI.DrawRect(rect, !hover ? IdleBg : (rejecting ? RejectBg : HoverBg));
+            EditorGUI.DrawRect(new Rect(rect.x, rect.y, rect.width, 1f), EdgeColor);
+            EditorGUI.DrawRect(new Rect(rect.x, rect.yMax - 1f, rect.width, 1f), EdgeColor);
+            EditorGUI.DrawRect(new Rect(rect.x, rect.y, 1f, rect.height), EdgeColor);
+            EditorGUI.DrawRect(new Rect(rect.xMax - 1f, rect.y, 1f, rect.height), EdgeColor);
+
+            var picked = profile.prefab != null;
+            var title = picked ? $"已选择：{profile.prefab.name}" : "把头像 prefab 拖到这里";
+            var sub = picked
+                ? PrefabPathLabel()
+                : "从 Project 面板拖一个 .prefab 进来，或点下面输入框右侧的圆点";
+
+            EditorGUI.LabelField(
+                new Rect(rect.x + 10f, rect.y + 22f, rect.width - 20f, 20f), title, titleStyle);
+            EditorGUI.LabelField(
+                new Rect(rect.x + 10f, rect.y + 44f, rect.width - 20f, 20f), sub, subStyle);
+
+            if (Event.current.type == EventType.DragExited) Repaint();
+        }
+
+        string PrefabPathLabel()
+        {
+            if (profile.prefab == null) return null;
+            return AssetDatabase.Contains(profile.prefab)
+                ? AssetDatabase.GetAssetPath(profile.prefab)
+                : "（场景里的对象，导出前请换成 Project 里的 prefab）";
+        }
+
+        string Validate()
+        {
+            if (profile.prefab == null) return "还没选头像 prefab：把 .prefab 拖进上面的框。";
+            if (!AssetDatabase.Contains(profile.prefab))
+                return "拖的是场景对象，请拖 Project 面板里的 prefab 资源。";
+            if (PrefabUtility.GetPrefabAssetType(profile.prefab) == PrefabAssetType.NotAPrefab)
+                return "这个资产不是 prefab。";
+            return null;
+        }
+
+        void RunExport()
+        {
+            string error;
+            try
+            {
+                error = Exporter.Export(profile.ToRequest());
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                error = e.Message;
+            }
+
+            profile.lastSucceeded = error == null;
+            profile.lastPath = string.IsNullOrEmpty(profile.PrefabPath)
+                ? null
+                : Exporter.DefaultOutputPath(profile.PrefabPath);
+            profile.lastResult = error == null
+                ? $"导出成功 · {DateTime.Now:HH:mm:ss} · {Exporter.LastSummary}"
+                : $"导出失败：{error}";
+            EditorUtility.SetDirty(profile);
+            Repaint();
+        }
+
+        /// <summary>从拖拽内容里挑第一个「项目内的 prefab 资源」。</summary>
+        static GameObject FirstPrefab(UnityEngine.Object[] refs)
+        {
+            if (refs == null) return null;
+            foreach (var reference in refs)
+            {
+                var go = reference as GameObject;
+                if (go == null) continue;
+                if (!AssetDatabase.Contains(go)) continue;
+                if (PrefabUtility.GetPrefabAssetType(go) == PrefabAssetType.NotAPrefab) continue;
+                return go;
+            }
+
+            return null;
+        }
     }
 }
 #endif

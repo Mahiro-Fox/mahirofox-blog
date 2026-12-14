@@ -322,20 +322,34 @@ Unity 工程 (koharu)                         构建期                    浏�
 
 ```
 tools/unity-avatar-exporter/
-└── AvatarAnimatorExporter.cs      // 单文件：菜单入口 + 图读取 + 曲线烘焙 + JSON 序列化
+└── AvatarExporterProfile.cs      // 单文件：导出配置资产 + 菜单入口 + 图读取 + 曲线烘焙 + JSON 序列化
 ```
 
 单文件是刻意的：导出器只是构建期工具，拆成 6 个文件反而要走 `Editor` asmdef 和跨文件同步，
-换 SDK 版本时更容易漏改。文件内按职责分区（`Exporter` / `GraphReader` / `HumanoidBaker` /
-`ExportContext` / `EdgeCases` / `JsonWriter`）。
+换 SDK 版本时更容易漏改。文件内按职责分区（`AvatarExporterProfile` / `Exporter` / `GraphReader` /
+`HumanoidBaker` / `ExportContext` / `EdgeCases` / `JsonWriter`）。
 
-**菜单行为**：`Tools → Avatar Runtime → Export Bundle`
+**文件名必须与 `AvatarExporterProfile` 完全一致**：Unity 每个 `.cs` 只产出一个 MonoScript，且绑定到
+「与文件同名的类」。类名对不上时，`ScriptableObject.CreateInstance` + `AssetDatabase.CreateAsset`
+出来的资产会序列化成 `m_Script: {fileID: 0}`（Inspector 显示"脚本丢失"）。
+`Exporter` / `GraphReader` 这些非主类不需要 MonoScript，留在同一个文件里没问题。
 
-1. 从场景里找带 `VRCAvatarDescriptor` 的根对象（或当前选中对象）；
+**用法**（`Tools` 下只剩这一个菜单）：`Tools → Avatar Runtime → Create Exporter Profile`
+
+1. （可选）在 Project 里选中头像 prefab，执行菜单，得到 `AvatarExporter.asset`，建在选中项所在目录。
+2. 打开该资产，把 prefab 拖进 Inspector 顶部的虚线框（或点下面 object 字段右侧的圆点选）。
+3. 点「导出 bundle」。输出固定落在 **Unity 工程根目录**：`<工程根>/<prefab 名>.bundle.json`，
+   Inspector 里直接显示完整路径 + 统计，Console 再打一份。
+4. 给网页端用时，把这份 json 拷到 `public/avatar/<名字>/bundle.json`；`avatar.vrm` 按
+   `/avatar/<名字>/<名字>.vrm` 的约定自动写入，与拷过去的 VRM 同名即可。
+
+导出流程（不再有「默认 prefab」分支）：
+
+1. 把 prefab 实例化一份隐藏副本（`HideFlags.HideAndDontSave`，结束即销毁）；
 2. 按 `baseAnimationLayers` 的 `type` 映射出 5 个 playable（type → 名字由 `AnimLayerType` 枚举名决定，不猜数字）；
 3. 遍历 controller：层 → 状态机递归 → state / transition / blendTree / behaviours；
 4. 对每个被引用的 `AnimationClip` 走 `ClipBaker`；
-5. 输出 `bundle.json` 到 `D:\soft\myFile\code\mahirofox-blog\public\avatar\koharu\bundle.json`，并在 Console 打印统计（实测 `layers=39 states=713 transitions=1667 clips=216 curves=7374 humanoidClips=113 unsupported=453 ignoredBehaviours=276 size=5.61MB`）。
+5. 输出 json，并在 Console 打印统计（实测 `layers=39 states=713 transitions=1667 clips=216 curves=7374 humanoidClips=113 unsupported=453 ignoredBehaviours=276 size=5.37MB`）。
 
 **ClipBaker 的四条规则**
 
