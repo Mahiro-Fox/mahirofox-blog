@@ -20,7 +20,7 @@ export class BundleError extends Error {
 
 /**
  * 运行时能读的最老契约版本（见 types.ts）。
- * v7 只比 v6 多一个可选的 `constraints`，v8 多一个可选的 `lipsync`，
+ * v7 只比 v6 多一个可选的 `constraints`，v8 多一个可选的 `lipsync`，v9 多一个可选的 `menu`，
  * 旧导出照常能跑——拿到手一份别人模型的老 bundle 时不该因为差一个版本号就整页打不开，
  * 但 v5 及更早的曲线语义没对齐过，仍然拒绝。
  */
@@ -82,10 +82,30 @@ export function parseBundle(raw: unknown): AvatarBundle {
       throw new BundleError(`clips.${key}.curves 不是数组`);
   }
 
+  if (root.menu !== undefined && root.menu !== null) {
+    const menu = assertRecord(root.menu, 'bundle.menu');
+    if (typeof menu.root !== 'string')
+      throw new BundleError('bundle.menu.root 缺失');
+    if (!Array.isArray(menu.pages) || menu.pages.length === 0)
+      throw new BundleError('bundle.menu.pages 为空');
+    for (const page of menu.pages) {
+      const p = assertRecord(page, 'bundle.menu.pages[]');
+      if (typeof p.id !== 'string' || !Array.isArray(p.controls))
+        throw new BundleError('bundle.menu.pages[].id / controls 缺失');
+      for (const control of p.controls) {
+        const c = assertRecord(control, `bundle.menu.${String(p.id)}`);
+        if (typeof c.name !== 'string' || typeof c.type !== 'string')
+          throw new BundleError('bundle.menu 控件缺少 name / type');
+      }
+    }
+  }
+
   const bundle = raw as AvatarBundle;
   // 旧版本没有约束字段：补齐成空数组，运行时不必区分「没有」和「空」
   bundle.constraints ??= [];
   bundle.lipsync ??= { mode: 'None', visemes: [] };
+  // v9 之前没有菜单：统一补 null，界面只看 `bundle.menu` 决定要不要显示轮盘入口
+  bundle.menu ??= null;
   return bundle;
 }
 

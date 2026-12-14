@@ -102,7 +102,15 @@
     "avatar-lab.bool.on": "开",
     "avatar-lab.bool.off": "关",
     "avatar-lab.trigger.fire": "触发",
-    "avatar-lab.trigger.fired": "已触发"
+    "avatar-lab.trigger.fired": "已触发",
+    "avatar-lab.wheel.title": "功能轮盘",
+    "avatar-lab.wheel.open": "功能轮盘",
+    "avatar-lab.wheel.hint": "点按 / 拖动",
+    "avatar-lab.wheel.back": "返回",
+    "avatar-lab.wheel.close": "关闭",
+    "avatar-lab.wheel.overflow": "还有 {{count}} 项在参数面板里",
+    "avatar-lab.debug.show": "显示调试面板",
+    "avatar-lab.debug.hide": "隐藏调试面板"
   },
   "en": {
     "avatar-lab.title": "Animator Runtime Lab",
@@ -207,6 +215,14 @@
     "avatar-lab.bool.on": "ON",
     "avatar-lab.bool.off": "OFF",
     "avatar-lab.trigger.fire": "Fire",
-    "avatar-lab.trigger.fired": "Fired"
+    "avatar-lab.trigger.fired": "Fired",
+    "avatar-lab.wheel.title": "Expression wheel",
+    "avatar-lab.wheel.open": "Expression wheel",
+    "avatar-lab.wheel.hint": "tap / drag",
+    "avatar-lab.wheel.back": "Back",
+    "avatar-lab.wheel.close": "Close",
+    "avatar-lab.wheel.overflow": "{{count}} more in the param panel",
+    "avatar-lab.debug.show": "Show debug panel",
+    "avatar-lab.debug.hide": "Hide debug panel"
   }
 }

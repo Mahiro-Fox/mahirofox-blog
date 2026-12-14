@@ -265,6 +265,57 @@ export interface BundleLipSync {
   visemes: string[];
 }
 
+/**
+ * v9：VRChat 功能轮盘（Expressions Menu）。
+ *
+ * 菜单是作者在 Unity 里画的「设计图」：一页最多 8 个格子，格子要么换页、要么写参数。
+ * 导出器把它压成「页面表 + 控件表」，运行时只负责画成 8 扇区环形菜单并写参数，
+ * 不需要理解任何模型私有语义。图标按约定不导出（页面用文字 + emoji）。
+ */
+export type MenuControlType =
+  | 'Button'
+  | 'Toggle'
+  | 'SubMenu'
+  | 'TwoAxisPuppet'
+  | 'FourAxisPuppet'
+  | 'RadialPuppet';
+
+export interface MenuControl {
+  /** 格子上显示的文字（作者写的，不翻译） */
+  name: string;
+  type: MenuControlType;
+  /** 按钮 / 开关写这个参数 */
+  param?: string;
+  /** 开关 / 按钮写的值：开关再点一次回 0 */
+  value?: number;
+  /** 子菜单指向的页 id */
+  page?: string;
+  /** 径向滑杆 / 摇杆真正写的参数（1 个，或 2 / 4 个） */
+  subParams?: string[];
+}
+
+export interface MenuPage {
+  id: string;
+  name: string;
+  controls: MenuControl[];
+}
+
+/** 菜单自己声明的参数（不一定出现在动画控制器里，例如 `Skill`） */
+export interface MenuParam {
+  name: string;
+  type: ParamType;
+  default: number;
+  saved?: boolean;
+  synced?: boolean;
+}
+
+export interface BundleMenu {
+  /** 根页 id（导出器固定 `m0`） */
+  root: string;
+  pages: MenuPage[];
+  params: MenuParam[];
+}
+
 export interface AvatarBundle {
   version: number;
   avatar: {
@@ -281,12 +332,14 @@ export interface AvatarBundle {
   constraints?: BundleConstraint[];
   /** v8：口型同步配置（Viseme 参数 → blendshape） */
   lipsync?: BundleLipSync;
+  /** v9：功能轮盘；`null` = 这个模型没配菜单 */
+  menu?: BundleMenu | null;
   clips: Record<string, BundleClip>;
   stats: BundleStats;
 }
 
 /** 当前支持的契约版本；导出器与运行时版本不一致时直接报错，不做静默兼容 */
-export const BUNDLE_VERSION = 8;
+export const BUNDLE_VERSION = 9;
 
 /** 能接受的最老版本（v6 起曲线坐标系与 VRM 对齐）；更老的语义没对齐，直接拒绝 */
 export const MIN_BUNDLE_VERSION = 6;

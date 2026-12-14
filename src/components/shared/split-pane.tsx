@@ -15,7 +15,8 @@ const KEYBOARD_STEP_LARGE = 64;
 
 interface SplitPaneProps {
   left: ReactNode;
-  right: ReactNode;
+  /** 右侧栏；传 `null` 时不渲染分隔条与右栏，左侧独占宽度（用于「面板默认收起」） */
+  right?: ReactNode;
   /** 右侧初始宽度（px），仅在 xl 及以上生效 */
   defaultRightWidth?: number;
   /** 右侧最小宽度（px） */
@@ -183,48 +184,52 @@ export function SplitPane({
     >
       <div className="min-w-0 flex-1">{left}</div>
 
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="拖动调整左右两栏宽度"
-        aria-valuemin={minRightWidth}
-        aria-valuenow={Math.round(rightWidth)}
-        aria-valuetext={`右侧栏 ${Math.round(rightWidth)} 像素`}
-        tabIndex={0}
-        title="拖动调整宽度 · 双击复位"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
-        onDoubleClick={() => commit(defaultRightWidth)}
-        onKeyDown={handleKeyDown}
-        className={cn(
-          'group relative hidden w-3 shrink-0 cursor-col-resize touch-none self-stretch',
-          'xl:flex xl:items-center xl:justify-center',
-          'focus-visible:outline-none'
-        )}
-      >
-        {/* 竖线：占满整列高度，hover / 拖动时加粗上色 */}
-        <span
-          className={cn(
-            'bg-border absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-all',
-            'group-hover:bg-primary/50 group-focus-visible:bg-primary/50',
-            dragging && 'bg-primary w-0.5'
-          )}
-        />
-        {/* 中间的抓手，提示这里可以拖 */}
-        <span
-          className={cn(
-            'bg-muted-foreground/40 relative h-8 w-[3px] rounded-full transition-colors',
-            'group-hover:bg-primary/70',
-            dragging && 'bg-primary'
-          )}
-        />
-      </div>
+      {right ? (
+        <>
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="拖动调整左右两栏宽度"
+            aria-valuemin={minRightWidth}
+            aria-valuenow={Math.round(rightWidth)}
+            aria-valuetext={`右侧栏 ${Math.round(rightWidth)} 像素`}
+            tabIndex={0}
+            title="拖动调整宽度 · 双击复位"
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+            onDoubleClick={() => commit(defaultRightWidth)}
+            onKeyDown={handleKeyDown}
+            className={cn(
+              'group relative hidden w-3 shrink-0 cursor-col-resize touch-none self-stretch',
+              'xl:flex xl:items-center xl:justify-center',
+              'focus-visible:outline-none'
+            )}
+          >
+            {/* 竖线：占满整列高度，hover / 拖动时加粗上色 */}
+            <span
+              className={cn(
+                'bg-border absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-all',
+                'group-hover:bg-primary/50 group-focus-visible:bg-primary/50',
+                dragging && 'bg-primary w-0.5'
+              )}
+            />
+            {/* 中间的抓手，提示这里可以拖 */}
+            <span
+              className={cn(
+                'bg-muted-foreground/40 relative h-8 w-[3px] rounded-full transition-colors',
+                'group-hover:bg-primary/70',
+                dragging && 'bg-primary'
+              )}
+            />
+          </div>
 
-      <div className="w-full shrink-0 xl:w-[var(--split-right-width)]">
-        {right}
-      </div>
+          <div className="w-full shrink-0 xl:w-[var(--split-right-width)]">
+            {right}
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }

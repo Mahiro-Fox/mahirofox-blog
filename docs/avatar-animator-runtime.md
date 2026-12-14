@@ -82,7 +82,7 @@ Unity 工程 (koharu)                         构建期                    浏�
 
 ---
 
-## 4. 数据契约：`bundle.json` v8
+## 4. 数据契约：`bundle.json` v9
 
 路径：`public/avatar/<slug>/bundle.json`（本地测试用），线上将来同构。
 字段名与 `src/lib/unity-animator/types.ts` 一一对应，改字段必须同步改导出器的序列化代码。
@@ -99,10 +99,12 @@ Unity 工程 (koharu)                         构建期                    浏�
 | v6   | **曲线值改成 VRM / glTF 空间**（导出时换算：位移 x 取反、旋转 y/z 取反）                  | Unity 左手系、glTF 右手系；不换算会让「腿对、手臂折进胸口、翅膀朝上、手指畸形」（见 6.6）                |
 | v7   | `constraints`（VRChat Parent / Position / Rotation / Scale / Aim）                        | 书被「拿在手里」全靠 `Book_center` 上的 `VRCParentConstraint → Hand.R`，AFK 动画从不写它的位移（见 6.7） |
 | v8   | `state.timeParam`（Motion Time）、`lipsync`（口型同步映射）                               | 33 ms 的 morph 剪辑靠滑杆「扫帧」（BreastSize / Thigh）；口型由客户端写 blendshape，不走 Animator（见 6.9）  |
+| v9   | `menu`（Expressions Menu 页面表：pages / controls / params）                             | 把作者画的功能轮盘搬到网页端（见 §10 M5.3）；纯文字 + emoji，不导出图标                                     |
 
-运行时接受 `v6–v8`（`MIN_BUNDLE_VERSION = 6`）：v7 只多一个可选的 `constraints`，缺省补 `[]`；
-v8 的 `timeParam` / `lipsync` 缺省分别是 `null` / `{ mode: 'None', visemes: [] }`。
-更老的版本曲线语义没对齐过，仍然拒绝并提示重新导出。资产区会显示「bundle v6，运行时 v8」。
+运行时接受 `v6–v9`（`MIN_BUNDLE_VERSION = 6`）：v7 只多一个可选的 `constraints`，缺省补 `[]`；
+v8 的 `timeParam` / `lipsync` 缺省分别是 `null` / `{ mode: 'None', visemes: [] }`；
+v9 的 `menu` 缺省 `null`（无菜单的 bundle 不显示轮盘入口，退回参数分组面板）。
+更老的版本曲线语义没对齐过，仍然拒绝并提示重新导出。资产区会显示「bundle v6，运行时 v9」。
 
 ```jsonc
 {
@@ -1060,6 +1062,29 @@ M5 的常用区与分组是 koharu 私有名字：`QUICK_SWITCHES = [HAT_ENABLE,
   `bundle`（v7 补默认 lipsync、v8 保留、坏字段抛错）、`param-roles`（Motion Time 计入、∅ 判定）；
   全量 **208 passed / 1 skipped**。
 
+### M5.3 功能轮盘 + 调试面板开关（bundle v9）
+
+把 VRChat 的 Expressions Menu 带到网页端，同时把调试面板默认收起来，让「不懂 Unity」的人第一眼只看到模型和轮盘。
+
+- **menu 导出**（bundle v9）：导出器反射读 `VRCAvatarDescriptor.expressionsMenu`，递归成页面表
+  `menu = { root, pages[], params[] }`。`page` = 一次进子菜单，`control` 的 `type` 用枚举名
+  （`SubMenu / Toggle / Button / RadialPuppet / TwoAxisPuppet / FourAxisPuppet`）而非魔法数字；
+  `parameter` 只留 `name`，`subParameters` 是 `ParameterName` 数组，空数组**不序列化**；
+  `value` 只在非 SubMenu 时写。不导出图标（纯文字 + emoji），`label`/`icon`/`style` 全丢弃。
+- **运行时契约**（`src/lib/avatar-lab/menu.ts`）：`indexMenu` 把 pages 索引成 Map，
+  `menuDefaults` 只把「菜单里声明、控制器里没有」的参数（如 `Skill` / `Takt`）补默认值写入，
+  `controlWrites` / `radialWrites` / `axisWrites` 把点击翻译成参数写入，`isControlOn` / `radialFill`
+  读动画器当前值做高亮。菜单不认模型私有的名字——一切名字来自 bundle，外部 bundle 也通用。
+- **环形轮盘**（`expression-wheel.tsx`）：8 扇区 SVG（VRChat 一页上限），SubMenu 进子页 + 面包屑、
+  Toggle/Button 写参数、RadialPuppet 在扇区内拖 0–1 写 `subParameters[0]`、TwoAxis/FourAxis 拖摇杆。
+  键盘：数字 1–8 选扇区、Esc 关整个轮盘（退回上一页走中心的「返回」）。
+- **调试面板默认收起**：非调试模式不渲染右栏（画布占满），画布右下角留「功能轮盘」入口；
+  齿轮 / `Alt+D` 打开，持久化到 `mahiro:avatar-lab:debug`，折叠时保留 `split` 宽度。
+  `SplitPane` 的 `right` 改成可空。
+- 验收：eku 根页 8 扇区 → Animal Parts → Ears OFF（`Ear` 0↔1）→ 返回 → Body 拖 Breast（`BreastSize`）
+  → Esc 关轮盘 → 齿轮开面板 → 刷新保持 → 收面板；koharu（v8 无 menu）不出轮盘入口，39 层无回归；
+  控制台 0 错误。
+
 ---
 
 - 验收：§1 五条全过 + 性能红线。
@@ -1130,6 +1155,9 @@ docker compose up -d --build next-frontend   # http://127.0.0.1:3000/experience/
 - [x] AFK 全流程：`AFK` 开 → Action 层 `AFK_Intro → AFK → AFK_Loop`，关 → `WaitForActionOrAFK` 回站姿；
       与 Unity 同刻采样对账，Hips/Chest ≤ 2°、Spine/Head 个别帧 ≤ 8.6°（间隔一帧），Hips 位移逐轴一致
 - [x] 未支持曲线计数与导出器统计一致（`missingNode/missingMorph/missingMaterial = 0`；`ignored` 已无 `setPlayableWeight`）
+- [x] 功能轮盘（v9 `menu`）：根页 8 扇区 → 子页 → Toggle/径向滑杆写参数 → Esc 关闭；
+      无 menu 的 bundle（koharu）不显示轮盘入口（M5.3）
+- [x] 调试面板默认收起，齿轮 / Alt+D 打开并持久化（`mahiro:avatar-lab:debug`）（M5.3）
 - [ ] 中端独显 60 fps，集显 ≥ 30 fps（当前 60 fps / 276 槽 / 39 层）
 
 ---

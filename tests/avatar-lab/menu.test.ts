@@ -1,0 +1,207 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  axisWrites,
+  controlWrites,
+  indexMenu,
+  isControlOn,
+  menuDefaults,
+  menuGlyph,
+  menuParamType,
+  radialFill,
+  radialWrites,
+  toggleTarget,
+} from '@/lib/avatar-lab/menu';
+import { parseBundle } from '@/lib/unity-animator/bundle';
+import type {
+  AvatarBundle,
+  BundleMenu,
+  MenuControl,
+} from '@/lib/unity-animator/types';
+
+const eku: AvatarBundle = parseBundle(
+  JSON.parse(
+    readFileSync(
+      join(process.cwd(), 'public/avatar/eku/bundle.json'),
+      'utf8'
+    )
+  )
+);
+
+const Toggle = (over: Partial<MenuControl>): MenuControl => ({
+  name: 'x',
+  type: 'Toggle',
+  ...over,
+});
+
+describe('功能轮盘：eku 的真实菜单', () => {
+  it('15 页 / 78 个控件 / 根页 m0，页面引用都落地', () => {
+    const menu = eku.menu;
+    expect(menu).not.toBeNull();
+    expect(menu?.root).toBe('m0');
+    expect(menu?.pages.length).toBe(15);
+    const index = indexMenu(eku);
+    expect(index?.root?.name).toBe('ExMenu_Eku');
+    for (const page of menu?.pages ?? [])
+      for (const control of page.controls)
+        if (control.type === 'SubMenu')
+          expect(index?.pages.has(control.page ?? '')).toBe(true);
+  });
+
+  it('控件类型分布：开关最多，径向滑杆两个（BreastSize / Thigh）', () => {
+    const controls = (eku.menu?.pages ?? []).flatMap((page) => page.controls);
+    const count = (type: string) =>
+      controls.filter((control) => control.type === type).length;
+    expect(count('Toggle')).toBeGreaterThan(40);
+    expect(count('SubMenu')).toBe(14);
+    expect(count('RadialPuppet')).toBe(2);
+    expect(
+      controls.filter((control) => control.type === 'RadialPuppet')
+        .map((control) => control.subParams?.[0])
+    ).toEqual(['BreastSize', 'Thigh']);
+  });
+
+  it('菜单参数表带类型；eku 的菜单参数控制器里都有，默认值不重复写', () => {
+    const index = indexMenu(eku);
+    expect(index?.params.get('Skill')?.type).toBe('int');
+    expect(index?.params.get('Takt')?.type).toBe('bool');
+    expect(menuDefaults(index, eku)).toEqual({});
+  });
+
+  it('只在菜单里声明的参数也会补默认值（整数取整）', () => {
+    const only: AvatarBundle = {
+      ...eku,
+      menu: {
+        ...(eku.menu as BundleMenu),
+        params: [
+          { name: 'MenuOnly', type: 'int', default: 2.6 },
+          { name: 'FC', type: 'int', default: 0 },
+        ],
+      },
+    };
+    expect(menuDefaults(indexMenu(only), only)).toEqual({ MenuOnly: 3 });
+  });
+
+  it('参数类型以控制器声明为准，回落到菜单声明', () => {
+    const index = indexMenu(eku);
+    expect(menuParamType(index, eku, 'FC')).toBe('int');
+    expect(menuParamType(index, eku, 'Ear')).toBe('bool');
+    expect(menuParamType(index, eku, 'Skill')).toBe('int');
+    expect(menuParamType(index, eku, '不存在')).toBe('float');
+  });
+});
+
+describe('功能轮盘：控件语义', () => {
+  it('整数开关是「等于目标值就归零」，不是翻转', () => {
+    const angry = Toggle({ param: 'FC', value: 2 });
+    expect(controlWrites(angry, 0, 'int')).toEqual([{ name: 'FC', value: 2 }]);
+    expect(controlWrites(angry, 2, 'int')).toEqual([{ name: 'FC', value: 0 }]);
+    // 切到同页的另一个表情（当前 5）要写 2，而不是 0
+    expect(controlWrites(angry, 5, 'int')).toEqual([{ name: 'FC', value: 2 }]);
+  });
+
+  it('布尔开关在 0 / 目标值之间切', () => {
+    expect(toggleTarget(0, 1, 'bool')).toBe(1);
+    expect(toggleTarget(1, 1, 'bool')).toBe(0);
+  });
+
+  it('按钮写死值：表情页的 Unlock 把 FC 写回 0', () => {
+    const unlock: MenuControl = { name: 'Unlock', type: 'Button', param: 'FC', value: 0 };
+    expect(controlWrites(unlock, 7, 'int')).toEqual([{ name: 'FC', value: 0 }]);
+  });
+
+  it('trigger 参数的按钮写 1', () => {
+    expect(
+      controlWrites({ name: 'Poke', type: 'Button', param: 'Poke', value: 1 }, 0, 'trigger')
+    ).toEqual([{ name: 'Poke', value: 1 }]);
+  });
+
+  it('子菜单不写参数', () => {
+    expect(controlWrites({ name: 'Body', type: 'SubMenu', page: 'm1' }, 0, 'float')).toEqual([]);
+  });
+
+  it('径向滑杆写 subParams[0]，并夹到 0–1', () => {
+    const breast: MenuControl = {
+      name: 'Breast',
+      type: 'RadialPuppet',
+      subParams: ['BreastSize'],
+    };
+    expect(radialWrites(breast, 0.42)).toEqual([
+      { name: 'BreastSize', value: 0.42 },
+    ]);
+    expect(radialWrites(breast, 1.7)[0].value).toBe(1);
+    expect(radialWrites(breast, -0.3)[0].value).toBe(0);
+    expect(radialFill(3)).toBe(1);
+    expect(radialFill(Number.NaN)).toBe(0);
+  });
+
+  it('两轴摇杆写 x / y，整数参数取整', () => {
+    const move: MenuControl = {
+      name: 'Move',
+      type: 'TwoAxisPuppet',
+      subParams: ['MoveX', 'MoveY'],
+    };
+    expect(axisWrites(move, 0.5, -0.25, () => 'float')).toEqual([
+      { name: 'MoveX', value: 0.5 },
+      { name: 'MoveY', value: -0.25 },
+    ]);
+    expect(
+      axisWrites(move, 0.6, 0, () => 'int').map((write) => write.value)
+    ).toEqual([1, 0]);
+  });
+
+  it('四轴摇杆只点亮指向的那一个方向（上 / 右 / 下 / 左）', () => {
+    const lean: MenuControl = {
+      name: 'Lean',
+      type: 'FourAxisPuppet',
+      subParams: ['Up', 'Right', 'Down', 'Left'],
+    };
+    const writes = axisWrites(lean, 0, -0.9, () => 'int');
+    expect(writes.map((write) => `${write.name}=${write.value}`)).toEqual([
+      'Up=0',
+      'Right=0',
+      'Down=1',
+      'Left=0',
+    ]);
+  });
+
+  it('开关高亮只看值相等（0 值的 Off 项在 0 时算选中）', () => {
+    expect(isControlOn(Toggle({ param: 'Ear', value: 1 }), 1)).toBe(true);
+    expect(isControlOn(Toggle({ param: 'Ear', value: 1 }), 0)).toBe(false);
+    expect(isControlOn(Toggle({ param: 'Skill', value: 0 }), 0)).toBe(true);
+  });
+});
+
+describe('功能轮盘：文字 + emoji', () => {
+  it('按名字挑脸：耳朵 / 尾巴 / 胸 / 技能', () => {
+    expect(menuGlyph(Toggle({ name: 'Ears OFF' }))).toBe('🐰');
+    expect(menuGlyph(Toggle({ name: 'Tail OFF' }))).toBe('🐈');
+    expect(menuGlyph({ name: 'Breast', type: 'RadialPuppet' })).toBe('🎀');
+    expect(menuGlyph({ name: 'Skills', type: 'SubMenu' })).toBe('✨');
+  });
+
+  it('命中不了就给类型符号', () => {
+    expect(menuGlyph({ name: 'Page 1', type: 'SubMenu' })).toBe('📄');
+    expect(menuGlyph({ name: 'Zzz', type: 'SubMenu' })).toBe('▸');
+    expect(menuGlyph({ name: 'Zzz', type: 'Button' })).toBe('●');
+    expect(menuGlyph({ name: 'Zzz', type: 'RadialPuppet' })).toBe('◐');
+  });
+});
+
+describe('bundle v9 的 menu 字段', () => {
+  it('没有 menu 的 bundle 归一成 null', () => {
+    const { menu: _menu, ...rest } = eku as AvatarBundle & { menu: BundleMenu };
+    expect(parseBundle({ ...rest, version: 8 }).menu).toBeNull();
+  });
+
+  it('menu 结构不对时报错', () => {
+    expect(() =>
+      parseBundle({ ...eku, menu: { root: 'm0', pages: [] } })
+    ).toThrow(/menu/);
+    expect(() => parseBundle({ ...eku, menu: { pages: [] } })).toThrow(/menu/);
+    expect(() =>
+      parseBundle({ ...eku, menu: { root: 'm0', pages: [{ id: 'm0' }] } })
+    ).toThrow(/menu/);
+  });
+});

@@ -285,8 +285,9 @@ describe('真实 bundle 回归（推断结果必须与模型命名习惯无关�
     for (const name of suggestion.switches) expect(types.get(name)).toBe('bool');
   });
 
-  it('eku 重新导出后带上 v8 字段：Motion Time / lipsync / 约束', () => {
-    expect(eku.version).toBe(8);
+  it('eku 重新导出后带上 v8+ 字段：Motion Time / lipsync / 约束 / 菜单', () => {
+    expect(eku.version).toBe(9);
+    expect(eku.menu?.pages.length).toBeGreaterThan(0);
     expect(eku.lipsync?.mode).toBe('VisemeBlendShape');
     expect(eku.lipsync?.visemes[0]).toBe('vrc.v_sil');
     expect(eku.constraints?.length ?? 0).toBeGreaterThan(0);

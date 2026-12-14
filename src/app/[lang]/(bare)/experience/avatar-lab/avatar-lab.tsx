@@ -19,6 +19,7 @@ import {
   suggestQuickParams,
   VRC_RUNTIME_DEFAULTS,
 } from '@/lib/avatar-lab/param-roles';
+import { indexMenu, menuDefaults, type ParamWrite } from '@/lib/avatar-lab/menu';
 import {
   readQuickPins,
   sanitizeQuickPins,
@@ -39,6 +40,7 @@ import type {
 } from '@/lib/unity-animator/types';
 import { BUNDLE_VERSION } from '@/lib/unity-animator/types';
 import { AssetLoader } from './_components/asset-loader';
+import { ExpressionWheel } from './_components/expression-wheel';
 import { GesturePad, type GestureParam } from './_components/gesture-pad';
 import type { LabControls, LabMode, LabStats } from './_components/lab-canvas';
 import { ParamPanel, QuickPanel } from './_components/param-panel';
@@ -74,8 +76,18 @@ function resolveBundlePath(): { url: string; avatar: string } {
   return { url: `/avatar/${id}/bundle.json`, avatar: id };
 }
 
-function defaultValue(type: ParamType, raw: number): number {
-  if (type === 'bool' || type === 'trigger') return raw ? 1 : 0;
+const DEBUG_KEY = 'mahiro:avatar-lab:debug';
+
+/** 调试面板开关记在本地：关心它的人只想开一次 */
+function persistDebug(on: boolean) {
+  try {
+    window.localStorage.setItem(DEBUG_KEY, on ? '1' : '0');
+  } catch {
+    // 隐私模式 / 配额满：记不住不影响使用
+  }
+}
+
+function defaultValue(type: ParamType, raw: number): number {  if (type === 'bool' || type === 'trigger') return raw ? 1 : 0;
   if (type === 'int') return Math.round(raw);
   return raw;
 }
@@ -128,7 +140,9 @@ export function AvatarLab() {
   );
   // 播放层权重滑块的本地值：stats 每 400ms 才回来一次，直接绑 stats 会顿
   const [weights, setWeights] = useState<Record<string, number> | null>(null);
+  // 调试面板（参数表 / 状态检查器 / 帧统计）默认收起：不懂 Unity 的人看这些只有噪音
   const [debug, setDebug] = useState(false);
+  const [wheelOpen, setWheelOpen] = useState(false);
   // 未实现的行为 / 曲线计数，动画器挂上时读一次（静态）
   const [ignored, setIgnored] = useState<Record<string, number>>({});
   const [ready, setReady] = useState(false);
@@ -167,12 +181,25 @@ export function AvatarLab() {
     setMobile(isMobileDevice());
   }, []);
 
-  // Alt+D 切换调试层
+  // 调试面板默认收起，只认上次的选择（首屏不读，避免 hydration 不一致）
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem(DEBUG_KEY) === '1') setDebug(true);
+    } catch {
+      // 隐私模式：按默认收起
+    }
+  }, []);
+
+  // Alt+D 切换调试面板
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!event.altKey || event.code !== 'KeyD' || event.repeat) return;
       event.preventDefault();
-      setDebug((value) => !value);
+      setDebug((value) => {
+        const next = !value;
+        persistDebug(next);
+        return next;
+      });
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -183,6 +210,10 @@ export function AvatarLab() {
     async (next: AvatarBundle, sha1: string | null, fromCache: boolean) => {
       const initial = await initialValues(next, sha1);
       if (!aliveRef.current) return;
+
+      // 菜单独有的参数（`Skill` 这种只在菜单里声明、控制器里没有的）也要有初始值，
+      // 否则对应的格子永远显示未选中
+      Object.assign(initial, menuDefaults(indexMenu(next), next));
 
       valuesRef.current = initial;
       setValues(initial);
@@ -280,6 +311,9 @@ export function AvatarLab() {
     [bundle]
   );
   const params = useMemo(() => bundle?.params ?? [], [bundle]);
+
+  /** 功能轮盘：菜单页面表；没有菜单（v9 之前导出 / 没配）时整块不渲染 */
+  const menu = useMemo(() => (bundle ? indexMenu(bundle) : null), [bundle]);
 
   // 参数用法 / 常用区推荐：只依赖 bundle 内容，换模型自动适配
   const usage = useMemo(
@@ -401,6 +435,21 @@ export function AvatarLab() {
     animatorRef.current?.setParam(name, value);
   }, []);
 
+  /** 轮盘一次可能写多个参数（摇杆两轴），统一走 setParam 保证与面板同一个真相 */
+  const writeMenuParams = useCallback(
+    (writes: ParamWrite[]) => {
+      if (writes.length === 0) return;
+      const next = { ...valuesRef.current };
+      for (const write of writes) {
+        next[write.name] = write.value;
+        animatorRef.current?.setParam(write.name, write.value);
+      }
+      valuesRef.current = next;
+      setValues(next);
+    },
+    []
+  );
+
   /** 固定 / 移出常用区；第一次操作时以推断结果为底，之后完全按用户 */
   const togglePin = useCallback(
     (name: string, next: boolean) => {
@@ -495,7 +544,7 @@ export function AvatarLab() {
     setSource('default');
     setFileName(null);
     setAssetWarning(null);
-    setDebug(false);
+    setWheelOpen(false);
     void loadDefault();
   }, [loadDefault]);
 
@@ -654,15 +703,39 @@ export function AvatarLab() {
               </div>
             )}
 
-            {/* 调试浮层：默认只留一个 Alt+D 提示 */}
-            <button
-              type="button"
-              onClick={() => setDebug((value) => !value)}
-              title={t('avatar-lab.debug.hint')}
-              className="border-border bg-background/80 absolute top-2 right-2 rounded-md border px-1.5 py-0.5 font-mono text-[10px] opacity-70 hover:opacity-100"
-            >
-              {debug ? 'Alt+D ●' : 'Alt+D'}
-            </button>
+            {/* 工具条：默认只露「功能轮盘」；调试面板是给懂 Unity 的人看的，收在 ⚙ 后面 */}
+            <div className="absolute top-2 right-2 flex items-center gap-1">
+              <button
+                type="button"
+                aria-label={t(
+                  debug ? 'avatar-lab.debug.hide' : 'avatar-lab.debug.show'
+                )}
+                title={`${t(
+                  debug ? 'avatar-lab.debug.hide' : 'avatar-lab.debug.show'
+                )} · Alt+D`}
+                onClick={() => {
+                  const next = !debug;
+                  setDebug(next);
+                  persistDebug(next);
+                }}
+                className={`border-border bg-background/80 hover:bg-muted rounded-md border px-1.5 py-0.5 text-[10px] ${
+                  debug ? 'border-foreground/40' : 'opacity-70 hover:opacity-100'
+                }`}
+              >
+                ⚙
+              </button>
+            </div>
+
+            {menu && (
+              <button
+                type="button"
+                onClick={() => setWheelOpen(true)}
+                className="border-border bg-background/85 hover:bg-muted absolute right-2 bottom-2 flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs shadow-sm backdrop-blur-[2px]"
+              >
+                <span aria-hidden>◉</span>
+                {t('avatar-lab.wheel.open')}
+              </button>
+            )}
 
             {debug && stats && (
               <div className="border-border bg-background/85 pointer-events-none absolute bottom-2 left-2 space-y-0.5 rounded-lg border px-2.5 py-1.5 font-mono text-[10px] leading-relaxed">
@@ -726,6 +799,7 @@ export function AvatarLab() {
           </div>
         }
         right={
+          debug ? (
           <aside className="border-border h-auto space-y-3 overflow-y-auto rounded-xl border p-3 pb-20 xl:h-[calc(100dvh-5.5rem)]">
             <div>
               <h1 className="text-sm font-medium">{t('avatar-lab.title')}</h1>
@@ -972,8 +1046,19 @@ export function AvatarLab() {
               />
             </div>
           </aside>
+          ) : null
         }
       />
+
+      {wheelOpen && menu && bundle && (
+        <ExpressionWheel
+          bundle={bundle}
+          index={menu}
+          values={active}
+          onWrite={writeMenuParams}
+          onClose={() => setWheelOpen(false)}
+        />
+      )}
     </div>
   );
 }
