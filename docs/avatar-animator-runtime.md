@@ -411,7 +411,9 @@ useFrame((_, delta) => {
 
 - 时间：`stateTime += dt * speed`；`normalized = 最长子 clip.duration > 0 ? (stateTime % duration) / duration : 1`。
 - 判定顺序（每帧只在没有 crossfade 时判一次）：
-  1. **本机器** `anyState`（按数组顺序，取第一条全条件满足者，跳过自转移）；
+  1. **本机器及其祖先机器**的 `anyState`（由内到外、按数组顺序，取第一条全条件满足者，跳过自转移）。
+     Unity 的 AnyState 对该机器内**所有** state 生效，包含嵌套子机器的 state —— koharu 的手势层就靠
+     `Hand L` 根机器上的 AnyState 在 `CN_IS_ACTION_ACTIVE` 为真时把 `Set N` 里的手拽到 `Tracking Lock`。
   2. 当前 state 的普通 `transitions`；
   3. 当前 state 的 **exit** 转移（`exit: true`）：命中后按「机器的 `exits` → 目标机器的 `entries`」继续走，
      目标机器入口转移全不满足时用它的 `default`；本机没有可用 `exits` 就向父机器冒泡。
@@ -423,8 +425,13 @@ useFrame((_, delta) => {
        **Action 层就永远停在权重 1**，把 base 的移动整层盖掉。
      - 重跑入口转移：Gesture。`Hand L` 根机器没有 `exits`，`Set N` 的 exit-up 冒到它以后按
        `SYNC_EM_HANDSIGN_PATTERN` / `GestureLeft` 重新挑 state；少了这步会永远停在 Neutral。
-- 带 `toMachine` 的转移（入口 / 机器转移）**必须进入那台机器并跑它的入口转移**，不能直接跳到它的默认 state，
-  否则 `Set N` 里按 `GestureLeft` 挑 state 的那一步就丢了。
+- 带 `toMachine` 的转移（**包括 state → 机器的普通转移**，不只是机器入口）**必须进入那台机器并跑它的入口转移**，
+  不能直接跳到它的默认 state。漏掉这一步有两类后果：
+  - `Set N` 里按 `GestureLeft` 挑 state 的那一步丢了（手势停在 Neutral）；
+  - **入口 state 上挂着的行为丢了**。koharu 的 AFK 就是这样：`IDLE Stand` 的转移目标是 `Standing AFK` **机器**，
+    把 Action 播放层抬到 1 的是机器入口 state `AFK Entering` 上的 `VRCPlayableLayerControl`；
+    直接落到默认 state（`Enter Motion`）时权重永远是 0，表现是「AFK 开了、只有脸在动、身体不动」。
+    全 bundle 有 109 条这样的转移（AFK / emote / `Jump and Fall` / Input Converter 的 EMOTE 分支）。
 - `hasExitTime` 时必须 `normalized >= exitTime`。
 - `duration > 0` 的转移进入 crossfade：源 state 继续推进，权重按 `elapsed/duration` 线性交接；`duration = 0` 直接切换。
 - 同一层同一时刻只有一个 crossfade；过渡期间不判定新转移。
@@ -733,14 +740,45 @@ Base / Additive / Gesture / Action / FX 同时求值 + 顺序权重混合；手�
   `Prepare standing`、权重 1，把 base 的移动整层盖掉（走路僵住）；改之后 `VRCEmote` 清 0 →
   权重归 0、状态回到 `IDLE Stand`，接着设 `VelocityZ = 2`，`UpperLeg.L` 四元数变化 **0.1032**
   （修之前是 0）。连续三轮「触发 → 清 0」都稳定回到 `w = 0 / IDLE Stand`。
-- **Action 播放层门控（`actionGateParam`）**：控制器里 `Prepare standing` 只有 `VRCEmote == 17..24`
+- **Action 播放层门控（`actionGateParams`）**：控制器里 `Prepare standing` 只有 `VRCEmote == 17..24`
   的出口，emote 播到一半被清 0 会卡在那里、行为已经把权重抬到 1。门控是**双向**的：参数为 0 时
   既淡出残留权重（0.5 s），也拒绝 `setPlayableWeight('action', >0)`（计入 `ignored().actionGate`）——
-  只做单向淡出会被「重入 Prepare standing 又抬回 1」来回抖。页面传 `'VRCEmote'`，不传则完全按控制器跑。
-- 统计未变：`tick 39 层 · applied 414 · 60 fps`，`ignored()` 为空（正常流程不会触发门控计数）。
+  只做单向淡出会被「重入 Prepare standing 又抬回 1」来回抖。判定口径是「**所有**动作参数都为 0」：
+  页面传 `['VRCEmote', 'AFK']`，不传则完全按控制器跑。
 - 单测：新增 `tests/unity-animator/vrc-behaviours.test.ts`（10 条：层权重即时/淡入/越界、
   `VRCAnimatorLayerControl` 行为、`copy`/`add`、快照可见性、0.5 s 淡入的三点采样、门控双向两条）+
   状态机补 1 条「exit-up 优先走父机器 exits」。合计 **147 passed / 1 skipped**（`tests/unity-animator` 85 条）。
+
+### M4.5 修掉「AFK 只有脸在动」
+
+现象：勾上 `AFK` 后脸部表情切到 AFK，身体仍是 base 的站姿。
+
+根因两条，都是「参数逻辑」层面的，跟 AFK 本身无关：
+
+1. **state → 机器的转移被当成 state → state**。`IDLE Stand` 的 AFK 转移带 `toMachine: Base Layer/Standing AFK`，
+   运行时却直接 `enterState(to)`，落到了导出器顺手填的默认 state（`Enter Motion`），
+   跳过机器入口 state `AFK Entering` —— 把 Action 播放层抬到 1 的 `VRCPlayableLayerControl` 就在那上面。
+   Action 权重恒为 0，全身 AFK 动画自然一帧都不写。脸能动是因为 FX 的 `FACE EMOTE PLAYER` 走的是
+   「state 的 exit 转移 → 根机器重跑入口转移」这条另一条链路，没受影响。
+2. **门控只认 `VRCEmote`**。就算权重抬起来了，`VRCEmote == 0` 时门控也会把它拒掉（`ignored().actionGate`）。
+   AFK 是另一条链路（`AFK` 参数），所以门控改成参数列表：全为 0 才算「没有动作在播」。
+
+顺带修掉的第三处（同一族问题，参数在嵌套机器里失效）：**AnyState 转移没有继承祖先机器**。
+`Hand L/Set N` 里的 state 看不到根机器 `Hand L` 的 AnyState，`CN_IS_ACTION_ACTIVE` /
+`CN_HANDSIGN_OVERRIDE_L` / 舞蹈 gimmick 这几条「把手上锁」的参数在子机器里就哑了。
+
+验收（真实 bundle 无头跑，60 Hz）：
+
+| 参数                     | 姿势最大角差        | Action 权重 | 说明                                            |
+| ------------------------ | ------------------- | ----------- | ----------------------------------------------- |
+| `AFK = 1`                | **93.1°**           | 1.00        | 进 `In AFK` 循环，手势层同时上 `Tracking Lock`  |
+| `AFK = 0`（退出）        | 回到 0°             | 0.00        | `Exit Motion` → `IDLE Stand`                    |
+| `VRCEmote = 1 / 17 / 33` | 48.8 / 59.5 / 53.2° | 0.5 → 1.0   | emote 链路未受影响                              |
+| `Jump`（`Grounded=0`）   | 57.5°               | 0.00        | `Jump and Fall` 机器入口仍然按 `VelocityY` 分流 |
+| `GestureLeft/Right`      | —                   | 0.00        | `Fist` / `Victory` 状态正确                     |
+
+`ignored()` 里只剩「重置参数那一刻」的门控计数（正常流程为 0）。
+单测补 3 条：`toMachine` 走机器入口、AnyState 继承、AFK 也算「动作在播」（合计 **88 条** `tests/unity-animator`）。
 
 ### M5 交互与打磨
 

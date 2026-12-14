@@ -269,8 +269,8 @@ describe('VRC 行为：播放层权重淡入', () => {
   });
 });
 
-describe('VRChat 客户端门控：没在播 emote 时 Action 播放层归 0', () => {
-  const gate = { actionGateParam: 'VRCEmote' };
+describe('VRChat 客户端门控：没有动作在播时 Action 播放层归 0', () => {
+  const gate = { actionGateParams: ['VRCEmote'] };
 
   it('VRCEmote 归 0 后 Action 权重淡出到 0（控制器自己出不来的那条路）', () => {
     const { animator } = setup(
@@ -318,7 +318,7 @@ describe('VRChat 客户端门控：没在播 emote 时 Action 播放层归 0', (
     expect(animator.setPlayableWeight('action', 1, 0.5)).toBe(true);
   });
 
-  it('不传 actionGateParam 就完全按控制器逻辑跑', () => {
+  it('不传 actionGateParams 就完全按控制器逻辑跑', () => {
     const { animator } = setup(
       { action: [emptyLayer('A', 1)], fx: [emptyLayer('B', 1)] },
       [{ name: 'VRCEmote', type: 'int', default: 0 }]
@@ -332,5 +332,42 @@ describe('VRChat 客户端门控：没在播 emote 时 Action 播放层归 0', (
     expect(
       animator.snapshot().playables.find((item) => item.id === 'action')?.weight
     ).toBe(1);
+  });
+
+  it('AFK 也算「动作在播」：只认 VRCEmote 会把 AFK 的全身动作一起拒掉', () => {
+    const params = [
+      { name: 'VRCEmote' as const, type: 'int' as const, default: 0 },
+      { name: 'AFK' as const, type: 'bool' as const, default: 0 },
+    ];
+    const emoteOnly = setup(
+      { action: [emptyLayer('A', 1)], fx: [emptyLayer('B', 1)] },
+      params,
+      { actionGateParams: ['VRCEmote'] }
+    );
+    emoteOnly.animator.setParam('AFK', 1);
+    // 旧口径（只认 VRCEmote）：AFK 打开后仍被拒，身体停在 base 的站姿
+    expect(emoteOnly.animator.setPlayableWeight('action', 1, 0.1)).toBe(false);
+    expect(emoteOnly.animator.ignored().actionGate).toBe(1);
+
+    const both = setup(
+      { action: [emptyLayer('A', 1)], fx: [emptyLayer('B', 1)] },
+      params,
+      { actionGateParams: ['VRCEmote', 'AFK'] }
+    );
+    both.animator.setParam('AFK', 1);
+    expect(both.animator.setPlayableWeight('action', 1, 0.1)).toBe(true);
+    both.animator.update(0.2);
+    expect(
+      both.animator.snapshot().playables.find((item) => item.id === 'action')
+        ?.weight
+    ).toBe(1);
+
+    // AFK 关掉、VRCEmote 也还是 0：两条链路都不在播，重新门控
+    both.animator.setParam('AFK', 0);
+    both.animator.update(0.6);
+    expect(
+      both.animator.snapshot().playables.find((item) => item.id === 'action')
+        ?.weight
+    ).toBe(0);
   });
 });

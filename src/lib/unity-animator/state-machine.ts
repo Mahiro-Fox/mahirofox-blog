@@ -274,6 +274,30 @@ export function createLayerRuntime(layer: BundleLayer): LayerRuntime {
     return true;
   }
 
+  /**
+   * 采纳一条转移。目标是子状态机（`toMachine`）时必须走「进入机器」，
+   * 由机器自己的入口转移挑 state —— 直接跳到机器默认 state 会漏掉入口 state 上的行为。
+   *
+   * koharu 的 AFK 就是这条：`IDLE Stand` 的转移目标是 `Standing AFK` 机器，
+   * 真正把 Action 播放层抬到 1 的是机器入口 state `AFK Entering` 上的
+   * `VRCPlayableLayerControl`。跳过入口直接落到默认 state（`Enter Motion`）时，
+   * 权重永远起不来 —— 表现就是「AFK 开了、脸在动、身体不动」。
+   * 同一类问题也压着 `Jump and Fall`、手势 `Set N`、Input Converter 的 EMOTE 分支。
+   */
+  function takeTransition(
+    transition: BundleTransition,
+    host: LayerHost
+  ): boolean {
+    if (!transition.toMachine)
+      return enterState(transition.to, transition.duration, host, transition);
+
+    consumeConditions(transition, host);
+    if (enterMachine(transition.toMachine, transition.duration, host))
+      return true;
+    // 机器表里没有（导出残缺）时退回默认 state，至少别原地不动
+    return enterState(transition.to, transition.duration, host, null);
+  }
+
   /** 进入某台机器：按它的入口转移挑 state，全不满足就用 default */
   function enterMachine(
     machineId: string,
@@ -323,9 +347,7 @@ export function createLayerRuntime(layer: BundleLayer): LayerRuntime {
       let bubbled = false;
       for (const exit of machine.exits) {
         if (!conditionsMet(exit, host)) continue;
-        if (exit.toMachine)
-          return enterMachine(exit.toMachine, exit.duration, host);
-        if (exit.to) return enterState(exit.to, exit.duration, host, exit);
+        if (exit.toMachine || exit.to) return takeTransition(exit, host);
         if (exit.exit) {
           // 冒到父机器，先看父机器自己的 exits
           duration = exit.duration;
@@ -349,15 +371,36 @@ export function createLayerRuntime(layer: BundleLayer): LayerRuntime {
     return false;
   }
 
+  /**
+   * 当前 state 所在的机器链（由内到外）。
+   * Unity 的 AnyState 转移对**该机器内所有 state**生效，包含嵌套子机器的 state ——
+   * koharu 的手势层就是靠 `Hand L` 根机器上的 AnyState 把嵌套 `Set N` 里的手
+   * 拽到 `Tracking Lock`（`CN_IS_ACTION_ACTIVE` 为真时）。只看当前机器会漏掉这条，
+   * 表现是「播 emote / AFK 时手势还在动」。
+   */
+  function machineChain(machineId: string): BundleMachine[] {
+    const chain: BundleMachine[] = [];
+    let id = machineId;
+    let guard = 0;
+    while (id && guard++ < 8) {
+      const machine = machines[id];
+      if (!machine) break;
+      chain.push(machine);
+      id = machine.parent ?? '';
+    }
+    return chain;
+  }
+
   function pickMove(
-    machine: BundleMachine | undefined,
     state: BundleState,
     time: number,
     host: LayerHost
   ): BundleTransition | 'exit' | null {
-    for (const transition of machine?.anyState ?? []) {
-      if (transition.to === currentId) continue;
-      if (matches(transition, state, time, host)) return transition;
+    for (const machine of machineChain(currentMachine)) {
+      for (const transition of machine.anyState) {
+        if (transition.to === currentId) continue;
+        if (matches(transition, state, time, host)) return transition;
+      }
     }
     for (const transition of state.transitions) {
       if (transition.exit) {
@@ -443,9 +486,9 @@ export function createLayerRuntime(layer: BundleLayer): LayerRuntime {
       // 过渡进行中：不判定新转移
     } else {
       fade = null;
-      const move = pickMove(machines[currentMachine], state, stateTime, host);
+      const move = pickMove(state, stateTime, host);
       if (move === 'exit') exitMachine(host);
-      else if (move) enterState(move.to, move.duration, host, move);
+      else if (move) takeTransition(move, host);
     }
 
     const active = currentState();

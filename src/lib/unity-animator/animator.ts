@@ -132,17 +132,18 @@ export interface AnimatorOptions {
    */
   fxHumanoidWrites?: boolean;
   /**
-   * VRChat 客户端的 Action 播放层门控：该参数为 0 时把 Action 播放层权重压回 0。
+   * VRChat 客户端的 Action 播放层门控：这些参数**全为 0** 时认为「没有动作在播」，
+   * 把 Action 播放层权重压回 0，并拒绝行为再把它抬起来。
    *
    * koharu 的 `Prepare standing` 只有 `VRCEmote == 17..24` 的出口，emote 播到一半被清 0 时
    * 会停在那里，而它的 state 行为已经把 Action 权重抬到 1 —— Action 层带全身 humanoid mask，
    * 权重 1 会整层盖掉 base（走路僵住）。真实客户端自己管这个播放层，网页端得补一手。
    *
-   * 门控是**双向**的：参数为 0 时既把权重淡出到 0，也拒绝行为再把权重抬起来
-   * （`Prepare standing` 一旦被重入就会重新抬到 1，只做单向淡出会来回抖）。
-   * 页面传 `'VRCEmote'`；不传则完全按控制器逻辑跑。
+   * **不能只认 `VRCEmote`**：AFK 走的是另一条链路（`AFK` 参数 → `AFK Entering` 把 Action
+   * 抬到 1），只按 emote 判断的话 AFK 的全身动作会被一起拒掉，只剩 FX 的脸部表情在动。
+   * 页面传 `['VRCEmote', 'AFK']`；不传则完全按控制器逻辑跑。
    */
-  actionGateParam?: string;
+  actionGateParams?: string[];
 }
 
 interface PlayableState {
@@ -196,7 +197,7 @@ export function createAnimator(
   const table = binder.table;
   const scratch = [0, 0, 0, 0];
   const ignoredCounts: Record<string, number> = {};
-  const gateParam = options.actionGateParam ?? null;
+  const gateParams = (options.actionGateParams ?? []).filter(Boolean);
 
   /**
    * additive 层的参考姿势：Unity 默认取「该 clip 自己的第 0 帧」而不是骨架 bind pose。
@@ -310,10 +311,13 @@ export function createAnimator(
     return slots;
   }
 
-  /** 门控生效中：Action 播放层不允许被抬起来（见 AnimatorOptions.actionGateParam） */
+  /**
+   * 门控生效中：Action 播放层不允许被抬起来（见 AnimatorOptions.actionGateParams）。
+   * 判定口径是「所有动作参数都为 0」，AFK 和 emote 任意一个在播都放行。
+   */
   function gatedOff(id: string): boolean {
-    if (!gateParam || playableIdOf(id) !== 'action') return false;
-    return (params.get(gateParam) ?? 0) === 0;
+    if (gateParams.length === 0 || playableIdOf(id) !== 'action') return false;
+    return gateParams.every((name) => (params.get(name) ?? 0) === 0);
   }
 
   function setPlayableWeight(
@@ -462,9 +466,9 @@ export function createAnimator(
     stats = emptyStats();
     compositor.beginFrame();
 
-    // VRChat 客户端的门控：没有 emote 时 Action 播放层归 0（见 AnimatorOptions.actionGateParam）。
+    // VRChat 客户端的门控：没有动作在播时 Action 播放层归 0（见 AnimatorOptions.actionGateParams）。
     // 抬起来的动作在 setPlayableWeight 里就被拒了，这里只负责把残留权重淡出。
-    if (gateParam && params.get(gateParam) === 0) {
+    if (gateParams.length > 0 && gatedOff('action')) {
       const action = playables.find((item) => item.id === 'action');
       if (action && action.weight > 0 && action.rate === 0) {
         setPlayableWeight('action', 0, 0.5);

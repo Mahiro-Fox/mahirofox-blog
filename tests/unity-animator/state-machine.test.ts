@@ -579,6 +579,207 @@ describe('子状态机（Input Converter 形态）', () => {
   });
 });
 
+describe('转移到子状态机（toMachine）', () => {
+  const AFK_PARAMS: BundleParam[] = [
+    { name: 'AFK', type: 'bool', default: 0 },
+    { name: 'LOCO', type: 'bool', default: 0 },
+    { name: 'ENTERED', type: 'bool', default: 0 },
+  ];
+
+  /**
+   * 复刻 koharu 的 AFK 分支：IDLE 的转移目标是 `AFK` **机器**，
+   * 机器入口按 LOCO 分流到两个 `AFK Entering`，而「把 Action 抬到 1」的行为挂在入口 state 上。
+   * 机器默认 state（`Enter Motion`）上什么都没有 —— 直接跳过去就等于没抬权重。
+   */
+  function afkLayer(): BundleLayer {
+    // 这里手写而不是用 layer() 辅助：状态 id 需要带子机器前缀（`L/AFK/DISABLE/...`），
+    // 辅助函数只会拼 `${层名}/${state 名}`，表达不了「入口 state 在子机器里」。
+    return {
+      index: 0,
+      name: 'L',
+      weight: 1,
+      blend: 'override',
+      mask: null,
+      entry: 'L/IDLE',
+      root: 'L',
+      states: {
+        'L/IDLE': {
+          name: 'IDLE',
+          machine: 'L',
+          speed: 1,
+          mirror: false,
+          writeDefaults: false,
+          motion: null,
+          behaviours: [],
+          transitions: [
+            {
+              to: 'L/AFK/Enter Motion',
+              toMachine: 'L/AFK',
+              duration: 0,
+              hasExitTime: false,
+              exitTime: 0,
+              conditions: [{ param: 'AFK', mode: 'if', threshold: 0 }],
+            },
+          ],
+        },
+        'L/AFK/Enter Motion': {
+          name: 'Enter Motion',
+          machine: 'L/AFK/DISABLE',
+          speed: 1,
+          mirror: false,
+          writeDefaults: false,
+          motion: null,
+          behaviours: [],
+          transitions: [],
+        },
+        'L/AFK/DISABLE/Entering': {
+          name: 'Entering',
+          machine: 'L/AFK/DISABLE',
+          speed: 1,
+          mirror: false,
+          writeDefaults: false,
+          motion: null,
+          behaviours: [
+            {
+              kind: 'setParams',
+              on: 'enter',
+              params: [{ name: 'ENTERED', op: 'set', value: 1 }],
+            },
+          ],
+          transitions: [],
+        },
+      },
+      machines: {
+        L: {
+          name: 'L',
+          default: 'L/IDLE',
+          entries: [],
+          anyState: [],
+          exits: [],
+        },
+        'L/AFK': {
+          name: 'AFK',
+          default: 'L/AFK/Enter Motion',
+          entries: [
+            {
+              to: 'L/AFK/DISABLE/Entering',
+              toMachine: 'L/AFK/DISABLE',
+              duration: 0,
+              hasExitTime: false,
+              exitTime: 0,
+              conditions: [{ param: 'LOCO', mode: 'ifNot', threshold: 0 }],
+            },
+          ],
+          anyState: [],
+          exits: [],
+        },
+        'L/AFK/DISABLE': {
+          name: 'DISABLE',
+          parent: 'L/AFK',
+          // 真实 bundle 里这台机器的默认 state 就是入口 state（`AFK Entering`），
+          // 而转移上的 `to` 是导出器给的 `Enter Motion` —— 两者不同才能钉住「走入口」。
+          default: 'L/AFK/DISABLE/Entering',
+          entries: [],
+          anyState: [],
+          exits: [],
+        },
+      },
+    };
+  }
+
+  it('进机器时走机器入口转移，不直接跳到默认 state', () => {
+    const { store, host } = setup(AFK_PARAMS);
+    const runtime = createLayerRuntime(afkLayer());
+
+    runtime.update(0.016, host, 1);
+    expect(runtime.snapshot().stateName).toBe('IDLE');
+    expect(store.get('ENTERED')).toBe(0);
+
+    store.set('AFK', 1);
+    runtime.update(0.016, host, 1);
+
+    // 入口 state 上的行为必须跑到；默认 state（Enter Motion）上没有任何行为
+    expect(runtime.snapshot().stateName).toBe('Entering');
+    expect(store.get('ENTERED')).toBe(1);
+  });
+});
+
+describe('AnyState 对嵌套子机器里的 state 生效', () => {
+  /** koharu 手势层的形状：根机器上的 AnyState 要把 `Set N` 里的手拽到 Tracking Lock */
+  function nestedAnyStateLayer(): BundleLayer {
+    return {
+      index: 0,
+      name: 'L',
+      weight: 1,
+      blend: 'override',
+      mask: null,
+      entry: 'L/SUB/SET',
+      root: 'L',
+      states: {
+        'L/SUB/SET': {
+          name: 'SET',
+          machine: 'L/SUB',
+          speed: 1,
+          mirror: false,
+          writeDefaults: false,
+          motion: null,
+          behaviours: [],
+          transitions: [],
+        },
+        'L/LOCK': {
+          name: 'LOCK',
+          machine: 'L',
+          speed: 1,
+          mirror: false,
+          writeDefaults: false,
+          motion: null,
+          behaviours: [],
+          transitions: [],
+        },
+      },
+      machines: {
+        L: {
+          name: 'L',
+          default: 'L/SUB/SET',
+          entries: [],
+          anyState: [
+            {
+              to: 'L/LOCK',
+              duration: 0,
+              hasExitTime: false,
+              exitTime: 0,
+              conditions: [{ param: 'ACTIVE', mode: 'if', threshold: 0 }],
+            },
+          ],
+          exits: [],
+        },
+        'L/SUB': {
+          name: 'SUB',
+          parent: 'L',
+          default: 'L/SUB/SET',
+          entries: [],
+          anyState: [],
+          exits: [],
+        },
+      },
+    };
+  }
+
+  it('祖先机器的 AnyState 转移对子机器里的 state 也生效', () => {
+    const { store, host } = setup([
+      { name: 'ACTIVE', type: 'bool', default: 0 },
+    ]);
+    const runtime = createLayerRuntime(nestedAnyStateLayer());
+
+    runtime.update(0.016, host, 1);
+    expect(runtime.snapshot().stateName).toBe('SET');
+
+    store.set('ACTIVE', 1);
+    runtime.update(0.016, host, 1);
+    expect(runtime.snapshot().stateName).toBe('LOCK');
+  });
+});
+
 describe('参数与行为', () => {
   it('转移被采纳后消费 trigger', () => {
     const { store, host } = setup(HAT_PARAMS, HAT_CLIPS);

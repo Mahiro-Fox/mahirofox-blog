@@ -104,9 +104,10 @@ function Scene({
     () =>
       binder
         ? createAnimator(bundle, binder, {
-            // VRChat 客户端的行为：没在播 emote（VRCEmote=0）时 Action 播放层权重归 0，
-            // 否则半路清 0 会卡在 Prepare standing 并整层盖掉 base
-            actionGateParam: 'VRCEmote',
+            // VRChat 客户端的行为：没有动作在播时 Action 播放层权重归 0，
+            // 否则半路清 0 会卡在 Prepare standing 并整层盖掉 base。
+            // AFK 也走 Action 层（AFK Entering 把权重抬到 1），必须一起算作「动作在播」。
+            actionGateParams: ['VRCEmote', 'AFK'],
           })
         : null,
     [binder, bundle]
