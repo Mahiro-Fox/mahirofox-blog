@@ -82,7 +82,7 @@ Unity 工程 (koharu)                         构建期                    浏�
 
 ---
 
-## 4. 数据契约：`bundle.json` v7
+## 4. 数据契约：`bundle.json` v8
 
 路径：`public/avatar/<slug>/bundle.json`（本地测试用），线上将来同构。
 字段名与 `src/lib/unity-animator/types.ts` 一一对应，改字段必须同步改导出器的序列化代码。
@@ -98,9 +98,11 @@ Unity 工程 (koharu)                         构建期                    浏�
 | v5   | `avatar.humanoid`（骨骼名 → 路径）                                                        | 要把「人形骨骼」和「道具 / 弹簧骨」分开：FX 层的人形 transform 写入不参与混合（见 6.4）                  |
 | v6   | **曲线值改成 VRM / glTF 空间**（导出时换算：位移 x 取反、旋转 y/z 取反）                  | Unity 左手系、glTF 右手系；不换算会让「腿对、手臂折进胸口、翅膀朝上、手指畸形」（见 6.6）                |
 | v7   | `constraints`（VRChat Parent / Position / Rotation / Scale / Aim）                        | 书被「拿在手里」全靠 `Book_center` 上的 `VRCParentConstraint → Hand.R`，AFK 动画从不写它的位移（见 6.7） |
+| v8   | `state.timeParam`（Motion Time）、`lipsync`（口型同步映射）                               | 33 ms 的 morph 剪辑靠滑杆「扫帧」（BreastSize / Thigh）；口型由客户端写 blendshape，不走 Animator（见 6.9）  |
 
-运行时接受 `v6–v7`（`MIN_BUNDLE_VERSION = 6`）：v7 只多一个可选的 `constraints`，缺省补 `[]`；
-更老的版本曲线语义没对齐过，仍然拒绝并提示重新导出。资产区会显示「bundle v6，运行时 v7」。
+运行时接受 `v6–v8`（`MIN_BUNDLE_VERSION = 6`）：v7 只多一个可选的 `constraints`，缺省补 `[]`；
+v8 的 `timeParam` / `lipsync` 缺省分别是 `null` / `{ mode: 'None', visemes: [] }`。
+更老的版本曲线语义没对齐过，仍然拒绝并提示重新导出。资产区会显示「bundle v6，运行时 v8」。
 
 ```jsonc
 {
@@ -1026,7 +1028,37 @@ M5 的常用区与分组是 koharu 私有名字：`QUICK_SWITCHES = [HAT_ENABLE,
   `param-groups`（词元聚类 / 类型兜底 / 排除 / 默认展开）、`quick-pins`（脏数据与顺序）、
   `bundle`（v6 可读、v8 拒绝）；全量 **196 passed / 1 skipped**。
 
-- 验收：换任意一份导出（当前 v6/v7）不改代码即可打开，常用区有内容、分组不塌成一个「其他」。
+- 验收：换任意一份导出（当前 v6/v8）不改代码即可打开，常用区有内容、分组不塌成一个「其他」。
+
+### M5.2 四个「点了没反应」（已完成，bundle v8）
+
+拿 eku 逐项排查「滑杆不动 / 口型不动 / AFK 不动 / Finger 不同」，
+四条里三条是运行时缺口、一条是模型内容，原则统一成「能执行就执行，不能执行就说清楚」：
+
+- **Motion Time**（`state.timeParam`）：`BreastSize` / `Thigh` 的 state 勾了 Motion Time，
+  归一化时间由参数给（0–1），**不随 delta 前进** —— 这类 33 ms 的 morph 剪辑靠推滑杆「扫帧」。
+  运行时照做：`motionTime != null` 时采样时刻 = `motionTime × duration`，不取模、不累加。
+  顺带把 Motion Time 参数算进「有用参数」（否则 `BreastSize` 会被标成 ∅）。
+- **LipSync**（`lipsync`）：VRChat 的口型**不经过 Animator**，客户端直接写 `vrc.v_*` blendshape。
+  v8 导出 `VRCAvatarDescriptor.lipSync` 与 `VisemeBlendShapes`（反射读，不依赖 SDK 编译期符号），
+  运行时在「合成提交之后、约束之前」按 `Viseme` 序号写 influence（选中 1、其余 0，`sil` 兜底）。
+- **弹簧骨顺序**：`vrm.update()` 必须排在 `animator.update()` **之后**，一帧只跑一次；
+  之前一帧调两次，尾巴 / 头发 / 裙子被 spring bone 覆盖回静止位（`AnimalTail` 拉满也不动）。
+- **`Finger` 是模型内容**：控制器里声明了、没有任何转移 / blend tree / Motion Time 读它，
+  Unity 里同样不动。参数行加 `∅` 标记 + tooltip（`isUnusedParam` 只看「读」）：
+  转移条件、blend tree 参数、Motion Time；被 `setParams` 写入的不算，协议参数永不标 ∅。
+- **AFK 一度整层空 state**：当时 eku 的 FX / Action 两条 AFK 层 state 的 `motion` 全是 NULL，
+  「只有脸在动」是内容缺失。**已还原动画文件并重新导出**——现在 `AFK_Action_*` 是
+  50 条骨骼旋转 + 1 条 Hips 位移（身体），`AFK_FX_*` 是 25 条 morph + 道具 active（脸 / 道具），
+  两条层的 `Intro / Main / Loop / Outro` 都齐（bundle 从 1.13 MB 变成 4.63 MB）。
+  实测（容器 + headless Chrome，`?avatar=eku`）：后端 API 与 UI 点 `AFK` 开关都能进
+  `AFK_Intro → AFK → AFK_Loop`，关掉回 `WaitForActionOrAFK` 且姿态回到 idle（0.7°）；
+  与 Unity 用 `clip.SampleAnimation(t = normalized × duration)` 同刻对账，Hips / Chest 差 ≤ 2°、
+  Spine / Head 个别帧 ≤ 8.6°（正好差一帧关键帧），Hips 位移逐轴一致（x 镜像、y/z 相同）。
+  「每个 VRC 模型都有 AFK」是前提，所以**不再**做 AFK 空内容提示；坏内容靠重新导出修，不靠网页端兜。
+- 单测：`lipsync`（映射与 no-op）、`state-machine`（Motion Time 定位 / 夹取 / 不影响普通 state）、
+  `bundle`（v7 补默认 lipsync、v8 保留、坏字段抛错）、`param-roles`（Motion Time 计入、∅ 判定）；
+  全量 **208 passed / 1 skipped**。
 
 ---
 
@@ -1075,7 +1107,7 @@ M5 的常用区与分组是 koharu 私有名字：`QUICK_SWITCHES = [HAT_ENABLE,
 
 ```bash
 pnpm lint && pnpm typecheck
-pnpm test                      # 196 passed / 1 skipped，其中 tests/avatar-lab 27 条
+pnpm test                      # 208 passed / 1 skipped，其中 tests/avatar-lab 26 条
 docker compose up -d --build next-frontend   # http://127.0.0.1:3000/experience/avatar-lab
 ```
 
@@ -1093,6 +1125,10 @@ docker compose up -d --build next-frontend   # http://127.0.0.1:3000/experience/
 - [ ] 眨眼 / 口型正常，与表情面板不叠两套
 - [ ] 状态检查器显示的 state 与 Unity Animator 窗口一致
 - [x] 换模型不改代码（`?avatar=eku`，bundle v6）：常用区有内容、分组正常、`missing* = 0`、`Voice` 缺失时不渲染（M5.1）
+- [x] 滑杆能扫 33 ms morph 剪辑（`BreastSize` / `Thigh` 走 Motion Time，v8）
+- [x] 口型跟随 `Viseme`（0/1/6/10/14 → sil/pp/kk/aa/ou，v8 `lipsync`）
+- [x] AFK 全流程：`AFK` 开 → Action 层 `AFK_Intro → AFK → AFK_Loop`，关 → `WaitForActionOrAFK` 回站姿；
+      与 Unity 同刻采样对账，Hips/Chest ≤ 2°、Spine/Head 个别帧 ≤ 8.6°（间隔一帧），Hips 位移逐轴一致
 - [x] 未支持曲线计数与导出器统计一致（`missingNode/missingMorph/missingMaterial = 0`；`ignored` 已无 `setPlayableWeight`）
 - [ ] 中端独显 60 fps，集显 ≥ 30 fps（当前 60 fps / 276 槽 / 39 层）
 

@@ -1029,3 +1029,59 @@ describe('参数与行为', () => {
     expect(calls).toContain('setParams:copy(noSource)');
   });
 });
+
+describe('Motion Time 参数（timeParam）', () => {
+  const PARAMS: BundleParam[] = [
+    { name: 'BreastSize', type: 'float', default: 0 },
+  ];
+  const SCAN = 0.0333;
+  const CLIPS: Record<string, BundleClip> = {
+    scan: clip('scan', { duration: SCAN, loop: false }),
+  };
+
+  function scanLayer() {
+    return layer('Breast', 'scan', [
+      state('scan', {
+        motion: { kind: 'clip', clip: 'scan' },
+        timeParam: 'BreastSize',
+      }),
+    ]);
+  }
+
+  it('播放位置由参数给定，delta 再大也不会推到末帧', () => {
+    const { store, host } = setup(PARAMS, CLIPS);
+    const runtime = createLayerRuntime(scanLayer());
+
+    for (const value of [0, 0.25, 1]) {
+      store.set('BreastSize', value);
+      // 5 秒足够把 33 ms 的 clip 播完十遍；有 Motion Time 时应当纹丝不动
+      const out = runtime.update(5, host, 1);
+      expect(out[0].time).toBeCloseTo(value * SCAN, 6);
+      expect(runtime.snapshot().normalized).toBeCloseTo(value, 6);
+    }
+  });
+
+  it('参数超界夹到 0–1', () => {
+    const { store, host } = setup(PARAMS, CLIPS);
+    const runtime = createLayerRuntime(scanLayer());
+
+    store.set('BreastSize', 2);
+    expect(runtime.update(0.016, host, 1)[0].time).toBeCloseTo(SCAN, 6);
+    store.set('BreastSize', -1);
+    expect(runtime.update(0.016, host, 1)[0].time).toBeCloseTo(0, 6);
+  });
+
+  it('没有 timeParam 的 state 仍按时间推进', () => {
+    const { store, host } = setup(PARAMS, CLIPS);
+    const runtime = createLayerRuntime(
+      layer('Plain', 'scan', [
+        state('scan', { motion: { kind: 'clip', clip: 'scan' } }),
+      ])
+    );
+    store.set('BreastSize', 0);
+    runtime.update(0.016, host, 1);
+    const first = runtime.snapshot().normalized;
+    runtime.update(0.008, host, 1);
+    expect(runtime.snapshot().normalized).toBeGreaterThan(first);
+  });
+});

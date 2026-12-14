@@ -20,6 +20,7 @@ import { emptyStats, type ApplyStats, type Binder } from './binder';
 import { createCompositor } from './composite';
 import { createConstraints, type ConstraintStats } from './constraints';
 import { curveArity, sampleCurve } from './curve';
+import { visemeValues } from './lipsync';
 import {
   buildFxHumanoidFilter,
   buildMaskFilter,
@@ -206,6 +207,8 @@ export function createAnimator(
   const scratch = [0, 0, 0, 0];
   const ignoredCounts: Record<string, number> = {};
   const gateParams = (options.actionGateParams ?? []).filter(Boolean);
+  // 口型同步只在模型声明了 Viseme 参数时生效（VRChat 客户端注入的那个）
+  const hasViseme = bundle.params.some((item) => item.name === 'Viseme');
 
   /**
    * additive 层的参考姿势：Unity 默认取「该 clip 自己的第 0 帧」而不是骨架 bind pose。
@@ -485,10 +488,24 @@ export function createAnimator(
     return entry.weight * entry.playable.weight;
   }
 
+  /**
+   * 口型同步：VRChat 客户端在动画求值完之后直接按 `Viseme` 写 blendshape，
+   * 不经过 Animator（控制器里的 `LipSyncController` 只负责把嘴「交还」给客户端）。
+   * 所以这一步必须排在合成之后，写进去的值才是最终值（见 lipsync.ts）。
+   */
+  function applyLipsync() {
+    if (!hasViseme) return;
+    for (const item of visemeValues(bundle.lipsync, params.get('Viseme'))) {
+      for (const sink of binder.morphSinks(item.name)) {
+        sink.influences[sink.index] = item.value;
+        stats.applied++;
+      }
+    }
+  }
+
   function update(delta: number): ApplyStats {
     stats = emptyStats();
     compositor.beginFrame();
-
     // VRChat 客户端的门控：没有动作在播时 Action 播放层归 0（见 AnimatorOptions.actionGateParams）。
     // 抬起来的动作在 setPlayableWeight 里就被拒了，这里只负责把残留权重淡出。
     if (gateParams.length > 0 && gatedOff('action')) {
@@ -562,6 +579,8 @@ export function createAnimator(
 
     composited = compositor.count();
     compositor.commit(stats);
+    // 口型在动画之后写（与 VRChat 客户端同序），否则会被 LipSyncController 的 clip 盖回去
+    applyLipsync();
     // 动画写完再跑约束：父约束会把节点直接摆到源骨骼上（AFK 的书 → Hand.R）
     constraints.apply();
     return stats;

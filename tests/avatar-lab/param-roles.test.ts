@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   analyzeParamUsage,
   builtinGroupOf,
+  isUnusedParam,
   suggestQuickParams,
   VRC_RUNTIME_DEFAULTS,
 } from '@/lib/avatar-lab/param-roles';
@@ -284,9 +285,32 @@ describe('真实 bundle 回归（推断结果必须与模型命名习惯无关�
     for (const name of suggestion.switches) expect(types.get(name)).toBe('bool');
   });
 
-  it('旧版本 bundle（v6）仍可解析，约束补成空数组', () => {
-    expect(eku.version).toBe(6);
-    expect(eku.constraints).toEqual([]);
+  it('eku 重新导出后带上 v8 字段：Motion Time / lipsync / 约束', () => {
+    expect(eku.version).toBe(8);
+    expect(eku.lipsync?.mode).toBe('VisemeBlendShape');
+    expect(eku.lipsync?.visemes[0]).toBe('vrc.v_sil');
+    expect(eku.constraints?.length ?? 0).toBeGreaterThan(0);
+
+    // BreastSize / Thigh 只有 Motion Time 一条用法，没有 blend tree；
+    // 统计里必须能看见，否则常用区会把它当成「没用的参数」漏掉
+    const usage = analyzeParamUsage(eku);
+    expect(usage.get('BreastSize')?.motionTime).toBe(1);
+    expect(usage.get('Thigh')?.motionTime).toBe(1);
+    expect(usage.get('GestureLeftWeight')?.motionTime).toBeGreaterThan(0);
+    expect(usage.get('Finger')?.motionTime).toBe(0);
+
+    const suggestion = suggestQuickParams(eku, usage);
+    expect(suggestion.tuners).toEqual(
+      expect.arrayContaining(['BreastSize', 'Thigh'])
+    );
+  });
+
+  it('Motion Time 参数才算「有用」，Finger 这种谁都不读的标成未使用', () => {
+    const usage = analyzeParamUsage(eku);
+    expect(isUnusedParam(usage.get('Finger')!)).toBe(true);
+    expect(isUnusedParam(usage.get('BreastSize')!)).toBe(false);
+    // 协议参数永远不算「没用」（客户端注入，可能被运行时逻辑读）
+    expect(isUnusedParam(usage.get('Viseme')!)).toBe(false);
   });
 });
 

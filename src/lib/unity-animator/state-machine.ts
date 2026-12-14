@@ -113,14 +113,34 @@ function speedOf(state: BundleState, host: LayerHost): number {
 }
 
 /**
+ * Motion Time 参数（`state.timeParam`）给出的归一化时间，没有则返回 null。
+ *
+ * Unity 里勾上 Motion Time 后，state 的播放位置不再由时间推进，而是
+ * `参数值 × 运动长度`（参数是 0–1 的归一化值）。eku 的 `BreastSize` / `Thigh`
+ * 与手势层的 `GestureLeftWeight` 全靠这条：clip 本身只有几十毫秒，
+ * 不这么算就是「一进 state 立刻播到末帧、之后怎么拖参数都不动」。
+ */
+function motionTimeOf(state: BundleState, host: LayerHost): number | null {
+  if (!state.timeParam) return null;
+  const value = host.getParam(state.timeParam);
+  return value < 0 ? 0 : value > 1 ? 1 : value;
+}
+
+/**
  * 归一化时间。BlendTree 用最长子 clip 的时长（Unity 的 state 长度取子运动的最大值），
  * 循环与否看该 state 里时长最长的那条 clip。
+ *
+ * Motion Time 参数存在时归一化时间就是参数值本身（Unity 语义），
+ * `hasExitTime` 的判定也跟着走参数的进度，而不是实际经过的时间。
  */
 function normalizedTime(
   state: BundleState,
   time: number,
   host: LayerHost
 ): number {
+  const motion = motionTimeOf(state, host);
+  if (motion !== null) return motion;
+
   const clips = motionClips(state.motion, host);
   let longest = 0;
   let loop = false;
@@ -437,11 +457,15 @@ export function createLayerRuntime(layer: BundleLayer): LayerRuntime {
     if (motion.kind === 'clip') {
       const clip = host.clip(motion.clip);
       if (!clip) return;
-      out.push({
-        clip,
-        time: clip.loop && clip.duration > 0 ? time % clip.duration : time,
-        weight,
-      });
+      // Motion Time：参数值直接给出归一化位置，不看 stateTime
+      const motionTime = motionTimeOf(state, host);
+      const at =
+        motionTime !== null
+          ? motionTime * clip.duration
+          : clip.loop && clip.duration > 0
+            ? time % clip.duration
+            : time;
+      out.push({ clip, time: at, weight });
       return;
     }
 
@@ -453,14 +477,17 @@ export function createLayerRuntime(layer: BundleLayer): LayerRuntime {
       host.onUnsupported?.(`tree:${fallback}`);
     }
 
+    const motionTime = motionTimeOf(state, host);
     for (const sample of samples) {
       const clip = host.clip(sample.clip);
       if (!clip) continue;
       // 子节点的 timeScale 只缩放它自己的播放速率，不带动兄弟节点
-      const local = time * sample.speed;
+      let local = time * sample.speed;
+      if (motionTime !== null) local = motionTime * clip.duration;
+      else if (clip.loop && clip.duration > 0) local %= clip.duration;
       out.push({
         clip,
-        time: clip.loop && clip.duration > 0 ? local % clip.duration : local,
+        time: local,
         weight: weight * sample.weight,
       });
     }

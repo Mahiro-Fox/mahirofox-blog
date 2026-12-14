@@ -6,6 +6,7 @@
 import type * as THREE from 'three';
 import {
   BUNDLE_VERSION,
+  MIN_BUNDLE_VERSION,
   type AvatarBundle,
   type BundleCurve,
 } from './types';
@@ -18,12 +19,12 @@ export class BundleError extends Error {
 }
 
 /**
- * 运行时能读的最老契约版本。
- * v7 只比 v6 多一个可选的 `constraints`，旧导出照常能跑——
- * 打到手一份别人模型的老 bundle 时不该因为差一个版本号就整页打不开，
+ * 运行时能读的最老契约版本（见 types.ts）。
+ * v7 只比 v6 多一个可选的 `constraints`，v8 多一个可选的 `lipsync`，
+ * 旧导出照常能跑——拿到手一份别人模型的老 bundle 时不该因为差一个版本号就整页打不开，
  * 但 v5 及更早的曲线语义没对齐过，仍然拒绝。
  */
-export const MIN_BUNDLE_VERSION = 6;
+export { MIN_BUNDLE_VERSION };
 
 function assertRecord(value: unknown, path: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -62,6 +63,19 @@ export function parseBundle(raw: unknown): AvatarBundle {
     throw new BundleError('bundle.constraints 必须是数组');
   }
 
+  if (root.lipsync !== undefined) {
+    const lipsync = assertRecord(root.lipsync, 'bundle.lipsync');
+    if (typeof lipsync.mode !== 'string')
+      throw new BundleError('bundle.lipsync.mode 缺失');
+    if (
+      lipsync.visemes !== undefined &&
+      (!Array.isArray(lipsync.visemes) ||
+        lipsync.visemes.some((item) => typeof item !== 'string'))
+    ) {
+      throw new BundleError('bundle.lipsync.visemes 必须是字符串数组');
+    }
+  }
+
   for (const [key, clip] of Object.entries(clips)) {
     const c = assertRecord(clip, `clips.${key}`);
     if (!Array.isArray(c.curves))
@@ -71,6 +85,7 @@ export function parseBundle(raw: unknown): AvatarBundle {
   const bundle = raw as AvatarBundle;
   // 旧版本没有约束字段：补齐成空数组，运行时不必区分「没有」和「空」
   bundle.constraints ??= [];
+  bundle.lipsync ??= { mode: 'None', visemes: [] };
   return bundle;
 }
 
@@ -264,6 +279,7 @@ export function collectLayerParams(
   for (const state of Object.values(layer.states)) {
     visit(state.transitions);
     if (state.speedParam) add(state.speedParam);
+    if (state.timeParam) add(state.timeParam);
   }
 
   return names;

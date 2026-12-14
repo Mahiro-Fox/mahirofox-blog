@@ -140,6 +140,15 @@ export interface BundleState {
   mirror: boolean;
   writeDefaults: boolean;
   speedParam?: string;
+  /**
+   * Unity 的 Motion Time 参数（`AnimatorState.timeParameterActive`）。
+   *
+   * 存在时 state 的播放时间不再由 delta 推进，而是 `参数值（0–1）× clip 时长`——
+   * 这是「用滑杆连续驱动一条动画」的标准写法：eku 的 `Breast` / `Thigh` 各只有
+   * 一个 33 ms 的 blendshape clip（小→大），靠 `BreastSize` / `Thigh` 参数扫过去；
+   * 手势层里 `Fist`/`Peace`… 也全靠 `GestureLeft/RightWeight` 定住姿势中间态。
+   */
+  timeParam?: string;
   motion: Motion | null;
   behaviours: BundleBehaviour[];
   transitions: BundleTransition[];
@@ -242,6 +251,20 @@ export interface BundleStats {
   unsupportedTop?: { name: string; count: number }[];
 }
 
+/**
+ * VRChat 的口型同步配置（`VRCAvatarDescriptor.lipSync` + `VisemeBlendShapes`）。
+ *
+ * 它**不走 Animator**：客户端在动画求值完之后直接写这 15 个 blendshape，
+ * 所以 `Viseme` 参数在控制器里只用来切 `LipSyncController` 这类「交还口型控制权」的层。
+ * 网页端要自己补这一步，否则调 `Viseme` 永远没有口型（见 docs §6.8）。
+ */
+export interface BundleLipSync {
+  /** `VisemeBlendShape` / `JawBone` / `None`（Unity 枚举名） */
+  mode: string;
+  /** 15 个 viseme 对应的 blendshape 名，顺序即 Viseme 参数值（0 = sil / 静音） */
+  visemes: string[];
+}
+
 export interface AvatarBundle {
   version: number;
   avatar: {
@@ -256,12 +279,17 @@ export interface AvatarBundle {
   defaults: { active: Record<string, boolean> };
   /** v7：VRChat 约束（动画写完之后求值） */
   constraints?: BundleConstraint[];
+  /** v8：口型同步配置（Viseme 参数 → blendshape） */
+  lipsync?: BundleLipSync;
   clips: Record<string, BundleClip>;
   stats: BundleStats;
 }
 
 /** 当前支持的契约版本；导出器与运行时版本不一致时直接报错，不做静默兼容 */
-export const BUNDLE_VERSION = 7;
+export const BUNDLE_VERSION = 8;
+
+/** 能接受的最老版本（v6 起曲线坐标系与 VRM 对齐）；更老的语义没对齐，直接拒绝 */
+export const MIN_BUNDLE_VERSION = 6;
 
 /** 通道的数值元数 */
 export function channelArity(channel: CurveChannel): number {

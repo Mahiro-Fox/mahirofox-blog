@@ -130,6 +130,35 @@ describe('bundle 解析', () => {
     const bundle = parseBundle(minimalBundle());
     expect(summarize(bundle).clips).toBe(1);
   });
+
+  it('v7 没有 lipsync 时补成 None / 空表', () => {
+    expect(parseBundle(minimalBundle()).lipsync).toEqual({
+      mode: 'None',
+      visemes: [],
+    });
+  });
+
+  it('v8 的 lipsync 会原样保留', () => {
+    const bundle = parseBundle({
+      ...minimalBundle(),
+      version: BUNDLE_VERSION,
+      lipsync: {
+        mode: 'VisemeBlendShape',
+        visemes: ['vrc.v_sil', 'vrc.v_aa'],
+      },
+    });
+    expect(bundle.lipsync?.mode).toBe('VisemeBlendShape');
+    expect(bundle.lipsync?.visemes).toEqual(['vrc.v_sil', 'vrc.v_aa']);
+  });
+
+  it('lipsync 结构不对时报错', () => {
+    expect(() =>
+      parseBundle({ ...minimalBundle(), lipsync: { visemes: [] } })
+    ).toThrow(/lipsync/);
+    expect(() =>
+      parseBundle({ ...minimalBundle(), lipsync: { mode: 'x', visemes: [1] } })
+    ).toThrow(/lipsync/);
+  });
 });
 
 describe('节点索引', () => {

@@ -40,17 +40,35 @@ function PinButton({ pin }: { pin: PinToggle }) {
   );
 }
 
+/**
+ * 「没有任何动画读它」的标记。
+ * 这种参数在 Unity 里也没接（不是运行时漏跑），提示一下省得反复试。
+ */
+function UnusedMark() {
+  const t = useT();
+  return (
+    <span
+      title={t('avatar-lab.params.unused')}
+      className="text-muted-foreground/40 shrink-0 cursor-help text-[9px] leading-none"
+    >
+      ∅
+    </span>
+  );
+}
+
 /** 单个参数控件：bool / trigger 是按钮，int 加减，float 滑杆 */
 export function ParamRow({
   param,
   value,
   onChange,
   pin,
+  unused,
 }: {
   param: BundleParam;
   value: number;
   onChange: (value: number) => void;
   pin?: PinToggle;
+  unused?: boolean;
 }) {
   const t = useT();
 
@@ -66,7 +84,10 @@ export function ParamRow({
             on ? 'border-foreground/40 bg-muted' : 'border-border hover:bg-muted'
           }`}
         >
-          <span className="truncate font-mono">{param.name}</span>
+          <span className="flex min-w-0 items-center gap-1">
+            <span className="truncate font-mono">{param.name}</span>
+            {unused && <UnusedMark />}
+          </span>
           <span
             className={`shrink-0 ${on ? 'text-emerald-500' : 'text-muted-foreground'}`}
           >
@@ -84,7 +105,10 @@ export function ParamRow({
     return (
       <div className="border-border flex items-center gap-1 rounded-md border px-2 py-1 text-[11px]">
         {pin && <PinButton pin={pin} />}
-        <span className="truncate font-mono">{param.name}</span>
+        <span className="flex min-w-0 items-center gap-1">
+          <span className="truncate font-mono">{param.name}</span>
+          {unused && <UnusedMark />}
+        </span>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           <button
             type="button"
@@ -114,7 +138,10 @@ export function ParamRow({
     <div className="border-border rounded-md border px-2 py-1 text-[11px]">
       <div className="flex items-center justify-between gap-2">
         {pin && <PinButton pin={pin} />}
-        <span className="truncate font-mono">{param.name}</span>
+        <span className="flex min-w-0 items-center gap-1">
+          <span className="truncate font-mono">{param.name}</span>
+          {unused && <UnusedMark />}
+        </span>
         <span className="text-muted-foreground shrink-0 tabular-nums">
           {value.toFixed(2)}
         </span>
@@ -243,6 +270,7 @@ export function ParamPanel({
   onChange,
   excluded,
   pins,
+  unused,
   onTogglePin,
 }: {
   params: BundleParam[];
@@ -250,6 +278,8 @@ export function ParamPanel({
   onChange: (name: string, value: number) => void;
   excluded: ReadonlySet<string>;
   pins: ReadonlySet<string>;
+  /** 没有任何动画读的参数（拖了也不会有反应） */
+  unused: ReadonlySet<string>;
   onTogglePin: (name: string, next: boolean) => void;
 }) {
   const t = useT();
@@ -290,6 +320,7 @@ export function ParamPanel({
               param={param}
               value={values[param.name] ?? 0}
               onChange={(value) => onChange(param.name, value)}
+              unused={unused.has(param.name)}
               pin={{
                 pinned: pins.has(param.name),
                 onToggle: (next) => onTogglePin(param.name, next),
@@ -344,6 +375,7 @@ export function ParamPanel({
                       param={param}
                       value={values[param.name] ?? 0}
                       onChange={(value) => onChange(param.name, value)}
+                      unused={unused.has(param.name)}
                       pin={{
                         pinned: pins.has(param.name),
                         onToggle: (next) => onTogglePin(param.name, next),

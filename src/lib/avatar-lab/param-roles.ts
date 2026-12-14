@@ -91,6 +91,8 @@ export interface ParamUsage {
   drivenCurves: number;
   /** 被几个 blend tree 当参数用 */
   blendTrees: number;
+  /** 被几个 state 当 Motion Time 参数用（`BreastSize` / `Thigh` 这类「扫一条短 clip」的滑杆） */
+  motionTime: number;
 }
 
 interface UsageDraft {
@@ -98,6 +100,7 @@ interface UsageDraft {
   type: ParamType;
   conditions: number;
   blendTrees: number;
+  motionTime: number;
   /** 去重集合：路径 / `路径|目标` */
   active: Set<string>;
   driven: Set<string>;
@@ -161,6 +164,7 @@ export function analyzeParamUsage(
       type: param.type,
       conditions: 0,
       blendTrees: 0,
+      motionTime: 0,
       active: new Set(),
       driven: new Set(),
     });
@@ -192,6 +196,17 @@ export function analyzeParamUsage(
         facts.set(stateId, result);
         return result;
       };
+
+      // Motion Time 参数：state 的播放位置由它给定，动的是这个 state 自己的曲线
+      for (const [stateId, state] of Object.entries(layer.states)) {
+        if (!state.timeParam) continue;
+        const draft = drafts.get(state.timeParam);
+        if (!draft) continue;
+        draft.motionTime += 1;
+        const { active, driven } = factsOf(stateId);
+        for (const key of active) draft.active.add(key);
+        for (const key of driven) draft.driven.add(key);
+      }
 
       // blend tree 参数：树里的 morph / 材质曲线就是它驱动的
       for (const stateId of Object.keys(layer.states)) {
@@ -254,6 +269,7 @@ export function analyzeParamUsage(
       toggledNodes: draft.active.size,
       drivenCurves: draft.driven.size,
       blendTrees: draft.blendTrees,
+      motionTime: draft.motionTime,
     });
   }
   return usage;
@@ -324,3 +340,23 @@ export function suggestQuickParams(
 
   return { switches, tuners };
 }
+
+/**
+ * 参数「没有任何动画读它」——拖滑杆 / 点开关不会有任何反应。
+ *
+ * 只看**读**：转移条件、blend tree 参数、Motion Time 参数。
+ * 被 `setParams` 写入不算（那种参数是驱动程序的输出，用户改它会被下一帧覆盖）。
+ * VRChat 协议参数（`Viseme` / `VelocityX`…）由客户端注入，永远标成「有用」。
+ *
+ * eku 的 `Finger` 就是这种：控制器里声明了、Unity 里也没接任何层，
+ * 所以真机与网页都不会有反应（不是运行时的锅）。
+ */
+export function isUnusedParam(usage: ParamUsage): boolean {
+  if (builtinGroupOf(usage.name)) return false;
+  return (
+    usage.conditions === 0 &&
+    usage.blendTrees === 0 &&
+    usage.motionTime === 0
+  );
+}
+

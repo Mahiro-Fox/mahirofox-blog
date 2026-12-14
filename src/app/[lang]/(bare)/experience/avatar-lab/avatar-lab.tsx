@@ -15,6 +15,7 @@ import {
 } from '@/lib/avatar-lab/idb';
 import {
   analyzeParamUsage,
+  isUnusedParam,
   suggestQuickParams,
   VRC_RUNTIME_DEFAULTS,
 } from '@/lib/avatar-lab/param-roles';
@@ -292,6 +293,14 @@ export function AvatarLab() {
         : { switches: [], tuners: [] },
     [bundle, usage]
   );
+  /** 没有任何动画读的参数：拖了不会有反应（`Finger` 这种 Unity 里也没接的） */
+  const unusedParams = useMemo(() => {
+    const set = new Set<string>();
+    if (!usage) return set;
+    for (const item of usage.values())
+      if (isUnusedParam(item)) set.add(item.name);
+    return set;
+  }, [usage]);
   const quickNames = useMemo(
     () => quickPins ?? [...suggestion.switches, ...suggestion.tuners],
     [quickPins, suggestion]
@@ -816,6 +825,7 @@ export function AvatarLab() {
                         onChange={setParam}
                         excluded={excluded}
                         pins={pins}
+                        unused={unusedParams}
                         onTogglePin={togglePin}
                       />
                     </section>

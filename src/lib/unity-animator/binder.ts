@@ -18,11 +18,6 @@ import { resolveNode, type NodeIndex } from './bundle';
 import { sampleCurve } from './curve';
 import type { BundleClip } from './types';
 
-interface MorphBinding {
-  influences: number[] | Float32Array;
-  index: number;
-}
-
 export interface ApplyStats {
   applied: number;
   missingNode: number;
@@ -68,11 +63,21 @@ export interface Binder {
   ): void;
   applyClipAt(clip: BundleClip, time: number): ApplyStats;
   node(path: string): THREE.Object3D | null;
+  /**
+   * 按 blendshape 名在整个骨架里找写入点（VRChat 口型同步用：它不经过 Animator，
+   * 只知道形状名，没有路径）。路径优先级：绑定表里同名的 morph 绑定 → 全场景遍历。
+   */
+  morphSinks(name: string): MorphBinding[];
   /** 静止值（绑定姿势）；多层的顺序合成要以它为每帧起点 */
   base(index: number, out: number[]): boolean;
   /** 静态姿势时把某个槽位写回静止值（writeDefaults 用） */
   resetBinding(index: number, stats: ApplyStats): void;
 }
+
+export type MorphBinding = {
+  influences: number[] | Float32Array;
+  index: number;
+};
 
 /**
  * 套用 Unity 里 Avatar 的默认 active 状态（`bundle.defaults.active`）。
@@ -111,6 +116,7 @@ export function createBinder(index: NodeIndex, table: BindingTable): Binder {
   const baseReady = new Uint8Array(count);
 
   const nodeCache = new Map<string, THREE.Object3D | null>();
+  const morphSinkCache = new Map<string, MorphBinding[]>();
   const quat = new THREE.Quaternion();
   const quatBase = new THREE.Quaternion();
   const vec = new THREE.Vector3();
@@ -157,8 +163,38 @@ export function createBinder(index: NodeIndex, table: BindingTable): Binder {
     return bindings;
   }
 
-  function materialAt(i: number): LilToonLike[] {
-    if (materials[i]) return materials[i]!;
+  /**
+   * 按形状名找写入点。先看绑定表（导出器抓过同名的 morph 曲线，路径是准的），
+   * 找不到再从骨架根节点整体遍历一遍——口型形状往往只出现在「没有动画」的网格上，
+   * 绑定表里不会有它。
+   */
+  function morphSinks(name: string): MorphBinding[] {
+    const cached = morphSinkCache.get(name);
+    if (cached) return cached;
+
+    const bindings: MorphBinding[] = [];
+    for (let i = 0; i < count; i++) {
+      if (refs[i].ch !== 'morph' || refs[i].target !== name) continue;
+      bindings.push(...morphAt(i));
+    }
+    if (bindings.length === 0) {
+      const root = node('');
+      if (root) {
+        for (const mesh of meshesUnder(root)) {
+          const dictionary = mesh.morphTargetDictionary;
+          const influences = mesh.morphTargetInfluences;
+          if (!dictionary || !influences) continue;
+          const target = dictionary[name];
+          if (target === undefined) continue;
+          bindings.push({ influences, index: target });
+        }
+      }
+    }
+    morphSinkCache.set(name, bindings);
+    return bindings;
+  }
+
+  function materialAt(i: number): LilToonLike[] {    if (materials[i]) return materials[i]!;
     const object = objectAt(i);
     const list: LilToonLike[] = [];
     if (object) {
@@ -438,6 +474,7 @@ export function createBinder(index: NodeIndex, table: BindingTable): Binder {
     applyResolved,
     applyClipAt,
     node,
+    morphSinks,
     base: baseOf,
     resetBinding,
   };

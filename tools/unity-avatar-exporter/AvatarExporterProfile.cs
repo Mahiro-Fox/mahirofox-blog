@@ -22,6 +22,8 @@ namespace AvatarAnimatorExporter
     {
         public string prefabPath;
         public string outputPath;
+        /// <summary>覆盖 bundle 里的 VRM 路径；空则按 `<prefab 名>.vrm` 推。</summary>
+        public string vrmUrl;
     }
 
     public static class Exporter
@@ -144,16 +146,19 @@ namespace AvatarAnimatorExporter
 
                 var w = new JsonWriter();
                 w.BeginObject();
+                // v8：state 的 Motion Time 参数（timeParam）+ 口型同步配置（lipsync）
                 // v7：约束（VRCParentConstraint 等）+ 曲线值/约束偏移统一换算到 VRM 坐标系
                 // v6：曲线值与 VRM 同坐标系（Unity 左手系 → glTF 右手系，在序列化处统一换算）
                 // v3：子状态机（entries / anyState / exits）+ exit 转移 + state.machine
                 // v2：mask 增加 humanoid 展开后的骨骼路径、BlendTree 增加 blendType
-                w.Key("version").Value(7);
+                w.Key("version").Value(8);
                 var avatarName = Path.GetFileNameWithoutExtension(prefabPath);
                 w.Key("avatar").BeginObject()
                     .Key("name").Value(avatarName)
                     // 约定：VRM 与 bundle 同名同目录，网页端按 `<name>.vrm` 去加载。
-                    .Key("vrm").Value($"/avatar/{avatarName}/{avatarName}.vrm")
+                    .Key("vrm").Value(string.IsNullOrEmpty(req.vrmUrl)
+                        ? $"/avatar/{avatarName}/{avatarName}.vrm"
+                        : req.vrmUrl)
                     .Key("rotationY").Value(0f);
 
                 // 人形骨骼路径表：运行时要把「人形骨骼」和「道具/弹簧骨」分开。
@@ -173,6 +178,10 @@ namespace AvatarAnimatorExporter
                 w.EndObject();
 
                 w.EndObject();
+
+                // v8：口型同步。VRChat 客户端在动画之后直接按 `Viseme` 写这 15 个 blendshape，
+                // 不经过 Animator；不导出这张表，网页端调 Viseme 永远没有口型。
+                WriteLipSync(w, descriptor);
 
                 w.Key("params").BeginArray();
                 foreach (var p in ReadParameters(layers))
@@ -253,6 +262,27 @@ namespace AvatarAnimatorExporter
                 EditorUtility.ClearProgressBar();
                 if (instance != null) UnityEngine.Object.DestroyImmediate(instance);
             }
+        }
+
+        /// <summary>
+        /// 口型同步配置（`VRCAvatarDescriptor.lipSync` / `VisemeBlendShapes`）。
+        /// 对 SDK 零编译期依赖，字段名按 VRChat SDK3 的公开字段取。
+        /// </summary>
+        static void WriteLipSync(JsonWriter w, MonoBehaviour descriptor)
+        {
+            var type = descriptor.GetType();
+            var modeField = type.GetField("lipSync");
+            var visemeField = type.GetField("VisemeBlendShapes");
+
+            var mode = modeField == null ? "None" : modeField.GetValue(descriptor).ToString();
+            var shapes = visemeField == null ? null : visemeField.GetValue(descriptor) as string[];
+
+            w.Key("lipsync").BeginObject()
+                .Key("mode").Value(mode)
+                .Key("visemes").BeginArray();
+            if (shapes != null)
+                foreach (var shape in shapes) w.Value(shape ?? string.Empty);
+            w.EndArray().EndObject();
         }
 
         // ---------- descriptor / 播放层 ----------
@@ -418,6 +448,7 @@ namespace AvatarAnimatorExporter
                     .Key("writeDefaults").Value(state.writeDefaults);
 
                 if (state.speedParam != null) w.Key("speedParam").Value(state.speedParam);
+                if (state.timeParam != null) w.Key("timeParam").Value(state.timeParam);
 
                 w.Key("motion");
                 if (state.clipKey != null)
@@ -637,6 +668,8 @@ namespace AvatarAnimatorExporter
         public string machine;
         public float speed;
         public string speedParam;
+        /** Unity 的 Motion Time 参数：state 时间由该参数（0–1）给定，而不是由 delta 推进 */
+        public string timeParam;
         public bool mirror;
         public bool writeDefaults;
         public string clipKey;
@@ -931,6 +964,7 @@ namespace AvatarAnimatorExporter
                     machine = machineRec.id,
                     speed = cs.state.speed,
                     speedParam = cs.state.speedParameterActive ? cs.state.speedParameter : null,
+                    timeParam = cs.state.timeParameterActive ? cs.state.timeParameter : null,
                     mirror = cs.state.mirror,
                     writeDefaults = cs.state.writeDefaultValues,
                     clipKey = GraphReader.MotionToClipKey(cs.state.motion, ctx),

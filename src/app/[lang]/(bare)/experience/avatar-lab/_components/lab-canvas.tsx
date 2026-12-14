@@ -185,6 +185,12 @@ function Scene({
     if (!binder) return;
     const delta = Math.min(rawDelta, 0.1);
 
+    // VRM 物理（弹簧骨）必须排在动画之前：`Tail` / `Tail001..` 这类骨头既在弹簧链里
+    // 又被动画写（eku 的 `Animal Tail` 层），弹簧后跑会把动画姿势整个算回去，
+    // 表现成「状态机切到 Up 了、尾巴纹丝不动」。放前面就是「先让物理算完，再用动画覆盖」，
+    // 头发 / 裙摆这些没有动画的照样有物理。
+    vrm?.update(delta);
+
     let report: Omit<LabStats, 'fps'> | null = null;
 
     if (mode === 'stack') {
@@ -226,8 +232,6 @@ function Scene({
         time: controls.time,
       };
     }
-
-    vrm?.update(delta);
 
     const clock = reportRef.current;
     clock.frames++;
