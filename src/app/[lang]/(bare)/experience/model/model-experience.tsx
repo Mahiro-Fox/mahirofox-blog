@@ -16,6 +16,7 @@ import useSWR from 'swr';
 import { useCallback, useEffect, useState } from 'react';
 import { getExpressionPresets } from '@/actions/app/expression-presets';
 import { WebGLGuard } from '@/components/shared/webgl-guard';
+import { isMobileDevice } from '@/lib/shared/device';
 import { cn } from '@/utils/utils';
 import {
   ExpressionControls,
@@ -86,19 +87,8 @@ function ControlButton({
 }
 
 /**
- * 移动端判定。iPadOS 13+ 的 Safari 会伪装成 Macintosh，
- * 需要配合 maxTouchPoints 才能识别出来。
+ * 初始隐藏的部件：default 为 false 的部件加载即隐藏，不配置视为显示
  */
-const isMobileDevice = () => {
-  if (typeof navigator === 'undefined') return false;
-  const ua = navigator.userAgent;
-  return (
-    /Android|iPhone|iPad|iPod|Mobile/i.test(ua) ||
-    (navigator.maxTouchPoints > 1 && /Macintosh/i.test(ua))
-  );
-};
-
-/** 初始隐藏的部件：default 为 false 的部件加载即隐藏，不配置视为显示 */
 const resolveDefaultHiddenParts = (model?: ViewerModel) =>
   (model?.parts ?? [])
     .filter((part) => part.defaultShow === false)

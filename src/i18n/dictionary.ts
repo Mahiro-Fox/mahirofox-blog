@@ -31,6 +31,7 @@ const i18nPages: string[] = [
   'experience/aurora',
   'experience/passage',
   'experience/model',
+  'experience/avatar-lab',
   'bilibili-parse',
   'r18-photos',
 ];

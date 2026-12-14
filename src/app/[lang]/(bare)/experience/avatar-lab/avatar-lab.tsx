@@ -2,6 +2,18 @@
 
 import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { DragEvent as ReactDragEvent } from 'react';
+import { SplitPane } from '@/components/shared/split-pane';
+import { WebGLGuard } from '@/components/shared/webgl-guard';
+import { useT } from '@/i18n/dictionary-provider';
+import {
+  readCachedBundle,
+  readParamSnapshot,
+  sha1Hex,
+  writeCachedBundle,
+  writeParamSnapshot,
+} from '@/lib/avatar-lab/idb';
+import { isMobileDevice } from '@/lib/shared/device';
 import type { Animator } from '@/lib/unity-animator/animator';
 import {
   findDanglingRefs,
@@ -10,11 +22,14 @@ import {
 } from '@/lib/unity-animator/bundle';
 import type {
   AvatarBundle,
-  BundleParam,
+  BundleClip,
   ParamType,
 } from '@/lib/unity-animator/types';
+import { AssetLoader } from './_components/asset-loader';
+import { GesturePad } from './_components/gesture-pad';
 import type { LabControls, LabMode, LabStats } from './_components/lab-canvas';
-import { GesturePad, PlayableWeights } from './_components/lab-panels';
+import { ParamPanel, QuickSwitches } from './_components/param-panel';
+import { StateInspector } from './_components/state-inspector';
 
 const LabCanvas = dynamic(
   () => import('./_components/lab-canvas').then((m) => m.LabCanvas),
@@ -30,19 +45,14 @@ const LabCanvas = dynamic(
 
 const BUNDLE_URL = '/avatar/koharu/bundle.json';
 
-/** 常用参数放面板顶部，其余按类型折叠 */
-const QUICK_PARAMS = [
-  'HAT_ENABLE',
-  'SHOES_ENABLE',
-  'BIKINI_ENABLE',
-  'BAG_ENABLE',
-  'GUN_ENABLE',
-  'GUN_COVER_ENABLE',
-  'BLUSH_TOTAL',
-  'PALE_TOTAL',
-  'EYE_CONTROL_VERTICAL',
-  'EYE_CONTROL_HORIZONTAL',
-];
+/** 本地预览：这几个参数在 VRChat 里由客户端提供，网页里必须自己补 */
+const RUNTIME_DEFAULTS: Record<string, number> = {
+  IsLocal: 1,
+  Upright: 1,
+  Grounded: 1,
+  // TrackingType 保持 0：koharu 的 additive / FX Idle 层在 6（VRChat 桌面）时会切到空 state
+  TrackingType: 0,
+};
 
 function defaultValue(type: ParamType, raw: number): number {
   if (type === 'bool' || type === 'trigger') return raw ? 1 : 0;
@@ -50,100 +60,47 @@ function defaultValue(type: ParamType, raw: number): number {
   return raw;
 }
 
-function ParamRow({
-  param,
-  value,
-  onChange,
-}: {
-  param: BundleParam;
-  value: number;
-  onChange: (value: number) => void;
-}) {
-  if (param.type === 'bool' || param.type === 'trigger') {
-    const on = value > 0;
-    return (
-      <button
-        type="button"
-        onClick={() => onChange(param.type === 'trigger' ? 1 : on ? 0 : 1)}
-        className={`flex w-full items-center justify-between rounded-md border px-2 py-1 text-[11px] ${
-          on ? 'border-foreground/40 bg-muted' : 'border-border hover:bg-muted'
-        }`}
-      >
-        <span className="truncate font-mono">{param.name}</span>
-        <span className={on ? 'text-emerald-500' : 'text-muted-foreground'}>
-          {param.type === 'trigger'
-            ? on
-              ? '已触发'
-              : '触发'
-            : on
-              ? 'ON'
-              : 'OFF'}
-        </span>
-      </button>
-    );
+/** 初始参数：bundle 默认值 + 运行时注入 + 该 bundle 的参数快照 */
+async function initialValues(
+  bundle: AvatarBundle,
+  sha1: string | null
+): Promise<Record<string, number>> {
+  const values: Record<string, number> = {};
+  for (const param of bundle.params) {
+    values[param.name] = defaultValue(param.type, param.default);
   }
 
-  if (param.type === 'int') {
-    return (
-      <div className="border-border flex items-center gap-1 rounded-md border px-2 py-1 text-[11px]">
-        <span className="truncate font-mono">{param.name}</span>
-        <div className="ml-auto flex items-center gap-1">
-          <button
-            type="button"
-            aria-label={`${param.name} 减一`}
-            className="px-1"
-            onClick={() => onChange(value - 1)}
-          >
-            −
-          </button>
-          <span className="w-6 text-center tabular-nums">
-            {Math.round(value)}
-          </span>
-          <button
-            type="button"
-            aria-label={`${param.name} 加一`}
-            className="px-1"
-            onClick={() => onChange(value + 1)}
-          >
-            +
-          </button>
-        </div>
-      </div>
-    );
+  if (sha1) {
+    const snapshot = await readParamSnapshot(sha1);
+    if (snapshot) {
+      for (const [name, value] of Object.entries(snapshot)) {
+        if (name in values && Number.isFinite(value)) values[name] = value;
+      }
+    }
   }
 
-  return (
-    <div className="border-border rounded-md border px-2 py-1 text-[11px]">
-      <div className="flex items-center justify-between">
-        <span className="truncate font-mono">{param.name}</span>
-        <span className="text-muted-foreground tabular-nums">
-          {value.toFixed(2)}
-        </span>
-      </div>
-      <input
-        type="range"
-        aria-label={param.name}
-        min={0}
-        max={1}
-        step={0.01}
-        value={value}
-        onChange={(event) => onChange(Number(event.target.value))}
-        className="mt-1 w-full"
-      />
-    </div>
-  );
+  for (const [name, value] of Object.entries(RUNTIME_DEFAULTS)) {
+    if (name in values) values[name] = value;
+  }
+  return values;
 }
 
+type LoadError = {
+  kind: 'bundle' | 'model';
+  message: string;
+};
+
 export function AvatarLab() {
+  const t = useT();
   const [bundle, setBundle] = useState<AvatarBundle | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [bundleSha1, setBundleSha1] = useState<string | null>(null);
+  const [cached, setCached] = useState(false);
+  const [error, setError] = useState<LoadError | null>(null);
   const [clipKey, setClipKey] = useState<string | null>(null);
   const [stats, setStats] = useState<LabStats | null>(null);
   const [playing, setPlaying] = useState(true);
   // three-vrm 的 humanoid 回写会盖掉 Animator 的写入，默认关闭；开着可以对照「被盖掉」的现场
   const [humanoidUpdate, setHumanoidUpdate] = useState(false);
-  const [query, setQuery] = useState('');
-  // M2 默认跑整个 FX 层栈；M0 的单 clip 模式保留作对照
   const [mode, setMode] = useState<LabMode>('stack');
   const [values, setValues] = useState<Record<string, number>>({});
   const [solo, setSolo] = useState<{ name: string; playable: string } | null>(
@@ -151,97 +108,155 @@ export function AvatarLab() {
   );
   // 播放层权重滑块的本地值：stats 每 400ms 才回来一次，直接绑 stats 会顿
   const [weights, setWeights] = useState<Record<string, number> | null>(null);
+  const [debug, setDebug] = useState(false);
+  // 未实现的行为 / 曲线计数，动画器挂上时读一次（静态）
+  const [ignored, setIgnored] = useState<Record<string, number>>({});
+  const [ready, setReady] = useState(false);
+  const [canvasKey, setCanvasKey] = useState(0);
+  const [mobile, setMobile] = useState<boolean | null>(null);
+  const [source, setSource] = useState<'default' | 'local'>('default');
+  const [fileName, setFileName] = useState<string | null>(null);
+  const [assetWarning, setAssetWarning] = useState<string | null>(null);
+  const [clipQuery, setClipQuery] = useState('');
+  const [dropActive, setDropActive] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   // 播放时间放在可变对象里：每帧读写不触发 React 重渲染
-  const controls = useRef<LabControls>({
-    playing: true,
-    time: 0,
-  });
+  const controls = useRef<LabControls>({ playing: true, time: 0 });
   const animatorRef = useRef<Animator | null>(null);
   const valuesRef = useRef<Record<string, number>>({});
+  const aliveRef = useRef(true);
+  const vrmUrlRef = useRef<string | null>(null);
+  const dropDepthRef = useRef(0);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      if (vrmUrlRef.current) URL.revokeObjectURL(vrmUrlRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     controls.current.playing = playing;
   }, [playing]);
 
   useEffect(() => {
-    let cancelled = false;
-    fetch(BUNDLE_URL)
-      .then((res) => {
-        if (!res.ok) throw new Error(`bundle 请求失败：${res.status}`);
-        return res.json();
-      })
-      .then((json) => {
-        if (cancelled) return;
-        const parsed = parseBundle(json);
-        setBundle(parsed);
-        const first = Object.keys(parsed.clips).find(
-          (key) => parsed.clips[key].curves.length > 0
-        );
-        setClipKey(first ?? null);
-
-        const initial: Record<string, number> = {};
-        for (const param of parsed.params) {
-          initial[param.name] = defaultValue(param.type, param.default);
-        }
-        // 本地预览：这几个参数在 VRChat 里由客户端提供，网页里必须自己补。
-        // - Upright/Grounded 不补，base 会一路 Crouching → Prone；
-        // - TrackingType 保持 Unity 的默认 0：koharu 的 additive / FX 的 Idle 层
-        //   在 TrackingType==6（VRChat 桌面）时切到空 state 去避让桌面 IK，
-        //   结果是「站姿完全不呼吸」。网页端没有那套 IK，取 0 才能让 additive 待机叠加。
-        const runtime: Record<string, number> = {
-          IsLocal: 1,
-          Upright: 1,
-          Grounded: 1,
-          TrackingType: 0,
-        };
-        for (const [name, value] of Object.entries(runtime)) {
-          if (name in initial) initial[name] = value;
-        }
-        valuesRef.current = initial;
-        setValues(initial);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled)
-          setError(err instanceof Error ? err.message : String(err));
-      });
-    return () => {
-      cancelled = true;
-    };
+    setMobile(isMobileDevice());
   }, []);
+
+  // Alt+D 切换调试层
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.altKey || event.code !== 'KeyD' || event.repeat) return;
+      event.preventDefault();
+      setDebug((value) => !value);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  /** 把一份已解析的 bundle 装上（参数、快照、clip、canvas 全部重来） */
+  const installBundle = useCallback(
+    async (next: AvatarBundle, sha1: string | null, fromCache: boolean) => {
+      const initial = await initialValues(next, sha1);
+      if (!aliveRef.current) return;
+
+      valuesRef.current = initial;
+      setValues(initial);
+      setBundle(next);
+      setBundleSha1(sha1);
+      setCached(fromCache);
+      setError(null);
+      setStats(null);
+      setWeights(null);
+      setSolo(null);
+      setReady(false);
+      setCanvasKey((key) => key + 1);
+      setClipKey(
+        Object.keys(next.clips).find(
+          (key) => next.clips[key].curves.length > 0
+        ) ?? null
+      );
+      animatorRef.current = null;
+    },
+    []
+  );
+
+  /**
+   * 默认资产：先吃 IndexedDB 缓存（立即可用），再向后端 revalidate。
+   * 网络失败但有缓存时保留缓存内容，不把页面变成错误页。
+   */
+  const loadDefault = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    let usedCache = false;
+
+    const cachedEntry = await readCachedBundle();
+    if (cachedEntry) {
+      try {
+        const parsed = parseBundle(JSON.parse(cachedEntry.text));
+        if (!aliveRef.current) return;
+        await installBundle(parsed, cachedEntry.sha1, true);
+        usedCache = true;
+      } catch {
+        // 缓存坏了就当没有，继续走网络
+      }
+    }
+
+    try {
+      const res = await fetch(BUNDLE_URL, { cache: 'no-cache' });
+      if (!res.ok) throw new Error(`bundle 请求失败：${res.status}`);
+      const text = await res.text();
+      const sha1 = await sha1Hex(text);
+      if (sha1 && cachedEntry?.sha1 === sha1) {
+        // 内容没变；缓存已经装上，只刷新时间戳
+        void writeCachedBundle({ sha1, text, savedAt: Date.now() });
+      } else {
+        const parsed = parseBundle(JSON.parse(text));
+        if (!aliveRef.current) return;
+        await installBundle(parsed, sha1, false);
+        if (sha1) void writeCachedBundle({ sha1, text, savedAt: Date.now() });
+      }
+    } catch (err) {
+      if (!aliveRef.current) return;
+      if (!usedCache) {
+        setError({
+          kind: 'bundle',
+          message: err instanceof Error ? err.message : String(err),
+        });
+      } else {
+        setAssetWarning(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (aliveRef.current) setLoading(false);
+    }
+  }, [installBundle]);
+
+  useEffect(() => {
+    if (mobile !== false) return;
+    void loadDefault();
+  }, [mobile, loadDefault]);
+
+  // 参数快照：改动停下 1.2s 后落库，刷新页面恢复
+  useEffect(() => {
+    if (!bundle || !bundleSha1 || Object.keys(values).length === 0) return;
+    const timer = setTimeout(() => {
+      void writeParamSnapshot(bundleSha1, values);
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [bundle, bundleSha1, values]);
 
   const summary = useMemo(() => (bundle ? summarize(bundle) : null), [bundle]);
   const dangling = useMemo(
     () => (bundle ? findDanglingRefs(bundle) : []),
     [bundle]
   );
-
-  const layers = useMemo(() => {
-    const playable =
-      bundle?.playables.find((item) => item.id === 'fx') ??
-      bundle?.playables[0];
-    return playable?.layers ?? [];
-  }, [bundle]);
-
-  const quick = useMemo(
-    () =>
-      QUICK_PARAMS.map((name) =>
-        bundle?.params.find((param) => param.name === name)
-      ).filter((param): param is BundleParam => Boolean(param)),
-    [bundle]
-  );
-
-  const filtered = useMemo(() => {
-    if (!bundle) return [];
-    const q = query.trim().toLowerCase();
-    return bundle.params
-      .filter((param) => !QUICK_PARAMS.includes(param.name))
-      .filter((param) => (q ? param.name.toLowerCase().includes(q) : true));
-  }, [bundle, query]);
+  const params = bundle?.params ?? [];
 
   const clipOptions = useMemo(() => {
     if (!bundle) return [];
-    const q = query.trim().toLowerCase();
+    const q = clipQuery.trim().toLowerCase();
     return Object.entries(bundle.clips)
       .filter(([key, clip]) => {
         if (clip.curves.length === 0) return false;
@@ -256,9 +271,10 @@ export function AvatarLab() {
         name: clip.name,
         curves: clip.curves.length,
       }));
-  }, [bundle, query]);
+  }, [bundle, clipQuery]);
 
-  const current = bundle && clipKey ? bundle.clips[clipKey] : null;
+  const currentClip: BundleClip | null =
+    bundle && clipKey ? (bundle.clips[clipKey] ?? null) : null;
 
   const handleSeek = useCallback((value: number) => {
     controls.current.time = value;
@@ -267,11 +283,16 @@ export function AvatarLab() {
   }, []);
 
   const handleStats = useCallback((next: LabStats) => setStats(next), []);
+  const handleReady = useCallback(() => setReady(true), []);
+  const handleLoadError = useCallback((message: string) => {
+    setError({ kind: 'model', message });
+  }, []);
 
   // 动画器晚于参数面板创建：挂上时先把当前参数值灌进去
   const handleAnimator = useCallback((next: Animator | null) => {
     animatorRef.current = next;
     if (!next) return;
+    setIgnored(next.ignored());
     for (const [name, value] of Object.entries(valuesRef.current)) {
       next.setParam(name, value);
     }
@@ -313,298 +334,515 @@ export function AvatarLab() {
   // 面板显示以动画器里的实际值为准（驱动器会改参数），动画器还没挂上时用本地值
   const active = stats?.params ?? values;
 
-  return (
-    <div className="mt-16 flex h-[calc(100dvh-4rem)] w-full flex-col gap-3 p-3 lg:flex-row">
-      <div className="border-border bg-muted/20 relative min-h-[55vh] flex-1 overflow-hidden rounded-xl border">
-        {bundle ? (
-          <LabCanvas
-            bundle={bundle}
-            url={bundle.avatar.vrm}
-            clipKey={clipKey}
-            controls={controls.current}
-            mode={mode}
-            humanoidUpdate={humanoidUpdate}
-            onStats={handleStats}
-            onAnimator={handleAnimator}
-          />
-        ) : (
-          <div className="text-muted-foreground grid h-full place-items-center text-sm">
-            {error ?? '读取 bundle…'}
-          </div>
-        )}
-        {stats && (
-          <div className="border-border bg-background/80 pointer-events-none absolute bottom-3 left-3 rounded-lg border px-3 py-2 font-mono text-[11px] leading-relaxed">
-            <div>
-              {mode === 'stack'
-                ? `tick ${stats.ticked} 层 · 写 ${stats.composited} 槽`
-                : `t = ${stats.time.toFixed(2)}s`}
-            </div>
-            <div className={stats.fps < 45 ? 'text-amber-500' : ''}>
-              {stats.fps.toFixed(0)} fps
-            </div>
-            <div>applied {stats.applied}</div>
-            {stats.constraints && (
-              <div
-                className={
-                  stats.constraints.missing.length > 0 ? 'text-amber-500' : ''
-                }
-              >
-                {`约束 ${stats.constraints.applied}/${stats.constraints.total}`}
-                {stats.constraints.unsupported.length > 0
-                  ? ` · ${stats.constraints.unsupported.join('/')} 未实现`
-                  : ''}
-              </div>
-            )}
-            <div className={stats.missingNode > 0 ? 'text-amber-500' : ''}>
-              missingNode {stats.missingNode}
-            </div>
-            <div className={stats.missingMorph > 0 ? 'text-amber-500' : ''}>
-              missingMorph {stats.missingMorph}
-            </div>
-            <div className={stats.missingMaterial > 0 ? 'text-amber-500' : ''}>
-              missingMaterial {stats.missingMaterial}
-            </div>
-          </div>
-        )}
-      </div>
+  /** 本地文件：bundle.json 必需，.vrm 可选（给了就替换 bundle 里的路径） */
+  const handleFiles = useCallback(
+    async (files: File[]) => {
+      const jsonFile = files.find((file) => /\.json$/i.test(file.name));
+      const vrmFile = files.find((file) => /\.(vrm|glb)$/i.test(file.name));
+      if (!jsonFile) {
+        setError({
+          kind: 'bundle',
+          message: t('avatar-lab.assets.need_bundle'),
+        });
+        return;
+      }
+      try {
+        const text = await jsonFile.text();
+        const parsed = parseBundle(JSON.parse(text));
+        setAssetWarning(null);
+        if (vrmFile) {
+          if (vrmUrlRef.current) URL.revokeObjectURL(vrmUrlRef.current);
+          const url = URL.createObjectURL(vrmFile);
+          vrmUrlRef.current = url;
+          parsed.avatar.vrm = url;
+        } else {
+          setAssetWarning(t('avatar-lab.assets.missing_vrm'));
+        }
+        const sha1 = await sha1Hex(text);
+        if (!aliveRef.current) return;
+        setSource('local');
+        setFileName(
+          vrmFile ? `${jsonFile.name} + ${vrmFile.name}` : jsonFile.name
+        );
+        await installBundle(parsed, sha1, false);
+        setLoading(false);
+      } catch (err) {
+        setError({
+          kind: 'bundle',
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+    [installBundle, t]
+  );
 
-      <aside className="border-border w-full shrink-0 space-y-3 overflow-y-auto rounded-xl border p-3 lg:w-[360px]">
-        <div>
-          <h1 className="text-sm font-medium">Animator 运行时调试台</h1>
-          <p className="text-muted-foreground mt-1 text-[11px] leading-relaxed">
-            {mode === 'stack'
-              ? `M3：五个播放层 ${layers.length > 0 ? `（FX ${layers.length} 层）` : ''}按 VRChat 顺序堆叠求值，Base→Additive→Gesture→Action→FX。`
-              : 'M0：单 clip 直接写入，用于校验路径绑定与坐标换算。'}
+  const handleReset = useCallback(() => {
+    if (vrmUrlRef.current) {
+      URL.revokeObjectURL(vrmUrlRef.current);
+      vrmUrlRef.current = null;
+    }
+    setSource('default');
+    setFileName(null);
+    setAssetWarning(null);
+    setDebug(false);
+    void loadDefault();
+  }, [loadDefault]);
+
+  const handleRetry = useCallback(() => {
+    setError(null);
+    setReady(false);
+    setCanvasKey((key) => key + 1);
+  }, []);
+
+  // 拖拽：整页接收，drop 时清掉子元素的冒泡计数
+  const handleDragEnter = (event: ReactDragEvent) => {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    dropDepthRef.current += 1;
+    setDropActive(true);
+  };
+  const handleDragOver = (event: ReactDragEvent) => {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+  };
+  const handleDragLeave = (event: ReactDragEvent) => {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    // relatedTarget 为空 = 指针离开窗口，直接复位，避免计数卡住
+    if (!event.relatedTarget) {
+      dropDepthRef.current = 0;
+      setDropActive(false);
+      return;
+    }
+    dropDepthRef.current = Math.max(0, dropDepthRef.current - 1);
+    if (dropDepthRef.current === 0) setDropActive(false);
+  };
+  const handleDrop = (event: ReactDragEvent) => {
+    event.preventDefault();
+    dropDepthRef.current = 0;
+    setDropActive(false);
+    const files = Array.from(event.dataTransfer.files ?? []);
+    if (files.length > 0) void handleFiles(files);
+  };
+
+  if (mobile === null) {
+    return <div className="h-svh" aria-busy="true" />;
+  }
+
+  if (mobile) {
+    return (
+      <div className="mt-16 grid h-[calc(100dvh-4rem)] place-items-center p-6">
+        <div className="border-border max-w-sm space-y-2 rounded-xl border p-5 text-center">
+          <h1 className="text-sm font-medium">
+            {t('avatar-lab.error.mobile')}
+          </h1>
+          <p className="text-muted-foreground text-xs leading-relaxed">
+            {t('avatar-lab.error.mobile_hint')}
           </p>
         </div>
+      </div>
+    );
+  }
 
-        <div className="flex gap-1">
-          <button
-            type="button"
-            onClick={() => setMode('stack')}
-            className={`flex-1 rounded-md border px-2 py-1 text-xs ${
-              mode === 'stack'
-                ? 'border-foreground/40 bg-muted'
-                : 'border-border hover:bg-muted'
-            }`}
-          >
-            层栈
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('clip')}
-            className={`flex-1 rounded-md border px-2 py-1 text-xs ${
-              mode === 'clip'
-                ? 'border-foreground/40 bg-muted'
-                : 'border-border hover:bg-muted'
-            }`}
-          >
-            单 clip
-          </button>
-        </div>
-
-        {summary && (
-          <dl className="text-muted-foreground grid grid-cols-3 gap-1 text-[11px]">
-            <div>层 {summary.layers}</div>
-            <div>状态 {summary.states}</div>
-            <div>clip {summary.clips}</div>
-          </dl>
-        )}
-
-        {mode === 'stack' ? (
-          <>
-            <div>
-              <div className="text-muted-foreground mb-1 text-[11px]">
-                五个播放层（实时权重，可拖）
-              </div>
-              <PlayableWeights
-                playables={playableStats}
-                onWeight={setPlayableWeight}
-              />
-            </div>
-
-            <div>
-              <div className="text-muted-foreground mb-1 text-[11px]">
-                手势盘（驱动 GestureLeft / GestureRight）
-              </div>
-              <GesturePad
-                left={active.GestureLeft ?? 0}
-                right={active.GestureRight ?? 0}
-                onChange={(param, value) => setParam(param, value)}
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-1">
-              {quick.map((param) => (
-                <div
-                  key={param.name}
-                  className={param.type === 'float' ? 'col-span-2' : ''}
-                >
-                  <ParamRow
-                    param={param}
-                    value={active[param.name] ?? 0}
-                    onChange={(value) => setParam(param.name, value)}
-                  />
-                </div>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-2">
-              <input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="搜索参数"
-                aria-label="搜索参数"
-                className="border-border focus:border-foreground/40 w-full rounded-md border bg-transparent px-2 py-1 text-[11px] outline-none"
-              />
-            </div>
-
-            <div className="max-h-[220px] space-y-1 overflow-y-auto pr-1">
-              {filtered.map((param) => (
-                <ParamRow
-                  key={param.name}
-                  param={param}
-                  value={active[param.name] ?? 0}
-                  onChange={(value) => setParam(param.name, value)}
+  return (
+    <div
+      className="mt-16 w-full p-3"
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      <SplitPane
+        className="xl:h-[calc(100dvh-5.5rem)]"
+        storageKey="mahiro:avatar-lab:split"
+        defaultRightWidth={380}
+        minRightWidth={340}
+        minLeftWidth={420}
+        left={
+          <div className="border-border bg-muted/20 relative h-[60vh] overflow-hidden rounded-xl border xl:h-[calc(100dvh-5.5rem)]">
+            {bundle ? (
+              <WebGLGuard
+                fallback={
+                  <div className="grid h-full place-items-center p-6 text-center">
+                    <div className="space-y-1">
+                      <p className="text-sm font-medium">
+                        {t('avatar-lab.error.webgl')}
+                      </p>
+                      <p className="text-muted-foreground text-xs">
+                        {t('avatar-lab.error.webgl_hint')}
+                      </p>
+                    </div>
+                  </div>
+                }
+              >
+                <LabCanvas
+                  key={`${canvasKey}:${source}`}
+                  bundle={bundle}
+                  url={bundle.avatar.vrm}
+                  clipKey={clipKey}
+                  controls={controls.current}
+                  mode={mode}
+                  humanoidUpdate={humanoidUpdate}
+                  onStats={handleStats}
+                  onAnimator={handleAnimator}
+                  onReady={handleReady}
+                  onLoadError={handleLoadError}
                 />
-              ))}
-            </div>
-
-            <div>
-              <div className="text-muted-foreground mb-1 flex items-center justify-between text-[11px]">
-                <span>层（点名字只看这一层）</span>
-                {solo && (
+              </WebGLGuard>
+            ) : (
+              <div className="flex h-full flex-col items-center justify-center gap-1 p-6 text-center text-sm">
+                <span className="text-muted-foreground">
+                  {loading
+                    ? t('avatar-lab.loading.bundle')
+                    : t('avatar-lab.error.bundle')}
+                </span>
+                {!loading && error && (
+                  <span className="text-destructive max-w-md text-[11px] leading-relaxed">
+                    {error.message}
+                  </span>
+                )}
+                {!loading && (
                   <button
                     type="button"
-                    className="underline"
-                    onClick={() => toggleSolo(solo.name, solo.playable)}
+                    onClick={() => void loadDefault()}
+                    className="border-border hover:bg-muted mt-1 rounded-md border px-2 py-1 text-[11px]"
                   >
-                    取消 solo
+                    {t('avatar-lab.error.retry')}
                   </button>
                 )}
               </div>
-              <div className="max-h-[260px] space-y-0.5 overflow-y-auto pr-1 font-mono text-[10px]">
-                {(stats?.layers ?? []).map((layer) => {
-                  const isSolo =
-                    solo?.name === layer.name &&
-                    solo?.playable === layer.playable;
-                  return (
-                    <button
-                      key={`${layer.playable}/${layer.index}/${layer.name}`}
-                      type="button"
-                      onClick={() => toggleSolo(layer.name, layer.playable)}
-                      className={`flex w-full items-center gap-1 rounded px-1 py-0.5 text-left ${
-                        isSolo
-                          ? 'bg-muted'
-                          : layer.weight === 0
-                            ? 'text-muted-foreground/60 hover:bg-muted/50'
-                            : 'hover:bg-muted/50'
-                      }`}
-                    >
-                      <span className="w-9 shrink-0 truncate opacity-50">
-                        {layer.playable}
-                      </span>
-                      <span className="w-8 shrink-0 text-center opacity-70">
-                        w{layer.weight.toFixed(2)}
-                      </span>
-                      {layer.mask >= 0 && (
-                        <span className="shrink-0 text-amber-500">M</span>
-                      )}
-                      <span className="truncate">{layer.state}</span>
-                      {layer.progress !== null && (
-                        <span className="ml-auto shrink-0 opacity-60">
-                          {(layer.progress * 100).toFixed(0)}%
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-                {!stats?.layers?.length && (
-                  <p className="text-[11px] text-amber-600">
-                    还没有层快照，检查 bundle 里是否有 FX 播放层。
+            )}
+
+            {bundle && !ready && !error && (
+              <div className="bg-background/70 absolute inset-0 grid place-items-center backdrop-blur-[1px]">
+                <div className="text-center">
+                  <p className="text-xs">{t('avatar-lab.loading.model')}</p>
+                  <p className="text-muted-foreground mt-1 text-[10px]">
+                    {t('avatar-lab.loading.hint')}
                   </p>
-                )}
+                </div>
               </div>
-            </div>
-          </>
-        ) : (
-          <div className="space-y-2">
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="筛选 clip 名"
-              aria-label="筛选 clip 名"
-              className="border-border focus:border-foreground/40 w-full rounded-md border bg-transparent px-2 py-1.5 text-xs outline-none"
-            />
-            <select
-              aria-label="选择 clip"
-              value={clipKey ?? ''}
-              onChange={(event) => {
-                setClipKey(event.target.value);
-                controls.current.time = 0;
-              }}
-              className="border-border bg-background w-full rounded-md border px-2 py-1.5 text-xs"
+            )}
+
+            {error?.kind === 'model' && (
+              <div className="bg-background/85 absolute inset-0 grid place-items-center p-6">
+                <div className="max-w-sm space-y-2 text-center">
+                  <p className="text-sm font-medium">
+                    {t('avatar-lab.error.load')}
+                  </p>
+                  <p className="text-muted-foreground text-[11px] leading-relaxed break-words">
+                    {error.message}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleRetry}
+                    className="border-border hover:bg-muted rounded-md border px-2 py-1 text-[11px]"
+                  >
+                    {t('avatar-lab.error.retry')}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* 调试浮层：默认只留一个 Alt+D 提示 */}
+            <button
+              type="button"
+              onClick={() => setDebug((value) => !value)}
+              title={t('avatar-lab.debug.hint')}
+              className="border-border bg-background/80 absolute top-2 right-2 rounded-md border px-1.5 py-0.5 font-mono text-[10px] opacity-70 hover:opacity-100"
             >
-              {clipOptions.map((option) => (
-                <option key={option.key} value={option.key}>
-                  {option.name} ({option.curves})
-                </option>
-              ))}
-            </select>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setPlaying((value) => !value)}
-                className="border-border hover:bg-muted rounded-md border px-2 py-1 text-xs"
-              >
-                {playing ? '暂停' : '播放'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSeek(0)}
-                className="border-border hover:bg-muted rounded-md border px-2 py-1 text-xs"
-              >
-                回到 0
-              </button>
+              {debug ? 'Alt+D ●' : 'Alt+D'}
+            </button>
+
+            {debug && stats && (
+              <div className="border-border bg-background/85 pointer-events-none absolute bottom-2 left-2 space-y-0.5 rounded-lg border px-2.5 py-1.5 font-mono text-[10px] leading-relaxed">
+                <div>
+                  {mode === 'stack'
+                    ? t('avatar-lab.stats.ticked', { count: stats.ticked })
+                    : t('avatar-lab.stats.time', {
+                        time: stats.time.toFixed(2),
+                      })}
+                  {' · '}
+                  {t('avatar-lab.stats.written', { count: stats.composited })}
+                </div>
+                <div className={stats.fps < 45 ? 'text-amber-500' : ''}>
+                  {t('avatar-lab.stats.fps', { fps: stats.fps.toFixed(0) })}
+                </div>
+                <div>
+                  {t('avatar-lab.stats.applied', { count: stats.applied })}
+                </div>
+                {stats.constraints && (
+                  <div
+                    className={
+                      stats.constraints.missing.length > 0
+                        ? 'text-amber-500'
+                        : ''
+                    }
+                  >
+                    {t('avatar-lab.debug.constraints', {
+                      applied: stats.constraints.applied,
+                      total: stats.constraints.total,
+                      passes: stats.constraints.passes,
+                    })}
+                  </div>
+                )}
+                <div className={stats.missingNode > 0 ? 'text-amber-500' : ''}>
+                  {t('avatar-lab.stats.missing_node', {
+                    count: stats.missingNode,
+                  })}
+                </div>
+                <div className={stats.missingMorph > 0 ? 'text-amber-500' : ''}>
+                  {t('avatar-lab.stats.missing_morph', {
+                    count: stats.missingMorph,
+                  })}
+                </div>
+                <div
+                  className={stats.missingMaterial > 0 ? 'text-amber-500' : ''}
+                >
+                  {t('avatar-lab.stats.missing_material', {
+                    count: stats.missingMaterial,
+                  })}
+                </div>
+              </div>
+            )}
+
+            {dropActive && (
+              <div className="bg-background/70 pointer-events-none absolute inset-0 z-10 grid place-items-center">
+                <p className="border-foreground/30 bg-background rounded-lg border-2 border-dashed px-6 py-4 text-sm">
+                  {t('avatar-lab.assets.drop')}
+                </p>
+              </div>
+            )}
+          </div>
+        }
+        right={
+          <aside className="border-border h-auto space-y-3 overflow-y-auto rounded-xl border p-3 pb-20 xl:h-[calc(100dvh-5.5rem)]">
+            <div>
+              <h1 className="text-sm font-medium">{t('avatar-lab.title')}</h1>
+              <p className="text-muted-foreground mt-1 text-[11px] leading-relaxed">
+                {t(
+                  mode === 'stack'
+                    ? 'avatar-lab.subtitle.stack'
+                    : 'avatar-lab.subtitle.clip'
+                )}
+              </p>
             </div>
-            <input
-              type="range"
-              aria-label="播放进度"
-              min={0}
-              max={Math.max(current?.duration ?? 1, 0.01)}
-              step={0.01}
-              value={stats?.time ?? 0}
-              onChange={(event) => handleSeek(Number(event.target.value))}
-              className="w-full"
-            />
-            <p className="text-muted-foreground text-[11px]">
-              时长 {current ? current.duration.toFixed(2) : '—'}s ·
-              {current?.loop ? ' 循环' : ' 单次'}
-            </p>
-          </div>
-        )}
 
-        <label className="text-muted-foreground flex items-center gap-1.5 text-[11px]">
-          <input
-            type="checkbox"
-            checked={humanoidUpdate}
-            onChange={(event) => setHumanoidUpdate(event.target.checked)}
-          />
-          VRM humanoid 回写（开启会盖掉动画，默认关闭）
-        </label>
+            {!bundle && (
+              <p className="text-destructive text-[11px] leading-relaxed">
+                {error?.message ?? t('avatar-lab.loading.bundle')}
+              </p>
+            )}
 
-        {dangling.length > 0 && (
-          <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-2 text-[11px] text-amber-600">
-            悬空引用 {dangling.length} 条：{dangling.slice(0, 3).join('；')}
-          </div>
-        )}
+            {bundle && (
+              <>
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    title={t('avatar-lab.mode.stack_hint')}
+                    onClick={() => setMode('stack')}
+                    className={`flex-1 rounded-md border px-2 py-1 text-xs ${
+                      mode === 'stack'
+                        ? 'border-foreground/40 bg-muted'
+                        : 'border-border hover:bg-muted'
+                    }`}
+                  >
+                    {t('avatar-lab.mode.stack')}
+                  </button>
+                  <button
+                    type="button"
+                    title={t('avatar-lab.mode.clip_hint')}
+                    onClick={() => setMode('clip')}
+                    className={`flex-1 rounded-md border px-2 py-1 text-xs ${
+                      mode === 'clip'
+                        ? 'border-foreground/40 bg-muted'
+                        : 'border-border hover:bg-muted'
+                    }`}
+                  >
+                    {t('avatar-lab.mode.clip')}
+                  </button>
+                </div>
 
-        {error && (
-          <div className="border-destructive/40 text-destructive rounded-lg border p-2 text-[11px]">
-            {error}
-          </div>
-        )}
-      </aside>
+                {summary && (
+                  <dl className="text-muted-foreground grid grid-cols-3 gap-1 text-[11px]">
+                    <div>层 {summary.layers}</div>
+                    <div>状态 {summary.states}</div>
+                    <div>clip {summary.clips}</div>
+                  </dl>
+                )}
+
+                {mode === 'stack' ? (
+                  <>
+                    <section>
+                      <div className="text-muted-foreground mb-1 text-[11px]">
+                        {t('avatar-lab.quick')}
+                      </div>
+                      <QuickSwitches
+                        params={params}
+                        values={active}
+                        onChange={setParam}
+                      />
+                    </section>
+
+                    <section>
+                      <div className="text-muted-foreground mb-1 text-[11px]">
+                        {t('avatar-lab.gesture')} ·{' '}
+                        {t('avatar-lab.gesture.hint')}
+                      </div>
+                      <GesturePad
+                        left={active.GestureLeft ?? 0}
+                        right={active.GestureRight ?? 0}
+                        voice={active.Voice ?? 0}
+                        onChange={(param, value) => setParam(param, value)}
+                      />
+                    </section>
+
+                    <section className="border-border border-t pt-2">
+                      <ParamPanel
+                        params={params}
+                        values={active}
+                        onChange={setParam}
+                      />
+                    </section>
+
+                    <section className="border-border border-t pt-2">
+                      <StateInspector
+                        playables={playableStats}
+                        layers={stats?.layers ?? []}
+                        solo={solo}
+                        onSolo={toggleSolo}
+                        onWeight={setPlayableWeight}
+                        debug={debug}
+                        ignored={ignored}
+                        constraints={stats?.constraints}
+                        missing={
+                          stats
+                            ? {
+                                node: stats.missingNode,
+                                morph: stats.missingMorph,
+                                material: stats.missingMaterial,
+                              }
+                            : undefined
+                        }
+                      />
+                    </section>
+                  </>
+                ) : (
+                  <div className="space-y-2">
+                    <input
+                      value={clipQuery}
+                      onChange={(event) => setClipQuery(event.target.value)}
+                      placeholder={t('avatar-lab.clip.search')}
+                      aria-label={t('avatar-lab.clip.search')}
+                      className="border-border focus:border-foreground/40 w-full rounded-md border bg-transparent px-2 py-1.5 text-xs outline-none"
+                    />
+                    <select
+                      aria-label={t('avatar-lab.clip.search')}
+                      value={clipKey ?? ''}
+                      onChange={(event) => {
+                        setClipKey(event.target.value);
+                        controls.current.time = 0;
+                      }}
+                      className="border-border bg-background w-full rounded-md border px-2 py-1.5 text-xs"
+                    >
+                      {clipOptions.map((option) => (
+                        <option key={option.key} value={option.key}>
+                          {option.name} ({option.curves})
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPlaying((value) => !value)}
+                        className="border-border hover:bg-muted rounded-md border px-2 py-1 text-xs"
+                      >
+                        {t(
+                          playing
+                            ? 'avatar-lab.clip.play'
+                            : 'avatar-lab.clip.pause'
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSeek(0)}
+                        className="border-border hover:bg-muted rounded-md border px-2 py-1 text-xs"
+                      >
+                        {t('avatar-lab.clip.restart')}
+                      </button>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label={t('avatar-lab.clip.duration', {
+                        duration: currentClip?.duration.toFixed(2) ?? '—',
+                      })}
+                      min={0}
+                      max={Math.max(currentClip?.duration ?? 1, 0.01)}
+                      step={0.01}
+                      value={stats?.time ?? 0}
+                      onChange={(event) =>
+                        handleSeek(Number(event.target.value))
+                      }
+                      className="w-full"
+                    />
+                    <p className="text-muted-foreground text-[11px]">
+                      {t('avatar-lab.clip.duration', {
+                        duration: currentClip
+                          ? currentClip.duration.toFixed(2)
+                          : '—',
+                      })}{' '}
+                      ·{' '}
+                      {t(
+                        currentClip?.loop
+                          ? 'avatar-lab.clip.loop'
+                          : 'avatar-lab.clip.once'
+                      )}
+                    </p>
+                  </div>
+                )}
+              </>
+            )}
+
+            <label className="text-muted-foreground flex items-center gap-1.5 text-[11px]">
+              <input
+                type="checkbox"
+                checked={humanoidUpdate}
+                onChange={(event) => setHumanoidUpdate(event.target.checked)}
+              />
+              {t('avatar-lab.option.humanoid_update')}
+            </label>
+
+            {dangling.length > 0 && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-2 text-[11px] text-amber-600">
+                <div>
+                  {t('avatar-lab.error.dangling', { count: dangling.length })}
+                </div>
+                <div className="mt-0.5 text-[10px] break-words">
+                  {t('avatar-lab.error.dangling_hint', {
+                    list: dangling.slice(0, 10).join('；'),
+                  })}
+                </div>
+              </div>
+            )}
+
+            {error && error.kind === 'bundle' && bundle && (
+              <div className="border-destructive/40 text-destructive rounded-lg border p-2 text-[11px]">
+                {error.message}
+              </div>
+            )}
+
+            <div className="border-border border-t pt-2">
+              <AssetLoader
+                source={source}
+                fileName={fileName}
+                cached={cached}
+                warning={assetWarning}
+                onFiles={(files) => void handleFiles(files)}
+                onReset={handleReset}
+              />
+            </div>
+          </aside>
+        }
+      />
     </div>
   );
 }

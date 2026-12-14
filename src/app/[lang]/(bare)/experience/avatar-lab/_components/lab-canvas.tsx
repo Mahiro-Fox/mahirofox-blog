@@ -7,7 +7,8 @@ import { OrbitControls } from '@react-three/drei';
 import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { useEffect, useMemo, useRef } from 'react';
+import { Component, useEffect, useMemo, useRef } from 'react';
+import type { ReactNode } from 'react';
 import { createAnimator, type Animator } from '@/lib/unity-animator/animator';
 import { applyActiveDefaults, createBinder } from '@/lib/unity-animator/binder';
 import { createBindingTable } from '@/lib/unity-animator/bindings';
@@ -85,6 +86,7 @@ function Scene({
   humanoidUpdate,
   onStats,
   onAnimator,
+  onReady,
 }: {
   bundle: AvatarBundle;
   url: string;
@@ -94,6 +96,7 @@ function Scene({
   humanoidUpdate: boolean;
   onStats: (stats: LabStats) => void;
   onAnimator?: (animator: Animator | null) => void;
+  onReady?: () => void;
 }) {
   const gl = useLoader(GLTFLoader, url, extendLoader);
   const gl3 = useThree((state) => state.gl);
@@ -160,6 +163,24 @@ function Scene({
     if (vrm?.humanoid) vrm.humanoid.autoUpdateHumanBones = humanoidUpdate;
   }, [vrm, humanoidUpdate]);
 
+  // 首帧预热：材质 / 着色器程序在遮罩后面先编译好，避免第一帧长卡顿。
+  // three 的 compile() 走 traverseVisible，所以不能把 scene 藏起来再编译。
+  useEffect(() => {
+    if (!scene) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        await gl3.compileAsync(scene, camera);
+      } catch {
+        // 编译失败不阻塞显示，首帧再触发一次懒编译
+      }
+      if (!cancelled) onReady?.();
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [scene, gl3, camera, onReady]);
+
   useFrame((_, rawDelta) => {
     if (!binder) return;
     const delta = Math.min(rawDelta, 0.1);
@@ -224,6 +245,33 @@ function Scene({
   return scene ? <primitive object={scene} /> : null;
 }
 
+/**
+ * Canvas 的错误边界。three 的加载失败（VRM 404、解析失败、上下文丢失）
+ * 会以渲染期异常冒上来，这里接住并交给壳层显示重试按钮；
+ * 重试靠壳层换 `key` 重建整棵 Canvas。
+ */
+class CanvasBoundary extends Component<
+  { children: ReactNode; onError?: (message: string) => void },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: unknown) {
+    console.warn('[avatar-lab] canvas failed:', error);
+    this.props.onError?.(
+      error instanceof Error ? error.message : String(error)
+    );
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
 export function LabCanvas({
   bundle,
   url,
@@ -233,6 +281,8 @@ export function LabCanvas({
   humanoidUpdate,
   onStats,
   onAnimator,
+  onReady,
+  onLoadError,
 }: {
   bundle: AvatarBundle;
   url: string;
@@ -242,43 +292,48 @@ export function LabCanvas({
   humanoidUpdate: boolean;
   onStats: (stats: LabStats) => void;
   onAnimator?: (animator: Animator | null) => void;
+  onReady?: () => void;
+  onLoadError?: (message: string) => void;
 }) {
   const clip = clipKey ? (bundle.clips[clipKey] ?? null) : null;
 
   return (
-    <Canvas
-      camera={{ position: [0, 1.45, 3.2], fov: 32, near: 0.05, far: 60 }}
-      dpr={[1, 2]}
-      gl={{ antialias: true, alpha: true }}
-      onCreated={({ gl, camera }) => {
-        gl.toneMapping = THREE.ACESFilmicToneMapping;
-        gl.toneMappingExposure = 1.05;
-        camera.lookAt(0, 1.1, 0);
-      }}
-    >
-      <ambientLight intensity={0.35} />
-      <directionalLight position={[2.2, 4, 3]} intensity={1.4} />
-      <directionalLight
-        position={[-2.5, 2, -2]}
-        intensity={0.5}
-        color="#c8d8ff"
-      />
-      <Scene
-        bundle={bundle}
-        url={url}
-        clip={clip}
-        controls={controls}
-        mode={mode}
-        humanoidUpdate={humanoidUpdate}
-        onStats={onStats}
-        onAnimator={onAnimator}
-      />
-      <OrbitControls
-        target={[0, 1.05, 0]}
-        enableDamping
-        minDistance={0.6}
-        maxDistance={9}
-      />
-    </Canvas>
+    <CanvasBoundary onError={onLoadError}>
+      <Canvas
+        camera={{ position: [0, 1.45, 3.2], fov: 32, near: 0.05, far: 60 }}
+        dpr={[1, 2]}
+        gl={{ antialias: true, alpha: true }}
+        onCreated={({ gl, camera }) => {
+          gl.toneMapping = THREE.ACESFilmicToneMapping;
+          gl.toneMappingExposure = 1.05;
+          camera.lookAt(0, 1.1, 0);
+        }}
+      >
+        <ambientLight intensity={0.35} />
+        <directionalLight position={[2.2, 4, 3]} intensity={1.4} />
+        <directionalLight
+          position={[-2.5, 2, -2]}
+          intensity={0.5}
+          color="#c8d8ff"
+        />
+        <Scene
+          bundle={bundle}
+          url={url}
+          clip={clip}
+          controls={controls}
+          mode={mode}
+          humanoidUpdate={humanoidUpdate}
+          onStats={onStats}
+          onAnimator={onAnimator}
+          onReady={onReady}
+        />
+        <OrbitControls
+          target={[0, 1.05, 0]}
+          enableDamping
+          minDistance={0.6}
+          maxDistance={9}
+        />
+      </Canvas>
+    </CanvasBoundary>
   );
 }

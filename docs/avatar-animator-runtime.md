@@ -695,24 +695,38 @@ public/avatar/koharu/
 
 ```
 src/app/[lang]/(bare)/experience/avatar-lab/
-├── layout.tsx
-├── page.tsx                       // 元信息 + 文案注入
-├── avatar-lab.tsx                 // 壳：加载态、模型切换、工具栏
+├── page.tsx                       // 文案注入（DictionaryProvider）+ generateMetadata
+├── avatar-lab.tsx                 // 壳：加载 / 缓存 / 资产 / 错误 / 状态
 └── _components/
-    ├── lab-canvas.tsx             // Canvas + 运行时装配 + 每帧顺序
-    ├── param-panel.tsx            // 62 个参数：Bool 开关 / Int / Float 滑杆 / Trigger 按钮
+    ├── lab-canvas.tsx             // Canvas + 运行时装配 + 预热 + 错误边界
+    ├── param-panel.tsx            // 参数分组（可折叠）+ 常用开关 / 滑杆
     ├── gesture-pad.tsx            // 左右手 0–7 + Voice 滑杆
-    ├── state-inspector.tsx        // 每层当前 state、权重、crossfade 进度、被忽略项计数
-    └── asset-loader.tsx           // 拖拽 / 选择文件 / 加载默认
+    ├── state-inspector.tsx        // 播放层权重 + 每层 state / 进度 / mask / solo
+    └── asset-loader.tsx           // 拖拽 / 选择文件 / 恢复默认
 ```
 
-- **当前进度（M1 完成时）**：只落地 `page.tsx` / `avatar-lab.tsx` / `_components/lab-canvas.tsx` 三个文件。
-  侧栏是内联的「模式切换（状态机 / 单 clip）+ 该层参数开关 + 状态与归一化时间读数」；
-  `param-panel` / `gesture-pad` / `state-inspector` / `asset-loader` / `split-pane` / i18n 都留给 M5。
-- 左右分栏用 `src/components/shared/split-pane.tsx`（`storageKey: "mahiro:avatar-lab:split"`）。
-- 参数面板按前缀分组：`Gesture*` / `Voice` / `SYNC_*` / `CN_*` / `EM_*` / 其余（开关类排前面）。
-- 所有前台文案走 i18n：`public/language/experience/avatar-lab/locale.json`（`cn` + `en`）。
-- 调试信息默认折叠，`Alt+D` 展开（状态检查器 + 未支持曲线计数）。
+- **当前进度（M1–M5 完成）**：上表全部落地；`(bare)` 布局已提供 header 字典，页面再包一层
+  lab 字典覆盖即可，`useT()` 在客户端组件里通用。
+- 左右分栏用 `src/components/shared/split-pane.tsx`（`storageKey: "mahiro:avatar-lab:split"`），
+  `xl` 以上左右、以下上下堆叠；两侧高度固定为 `calc(100dvh-5.5rem)`，各自滚动，不顶动页面。
+- 参数面板按前缀分 7 组：手势 / `CN_*` / `SYNC_*` / `EM_*` / 外观材质 / 运行时 / 其余；
+  组内 bool/trigger 排前面，再 int、float。`QUICK_SWITCHES` + `QUICK_TUNERS` 置顶，
+  `GestureLeft/Right` 与 `Voice` 由手势盘独占（`PINNED_PARAMS`），不在分组里重复出现。
+  分组规则在 `src/lib/avatar-lab/param-groups.ts`，有单测。
+- 状态检查器：5 个播放层权重滑杆 + 39 层列表（state、有效权重、crossfade 进度、`M` 标记、
+  点层名 solo）+「只看贡献层」。层列表不再套内层滚动，统一由侧栏滚动。
+- **调试层默认收起**：画布左上只留 `Alt+D` 按钮；按下后显示帧统计浮层 + 检查器里的
+  `missing*` / 约束 / ignored 明细。按钮与快捷键等价。
+- 资产：默认 `public/avatar/koharu`；整页接收拖入 / 文件选择（`bundle.json` 必需，`.vrm` 可选，
+  给了就换成 `blob:` URL），改完可「恢复默认」。本地文件不写 IndexedDB。
+- 缓存：`bundle.json` 原文按 sha1 存 IDB（`mahiro:avatar-lab:bundle:<sha1>` + `latest` 指针），
+  启动先吃缓存再 `cache: 'no-cache'` 复验；参数快照 1.2s 防抖落库，sha1 变化自动失效。
+- 错误分四类：bundle 版本不符（显示运行时要求，带重试）/ VRM 缺路径（列前 10 条）/
+  WebGL 不可用 / VRM 加载失败（Canvas 错误边界 + 重试重建）。移动端直接拦截，不加载 VRM。
+- 首帧预热用 `gl.compileAsync(scene, camera)`；three 的 `compile()` 走 `traverseVisible`，
+  不能先把场景藏起来再编译。遮罩由壳层负责，`onReady` 后撤掉。
+- 所有前台文案走 i18n：`public/language/experience/avatar-lab/locale.json`（`cn` + `en`）；
+  `tests/avatar-lab/locale.test.ts` 钉住「键集合一致 / 无空文案 / 占位符对齐」。
 
 ---
 
@@ -945,9 +959,30 @@ Base / Additive / Gesture / Action / FX 同时求值 + 顺序权重混合；手�
 不执行 VRC 约束），`SleeveLittle.L ~ Hand.L` = 81.54°，我们改后 81.58°（改前 139.84°）；
 `LowerTwist.L ~ Hand.L` 27.85° vs 26.43°。单测 +3。合计 **168 passed / 1 skipped**。
 
-### M5 交互与打磨
+### M5 交互与打磨（已完成）
 
 参数面板完整分组、状态检查器、IndexedDB、错误提示、i18n、`Alt+D` 调试层、性能预热。
+
+- **参数面板**：71 个参数（43 bool / 11 int / 16 float / 1 trigger）分 7 组，组内开关优先；
+  常用 6 个换装开关 + 4 个滑杆置顶，搜索跨组；`GestureLeft/Right`、`Voice` 不重复出现。
+- **状态检查器**：5 个播放层权重 + 39 层明细，支持 solo 与「只看贡献层」；
+  `Alt+D` 才显示 missing / 约束 / ignored 明细，默认只有帧统计按钮。
+- **IndexedDB**：bundle 原文按 sha1 缓存 + `latest` 指针，先读缓存再复验；参数快照防抖落库。
+  实测刷新后 `HAT_ENABLE=1` 与 HAT 可见性一起恢复。
+- **资产**：拖入 / 选择 `bundle.json`（+ `.vrm`）可整份替换（blob URL），可恢复默认；
+  载入后 Canvas 重建、39 层继续 tick。
+- **错误**：版本不符、缺路径（列前 10）、WebGL 不可用、VRM 加载失败（重试）、移动端拦截。
+- **i18n**：`locale.json` cn/en 同键，`page.tsx` 注入 `DictionaryProvider`，`generateMetadata`
+  同步标题；`/cn/...` 与 `/en/...` 都实测切换。
+- **预热**：`compileAsync` 后再撤加载遮罩（不能靠隐藏场景，`compile()` 走 `traverseVisible`）。
+- 实测（容器 + headless Chrome 1440×900）：`tick 39 层`、`写 414 槽`、`applied 414`、
+  约束 `35/35` 两趟、`missingNode/morph/material = 0`；`animator.update()` **0.66 ms/帧**。
+  headless 是软件光栅（Microsoft Basic Render Driver），934×382 约 49 fps、1440×900 约 28 fps，
+  是光栅瓶颈而非运行时 CPU；性能红线以真机 GPU 为准。
+- 回归：HAT 只动 `khr_hat`；`GestureLeft=3` → `EM_EMOTE_SELECT_L=3`、gesture 层 `FingerPoint`；
+  `BIKINI_ENABLE` 只换衣服、`SHOES_ENABLE` 才切 `khr_sandal`、BAG 独立；AFK → Action 权重 1、
+  `Book_center`–`Hand.R` 0.179 m，退出后回 `IDLE Stand` 权重 0。
+- 单测：`tests/avatar-lab` 9 条（分组边界、文案键/占位符对齐）；全量 **177 passed / 1 skipped**。
 
 - 验收：§1 五条全过 + 性能红线。
 
