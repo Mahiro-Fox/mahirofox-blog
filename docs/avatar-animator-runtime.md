@@ -583,9 +583,11 @@ koharu 的 713 个 state 里 **0 个** `m_WriteDefaultValues: 1`，所以这条�
 
 - 时机在**动画写完之后**（相当于 Unity 的 LateUpdate），`animator.update()` 最后一步；
 - 多源按 `GlobalWeight × source.weight` 加权，旋转走渐进 slerp（与 Unity 的累加顺序一致）；
-- 权重总和 < 1 的缺口留给「静止姿势」，这里用**本帧动画后的世界变换**近似。Unity 存的是
-  `PositionAtRest` / `RotationAtRest`，只有 PhysBone 参与时才会不同；本工程全权重约束
-  （书 = 1.0）不吃这条，0.5 的扭转/裙骨约束受影响可忽略；
+- 权重总和 < 1 的缺口留给「**静止姿势**」：Unity 在约束初始化那一刻把目标变换存成
+  `PositionAtRest` / `RotationAtRest`，之后一直用这份常量；这里在建约束时抓一次
+  （存父节点局部空间，人整体走动/转身时跟着走）。**不能用「本帧动画后的值」代替**——
+  裙子 `PB_outer/Outer.*` 是一圈互相约束的骨环（权重各 0.5），拿本帧值补齐会让迭代
+  失去不动点，整圈变成旋转泵，几秒钟把裙子撑成一把伞（见 6.7.1）；
 - 源的 `matrixWorld` 必须是本帧的：每趟先 `updateMatrixWorld(true)`；源本身也是约束目标时
   （`UpperLeg.L` 是 position 的目标、又是 `Butt.L` rotation 的源）跑第二趟；
 - `affectsPos` / `affectsRot` 逐轴关掉时保留动画值；`aim` / `scale` 未实现，
@@ -594,6 +596,26 @@ koharu 的 713 个 state 里 **0 个** `m_WriteDefaultValues: 1`，所以这条�
 **效果**：`Book_center` 到 `Hand.R` 的世界距离恒为 **0.179 m**（= 偏移向量的模，与 Unity 静止时一致），
 AFK 里书在手上、`AFK=0` 时随退出动画收起。35 条约束（1 parent + 4 position + 30 rotation），
 每帧约 1.2 ms（含两趟矩阵更新，443 个节点）。
+
+#### 6.7.1 为什么「静止姿势」必须是常量（裙子炸开的事故）
+
+`PB_outer` 下是 18 根 `Outer.*` 骨（A 单根 + B~H 左右 + I 单根），每根都挂一条
+`VRCRotationConstraint`，源是**左右邻居的 `.001` 子骨**各 0.5。`total = 0.5 × (0.5+0.5) = 0.5`，
+剩下一半要靠静止姿势补齐：
+
+```
+x ← slerp( slerp(邻居L·offset, 邻居R·offset, 0.5), rest, 0.5 )
+```
+
+若 `rest` 取「本帧动画后的 x」，邻居的世界旋转又随 x 一起动，环上 offsets 连乘 ≠ 单位阵
+（导出/建模本来就有微差），这个迭代**没有不动点**——每帧转一点，整圈变成一个旋转泵。
+实测：站立 6 s 内 `OuterA000` 的世界欧拉角 173° → 79° → 141° → −108° → −168°，
+位置不动、朝向一直转，裙子被撑成一把伞（截图见 issue）。
+
+`rest` 取常量后是收缩映射，实测 240 帧内收敛（相邻 240 帧残差 0.0000°，相对初始姿势 ≤ 23°），
+AFK 里裙子跟着 hips 走（`OuterA000` 世界 y 0.746 → 0.231）。
+
+回归用例：`tests/unity-animator/constraints.test.ts` 的「环形互约束（裙子 Outer.\*）会收敛」。
 
 ---
 
@@ -858,6 +880,24 @@ Base / Additive / Gesture / Action / FX 同时求值 + 顺序权重混合；手�
 3. 单测 +6：约束 9 条（`constraints.test.ts`：parent 的 `源矩阵 × 偏移`、跟随、0.5 权重、逐轴、
    position 不动旋转、双源平均、inactive、缺节点只记账、aim 记不支持）、`canProgress` 2 条、
    门控 2 条（收尾放行 / 卡死收权）。合计 **163 passed / 1 skipped**（`tests/unity-animator` 101 条）。
+
+### M4.7 裙子不再炸开（约束静止姿势改成常量）
+
+现象：站立时裙子被撑成一把伞（黑伞状圆盘），AFK 里也有。
+
+根因：`constraints.ts` 把「权重不足 1 时补齐的那一半」用了**本帧动画后的世界变换**。裙骨
+`PB_outer/Outer.*` 是 18 根互相约束的骨环（每条 `GlobalWeight 0.5`、源是左右邻居的 `.001` 各 0.5
+→ `total 0.5`），拿本帧值补齐等于 `x ← slerp(邻居·offset, x, 0.5)` 自反馈；环上 offsets 连乘
+≠ 单位阵，迭代没有不动点 → 每帧转一点，整圈变成旋转泵。实测 `OuterA000` 世界欧拉角
+173° → 79° → 141° → −108° → −168°（6 s 内），位置不动、朝向一直转。
+
+修法：静止姿势按 Unity 的 `*AtRest` 语义在**建约束时抓一次**，存父节点局部空间（人整体走动时
+跟着走）。改完实测：站立裙骨 0.5 s 内收敛后完全静止（相邻 240 帧残差 0.0000°），AFK 里随 hips
+下移（世界 y 0.746 → 0.231），`Book_center`–`Hand.R` 仍是 0.179 m，退出 AFK 回到站姿。
+
+单测 +2：环形互约束收敛（旧实现 240 帧转出 90°+，新实现残差 0、相对初始 ≤ 23°）、
+「权重不足 1 补的是建约束时的姿势，不是本帧动画值」。合计 **165 passed / 1 skipped**
+（`tests/unity-animator` 103 条）。
 
 ### M5 交互与打磨
 

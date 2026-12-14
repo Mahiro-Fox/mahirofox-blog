@@ -206,6 +206,104 @@ describe('约束：parent（AFK 的书）', () => {
     expect(book.position.x).toBeCloseTo(1, 6);
   });
 
+  it('权重不足 1 时补的是「建约束时的姿势」，不是本帧动画值', () => {
+    const { book, hand } = scene();
+    book.position.set(0, 0, 0);
+    hand.position.set(0, 0, 10);
+    const runtime = createConstraints(resolveFrom({ book, hand }), [
+      {
+        target: 'book',
+        kind: 'parent',
+        active: true,
+        weight: 0.5,
+        sources: [
+          { path: 'hand', weight: 1, pos: [0, 0, 0], rot: [0, 0, 0, 1] },
+        ],
+      },
+    ]);
+
+    // 模拟动画随后把书推到 z=8：补齐的那一半仍然是建约束时的 z=0
+    book.position.z = 8;
+    book.updateMatrix();
+    runtime.apply();
+
+    const world = new THREE.Vector3();
+    book.getWorldPosition(world);
+    expect(world.z).toBeCloseTo(5, 5);
+  });
+
+  it('环形互约束（裙子 Outer.*）会收敛，不会自激旋转', () => {
+    // koharu 的裙子：一圈骨头互相拿邻居的 .001 当源，每条权重 0.5。
+    // 偏移连乘不等于单位阵，只要「补齐的那一半」跟着本帧走，环就变成旋转泵。
+    const root = node('root');
+    const count = 8;
+    const ring: THREE.Object3D[] = [];
+    const tips: THREE.Object3D[] = [];
+    const map: Record<string, THREE.Object3D> = {};
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2;
+      const bone = node(`R${i}`, root);
+      bone.position.set(Math.cos(angle) * 0.1, 0, Math.sin(angle) * 0.1);
+      bone.quaternion.setFromEuler(new THREE.Euler(0.2 * i, 0.1 * i, 0));
+      const tip = node(`T${i}`, bone);
+      tip.position.set(0, -0.1, 0);
+      ring.push(bone);
+      tips.push(tip);
+      map[`R${i}`] = bone;
+      map[`T${i}`] = tip;
+    }
+    root.updateMatrixWorld(true);
+
+    const tilt = new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(0, 0.05, 0)
+    );
+    const list: BundleConstraint[] = ring.map((_, i) => ({
+      target: `R${i}`,
+      kind: 'rotation',
+      active: true,
+      weight: 0.5,
+      sources: [
+        {
+          path: `T${(i + count - 1) % count}`,
+          weight: 0.5,
+          pos: [0, 0, 0],
+          rot: [tilt.x, tilt.y, tilt.z, tilt.w],
+        },
+        {
+          path: `T${(i + 1) % count}`,
+          weight: 0.5,
+          pos: [0, 0, 0],
+          rot: [tilt.x, tilt.y, tilt.z, tilt.w],
+        },
+      ],
+    }));
+
+    const runtime = createConstraints((path) => map[path] ?? null, list);
+    expect(runtime.stats().total).toBe(count);
+
+    const start = ring.map((bone) =>
+      bone.getWorldQuaternion(new THREE.Quaternion())
+    );
+    for (let frame = 0; frame < 240; frame++) runtime.apply();
+    root.updateMatrixWorld(true);
+    const settled = ring.map((bone) =>
+      bone.getWorldQuaternion(new THREE.Quaternion())
+    );
+
+    for (let frame = 0; frame < 240; frame++) runtime.apply();
+    root.updateMatrixWorld(true);
+    const later = ring.map((bone) =>
+      bone.getWorldQuaternion(new THREE.Quaternion())
+    );
+
+    for (let i = 0; i < count; i++) {
+      // 收敛：再跑 240 帧几乎不动（自激时每帧都在转，实测旧实现 240 帧转出 90°+）
+      expect(later[i].angleTo(settled[i])).toBeLessThan(0.01);
+      // 有界：只被邻居拉了几度，没有跑飞（实测 ≤ 23°）
+      expect(start[i].angleTo(later[i])).toBeLessThan(0.6);
+    }
+  });
+
   it('inactive 的约束不动任何东西', () => {
     const { book, hand } = scene();
     hand.position.set(5, 5, 5);
