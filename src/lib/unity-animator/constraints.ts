@@ -144,8 +144,27 @@ export function createConstraints(
   const parentMatrix = new THREE.Matrix4();
   const localPos = new THREE.Vector3();
   const localQuat = new THREE.Quaternion();
-  const currentEuler = new THREE.Euler();
-  const solvedEuler = new THREE.Euler();
+  const deltaQuat = new THREE.Quaternion();
+  const maskedQuat = new THREE.Quaternion();
+  const twistQuat = new THREE.Quaternion();
+  const axisVec = new THREE.Vector3();
+
+  /** 增量 q 绕第 axis（0=X/1=Y/2=Z）轴的 twist 分量；几乎为 0 时返回单位旋转 */
+  function twist(q: THREE.Quaternion, axis: number) {
+    const d = axis === 0 ? q.x : axis === 1 ? q.y : q.z;
+    axisVec.set(0, 0, 0);
+    if (axis === 0) axisVec.x = d;
+    else if (axis === 1) axisVec.y = d;
+    else axisVec.z = d;
+    const len = Math.hypot(axisVec.x, axisVec.y, axisVec.z, q.w);
+    if (len < 1e-8) return twistQuat.set(0, 0, 0, 1);
+    return twistQuat.set(
+      axisVec.x / len,
+      axisVec.y / len,
+      axisVec.z / len,
+      q.w / len
+    );
+  }
 
   /** 抓「静止姿势」：世界变换换算到父节点局部空间，父节点动了它才跟着动 */
   function captureRest(target: THREE.Object3D) {
@@ -229,13 +248,17 @@ export function createConstraints(
       if (entry.affectsRot[0] && entry.affectsRot[1] && entry.affectsRot[2]) {
         target.quaternion.copy(localQuat);
       } else {
-        // 逐轴保留：以动画值的欧拉分解为参照，只覆盖被勾选的轴
-        currentEuler.setFromQuaternion(target.quaternion);
-        solvedEuler.setFromQuaternion(localQuat);
-        if (entry.affectsRot[0]) currentEuler.x = solvedEuler.x;
-        if (entry.affectsRot[1]) currentEuler.y = solvedEuler.y;
-        if (entry.affectsRot[2]) currentEuler.z = solvedEuler.z;
-        target.quaternion.setFromEuler(currentEuler);
+        // 逐轴掩码 = 只允许绕被勾选的轴转动：把「当前（动画）旋转 → 约束解」的增量
+        // 按轴做 swing-twist 分解，只保留被勾选轴的 twist，再叠回当前旋转。
+        // 不能直接拿解的欧拉分量去顶替动画值——那等于把骨头从动画姿势甩到别的朝向
+        // （袖子 SleeveLittle 实测被甩出 133°，袖口整个翻到手外面，见 docs §6.7.2）。
+        deltaQuat.copy(target.quaternion).invert().multiply(localQuat);
+        maskedQuat.identity();
+        for (let axis = 0; axis < 3; axis++) {
+          if (entry.affectsRot[axis])
+            maskedQuat.multiply(twist(deltaQuat, axis));
+        }
+        target.quaternion.multiply(maskedQuat);
       }
     }
 

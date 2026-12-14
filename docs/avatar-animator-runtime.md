@@ -590,7 +590,8 @@ koharu 的 713 个 state 里 **0 个** `m_WriteDefaultValues: 1`，所以这条�
   失去不动点，整圈变成旋转泵，几秒钟把裙子撑成一把伞（见 6.7.1）；
 - 源的 `matrixWorld` 必须是本帧的：每趟先 `updateMatrixWorld(true)`；源本身也是约束目标时
   （`UpperLeg.L` 是 position 的目标、又是 `Butt.L` rotation 的源）跑第二趟；
-- `affectsPos` / `affectsRot` 逐轴关掉时保留动画值；`aim` / `scale` 未实现，
+- `affectsPos` / `affectsRot` 逐轴关掉时保留动画值：位置逐轴取/留，旋转按 swing-twist
+  只绕被勾选的轴转（见 6.7.2）；`aim` / `scale` 未实现，
   计入 `snapshot().constraints.unsupported`（本工程 2 条 aim 都瞄准自己的子骨，等于空操作）。
 
 **效果**：`Book_center` 到 `Hand.R` 的世界距离恒为 **0.179 m**（= 偏移向量的模，与 Unity 静止时一致），
@@ -616,6 +617,36 @@ x ← slerp( slerp(邻居L·offset, 邻居R·offset, 0.5), rest, 0.5 )
 AFK 里裙子跟着 hips 走（`OuterA000` 世界 y 0.746 → 0.231）。
 
 回归用例：`tests/unity-animator/constraints.test.ts` 的「环形互约束（裙子 Outer.\*）会收敛」。
+
+#### 6.7.2 逐轴掩码（袖口穿模）
+
+`AffectsRotationX/Y/Z` 只有一部分为真的约束有 8 条：`SleeveLittle.L/R`（Z）、`SleeveThumb.L/R`（X+Z）、
+`LowerTwist.L/R` / `UpperTwist.L/R`（Y，权重 0.5）。它们的偏移全是 0，源是手指/手的骨，作用是
+「袖口跟着手指转一点」。
+
+**错的实现**（M4.6 首版）：把约束解的欧拉分量直接顶替动画值的对应分量。这些骨相对手的姿势是
+**80° 的 Y 旋转**（`SleeveLittle.L` 静止局部四元数 `(0.044, 0.642, -0.041, 0.764)` ≈ 80.2°），
+拿绝对欧拉分量去拼接等于把骨头从动画姿势甩到别的朝向：实测袖骨相对「无约束（= 动画）姿势」
+偏移 **133°**，袖口整个翻过来扣在手背上——手从袖子里穿出来。
+
+**对的做法**：掩码作用在「**当前（动画）旋转 → 约束解**」的增量上，且只保留被勾选轴的
+**twist**（swing-twist 分解，局部轴），再把过滤后的增量叠回当前旋转：
+
+```ts
+delta = current⁻¹ · solved                      // 父局部空间
+masked = Π twist(delta, 被勾选的轴)              // 只留这几根轴的转角
+target = current · masked
+```
+
+于是「约束解 == 当前姿势」时是恒等，源偏得再远也只会在被勾选的轴上轻推。
+实测（站立）：`SleeveLittle.L ~ Hand.L` 世界夹角 **81.58°**，Unity 里同一姿势（动画，无约束执行）
+是 **81.54°**；`LowerTwist.L ~ Hand.L` 26.43° vs 27.85°。改前分别是 139.84° / 26.56°。
+
+> Unity 侧对账的办法：`__probe_koharu` 实例进播放模式、把描述符里的 `khr_Base` 挂到 Animator 上
+> `Play("Standing")`，导出 REST / 动画两套四元数。注意 VRChat 的约束组件在裸 Unity 播放模式里
+> **不执行**（要 VRChat 的约束管理器），所以那里读到的是「动画姿势」，正好当作掩码的上界参照。
+
+回归用例：「逐轴掩码只绕被勾选的轴转（袖子跟手指）」「逐轴掩码的增量是纯 Z」「源与当前一致时是恒等」。
 
 ---
 
@@ -898,6 +929,21 @@ Base / Additive / Gesture / Action / FX 同时求值 + 顺序权重混合；手�
 单测 +2：环形互约束收敛（旧实现 240 帧转出 90°+，新实现残差 0、相对初始 ≤ 23°）、
 「权重不足 1 补的是建约束时的姿势，不是本帧动画值」。合计 **165 passed / 1 skipped**
 （`tests/unity-animator` 103 条）。
+
+### M4.8 袖口不再穿模（逐轴旋转掩码）
+
+现象：袖子出问题，手从袖子里穿出来（袖口整个翻在手背上）。
+
+根因：8 条逐轴旋转约束（`SleeveLittle` / `SleeveThumb` / `LowerTwist` / `UpperTwist`，各 2 侧）的
+实现是「把约束解的欧拉分量顶替动画值的对应分量」。这些骨相对手的静止姿势是 80° 的 Y 旋转，
+绝对欧拉拼接把袖骨甩出 **133°**，袖口翻过头。
+
+修法：掩码改成作用在「当前动画旋转 → 约束解」的增量上，并且只保留被勾选轴的 twist
+（swing-twist），再叠回当前旋转——解与当前一致时恒等，源偏多远都只在勾选轴上轻推。
+
+对账：Unity 里把 `khr_Base` 挂到探针 Animator 上 `Play("Standing")` 拍下动画姿势（裸 Unity
+不执行 VRC 约束），`SleeveLittle.L ~ Hand.L` = 81.54°，我们改后 81.58°（改前 139.84°）；
+`LowerTwist.L ~ Hand.L` 27.85° vs 26.43°。单测 +3。合计 **168 passed / 1 skipped**。
 
 ### M5 交互与打磨
 

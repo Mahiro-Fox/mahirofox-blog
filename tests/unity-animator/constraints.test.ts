@@ -304,6 +304,105 @@ describe('约束：parent（AFK 的书）', () => {
     }
   });
 
+  it('逐轴掩码只绕被勾选的轴转（袖子跟手指）', () => {
+    // 手指绕 Z 转 30°，袖子骨只在 Z 轴上跟：结果就是 30° 的 Z 旋转
+    const root = node('root');
+    const hand = node('Hand', root);
+    const sleeve = node('Sleeve', hand);
+    const finger = node('Finger', hand);
+    finger.quaternion.setFromEuler(new THREE.Euler(0, 0, Math.PI / 6));
+    root.updateMatrixWorld(true);
+
+    const runtime = createConstraints(
+      resolveFrom({ Sleeve: sleeve, Finger: finger }),
+      [
+        {
+          target: 'Sleeve',
+          kind: 'rotation',
+          active: true,
+          weight: 1,
+          affectsRot: [false, false, true],
+          sources: [
+            { path: 'Finger', weight: 1, pos: [0, 0, 0], rot: [0, 0, 0, 1] },
+          ],
+        },
+      ]
+    );
+    runtime.apply();
+
+    const expected = new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(0, 0, Math.PI / 6)
+    );
+    expect(sleeve.quaternion.angleTo(expected)).toBeLessThan(0.01);
+  });
+
+  it('逐轴掩码的增量是纯 Z（旧实现把骨头甩到源的朝向）', () => {
+    // 袖子骨相对手是 80° 的 Y 旋转（koharu 实测），手指朝另一个方向。
+    // 旧实现拿「解的欧拉分量」顶替动画值，增量不再是绕被勾选轴的旋转，
+    // 袖子被甩出 133°，袖口整个翻到手外面。
+    const root = node('root');
+    const hand = node('Hand', root);
+    const sleeve = node('Sleeve', hand);
+    sleeve.quaternion.setFromEuler(new THREE.Euler(0.12, 1.4, -0.02));
+    const finger = node('Finger', hand);
+    finger.quaternion.setFromEuler(new THREE.Euler(1.3, -0.4, 1.6));
+    root.updateMatrixWorld(true);
+    const before = sleeve.quaternion.clone();
+
+    const runtime = createConstraints(
+      resolveFrom({ Sleeve: sleeve, Finger: finger }),
+      [
+        {
+          target: 'Sleeve',
+          kind: 'rotation',
+          active: true,
+          weight: 1,
+          affectsRot: [false, false, true],
+          sources: [
+            { path: 'Finger', weight: 1, pos: [0, 0, 0], rot: [0, 0, 0, 1] },
+          ],
+        },
+      ]
+    );
+    runtime.apply();
+
+    // 相对当前旋转的增量必须只绕 Z
+    const delta = before.clone().invert().multiply(sleeve.quaternion);
+    const euler = new THREE.Euler().setFromQuaternion(delta, 'ZXY');
+    expect(Math.abs(euler.x)).toBeLessThan(1e-6);
+    expect(Math.abs(euler.y)).toBeLessThan(1e-6);
+  });
+
+  it('逐轴掩码在源与当前一致时是恒等', () => {
+    const root = node('root');
+    const hand = node('Hand', root);
+    const sleeve = node('Sleeve', hand);
+    const finger = node('Finger', hand);
+    sleeve.quaternion.setFromEuler(new THREE.Euler(0.12, 1.4, -0.02));
+    finger.quaternion.copy(sleeve.quaternion);
+    root.updateMatrixWorld(true);
+    const before = sleeve.quaternion.clone();
+
+    const runtime = createConstraints(
+      resolveFrom({ Sleeve: sleeve, Finger: finger }),
+      [
+        {
+          target: 'Sleeve',
+          kind: 'rotation',
+          active: true,
+          weight: 1,
+          affectsRot: [false, true, false],
+          sources: [
+            { path: 'Finger', weight: 1, pos: [0, 0, 0], rot: [0, 0, 0, 1] },
+          ],
+        },
+      ]
+    );
+    runtime.apply();
+
+    expect(sleeve.quaternion.angleTo(before)).toBeLessThan(1e-6);
+  });
+
   it('inactive 的约束不动任何东西', () => {
     const { book, hand } = scene();
     hand.position.set(5, 5, 5);
