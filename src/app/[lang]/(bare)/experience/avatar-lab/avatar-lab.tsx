@@ -90,6 +90,7 @@ function ParamRow({
         <div className="ml-auto flex items-center gap-1">
           <button
             type="button"
+            aria-label={`${param.name} 减一`}
             className="px-1"
             onClick={() => onChange(value - 1)}
           >
@@ -100,6 +101,7 @@ function ParamRow({
           </span>
           <button
             type="button"
+            aria-label={`${param.name} 加一`}
             className="px-1"
             onClick={() => onChange(value + 1)}
           >
@@ -120,6 +122,7 @@ function ParamRow({
       </div>
       <input
         type="range"
+        aria-label={param.name}
         min={0}
         max={1}
         step={0.01}
@@ -522,6 +525,7 @@ export function AvatarLab() {
               className="border-border focus:border-foreground/40 w-full rounded-md border bg-transparent px-2 py-1.5 text-xs outline-none"
             />
             <select
+              aria-label="选择 clip"
               value={clipKey ?? ''}
               onChange={(event) => {
                 setClipKey(event.target.value);
@@ -553,6 +557,7 @@ export function AvatarLab() {
             </div>
             <input
               type="range"
+              aria-label="播放进度"
               min={0}
               max={Math.max(current?.duration ?? 1, 0.01)}
               step={0.01}
