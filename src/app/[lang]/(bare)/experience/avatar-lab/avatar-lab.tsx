@@ -343,6 +343,18 @@ export function AvatarLab() {
               {stats.fps.toFixed(0)} fps
             </div>
             <div>applied {stats.applied}</div>
+            {stats.constraints && (
+              <div
+                className={
+                  stats.constraints.missing.length > 0 ? 'text-amber-500' : ''
+                }
+              >
+                {`约束 ${stats.constraints.applied}/${stats.constraints.total}`}
+                {stats.constraints.unsupported.length > 0
+                  ? ` · ${stats.constraints.unsupported.join('/')} 未实现`
+                  : ''}
+              </div>
+            )}
             <div className={stats.missingNode > 0 ? 'text-amber-500' : ''}>
               missingNode {stats.missingNode}
             </div>

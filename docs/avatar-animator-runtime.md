@@ -82,25 +82,26 @@ Unity 工程 (koharu)                         构建期                    浏�
 
 ---
 
-## 4. 数据契约：`bundle.json` v6
+## 4. 数据契约：`bundle.json` v7
 
 路径：`public/avatar/<slug>/bundle.json`（本地测试用），线上将来同构。
 字段名与 `src/lib/unity-animator/types.ts` 一一对应，改字段必须同步改导出器的序列化代码。
 
 **版本演进**（`BUNDLE_VERSION` 与导出器 `w.Key("version")` 必须同时改）：
 
-| 版本 | 变更                                                                                      | 原因                                                                                             |
-| ---- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| v1   | 首版：参数 / 拍平 state / 列式曲线                                                        | M0                                                                                               |
-| v2   | `mask.bones`（humanoid 展开后的骨骼路径）、`motion.blendType`、`setParams.source/min/max` | 运行时拿不到 body part → 骨骼的映射；BlendTree 只写 `"2d"` 无法区分算法；`copy` 算子缺来源       |
-| v3   | `layer.root` + `layer.machines`、`state.machine`、`transition.exit` / `toMachine`         | 拍平会把 475 条 exit 转移和 372 条机器入口转移全丢掉，Input Converter 这类「机器内循环」直接失效 |
-| v4   | `layer.blend`（override / additive）                                                      | 混合模式是**层级**属性：`khr_Additive` 的 Base Layer 是 override，只有 `Idle` 是 additive        |
-| v5   | `avatar.humanoid`（骨骼名 → 路径）                                                        | 要把「人形骨骼」和「道具 / 弹簧骨」分开：FX 层的人形 transform 写入不参与混合（见 6.4）          |
-| v6   | **曲线值改成 VRM / glTF 空间**（导出时换算：位移 x 取反、旋转 y/z 取反）                  | Unity 左手系、glTF 右手系；不换算会让「腿对、手臂折进胸口、翅膀朝上、手指畸形」（见 6.6）        |
+| 版本 | 变更                                                                                      | 原因                                                                                                     |
+| ---- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| v1   | 首版：参数 / 拍平 state / 列式曲线                                                        | M0                                                                                                       |
+| v2   | `mask.bones`（humanoid 展开后的骨骼路径）、`motion.blendType`、`setParams.source/min/max` | 运行时拿不到 body part → 骨骼的映射；BlendTree 只写 `"2d"` 无法区分算法；`copy` 算子缺来源               |
+| v3   | `layer.root` + `layer.machines`、`state.machine`、`transition.exit` / `toMachine`         | 拍平会把 475 条 exit 转移和 372 条机器入口转移全丢掉，Input Converter 这类「机器内循环」直接失效         |
+| v4   | `layer.blend`（override / additive）                                                      | 混合模式是**层级**属性：`khr_Additive` 的 Base Layer 是 override，只有 `Idle` 是 additive                |
+| v5   | `avatar.humanoid`（骨骼名 → 路径）                                                        | 要把「人形骨骼」和「道具 / 弹簧骨」分开：FX 层的人形 transform 写入不参与混合（见 6.4）                  |
+| v6   | **曲线值改成 VRM / glTF 空间**（导出时换算：位移 x 取反、旋转 y/z 取反）                  | Unity 左手系、glTF 右手系；不换算会让「腿对、手臂折进胸口、翅膀朝上、手指畸形」（见 6.6）                |
+| v7   | `constraints`（VRChat Parent / Position / Rotation / Scale / Aim）                        | 书被「拿在手里」全靠 `Book_center` 上的 `VRCParentConstraint → Hand.R`，AFK 动画从不写它的位移（见 6.7） |
 
 ```jsonc
 {
-  "version": 6,
+  "version": 7,
   "avatar": {
     "name": "koharu",
     "vrm": "/avatar/koharu/koharu.vrm",
@@ -120,6 +121,27 @@ Unity 工程 (koharu)                         构建期                    浏�
 
   // 运行时只用到 active 一项；骨骼 rest 由 binder 从 VRM 现场抓，不进文件
   "defaults": { "active": { "khr_hat": true } },
+
+  // v7：约束。书被「拿在手里」全靠这条 parent → Hand.R
+  "constraints": [
+    {
+      "target": "khr_book_root/khr_book_arm/Book_center",
+      "kind": "parent", // parent / position / rotation / scale / aim
+      "active": true,
+      "weight": 1, // GlobalWeight
+      "affectsPos": [true, true, true],
+      "affectsRot": [true, true, true],
+      "sources": [
+        {
+          "path": "khr_arm/Hips/Spine/Chest/Shoulder.R/UpperArm.R/LowerArm.R/Hand.R",
+          "weight": 1,
+          // 目标在**源物体局部空间**里的位置 / 四元数（已换算到 VRM 坐标系）
+          "pos": [-0.109499, 0.141491, 0.010867],
+          "rot": [0.902981, 0.380082, 0.019936, 0.199413],
+        },
+      ],
+    },
+  ],
 
   "playables": [
     {
@@ -398,7 +420,8 @@ behaviours.ts      // setParams / setPlayableWeight / setLayerWeight    setParam
 ```ts
 // lab-canvas.tsx
 useFrame((_, delta) => {
-  animator.update(delta); // ① 五层 tick → 采样 → 累加 → 写 three
+  // ① 五层 tick → 采样 → 累加 → 写 three → 跑约束（v7，等价于 Unity 的 LateUpdate）
+  animator.update(delta);
   vrm?.update(delta); // ② spring bone 模拟（必须在①之后）
   applyMorphOverride(delta); // ③ 手动表情覆盖层（最后写，优先级最高）
   holdStaticSpringBones(); // ④ 无回正力的弹簧骨回绑（沿用现有实现）
@@ -540,7 +563,41 @@ koharu 的 713 个 state 里 **0 个** `m_WriteDefaultValues: 1`，所以这条�
 - 材质：`LilToonMaterial.setProperty(name, value)`；写入前查 `lilToonProperties` 是否含该键，未命中计入 `stats.unsupportedCurves` 并在调试面板显示。**不要**替换材质对象。
 - `active`：只改 `visible`，节点留在场景里（沿用现有 `parts` 的结论）。
 
-### 6.7 写冲突仲裁
+### 6.7 约束（Parent / Position / Rotation）
+
+`koharu` 的书 `Book_center` 挂的是 **`VRCParentConstraint` → `Hand.R`**。AFK 的三段动画
+（`_khr_afk_in` / `_loop` / `_out`）只写 `khr_book_root` 的 `m_IsActive` 和书页/书臂的局部变换，
+**从不写书根的位移**——书能被「拿在手里」完全靠约束在 Unity 的 LateUpdate 里把它搬到手上。
+约束不导出，表现就是「AFK 时书留在原点、人在旁边干站着」。
+
+导出（`ConstraintReader`，v7）：对 prefab 里每个 `*Constraint` 组件读
+`IsActive` / `GlobalWeight` / `AffectsPosition*` / `AffectsRotation*` / `Sources.sourceN`，
+偏移按 `VrmAxis` 换算（和曲线同一套，只换算一次）。
+
+**偏移语义**（对着 koharu 实测，不是猜的）：`ParentPositionOffset` 是目标在**源物体局部空间**里
+的位置，`ParentRotationOffset` 是同一空间里的欧拉角（ZXY）。实测 `Hand.R` 空间下
+书的位置 `(0.1095, 0.1415, 0.0109)` 与组件里的偏移逐位相同，所以求值是
+`world = source.matrixWorld * offset`，再换算回目标父节点的局部空间。
+
+运行时（`constraints.ts`）：
+
+- 时机在**动画写完之后**（相当于 Unity 的 LateUpdate），`animator.update()` 最后一步；
+- 多源按 `GlobalWeight × source.weight` 加权，旋转走渐进 slerp（与 Unity 的累加顺序一致）；
+- 权重总和 < 1 的缺口留给「静止姿势」，这里用**本帧动画后的世界变换**近似。Unity 存的是
+  `PositionAtRest` / `RotationAtRest`，只有 PhysBone 参与时才会不同；本工程全权重约束
+  （书 = 1.0）不吃这条，0.5 的扭转/裙骨约束受影响可忽略；
+- 源的 `matrixWorld` 必须是本帧的：每趟先 `updateMatrixWorld(true)`；源本身也是约束目标时
+  （`UpperLeg.L` 是 position 的目标、又是 `Butt.L` rotation 的源）跑第二趟；
+- `affectsPos` / `affectsRot` 逐轴关掉时保留动画值；`aim` / `scale` 未实现，
+  计入 `snapshot().constraints.unsupported`（本工程 2 条 aim 都瞄准自己的子骨，等于空操作）。
+
+**效果**：`Book_center` 到 `Hand.R` 的世界距离恒为 **0.179 m**（= 偏移向量的模，与 Unity 静止时一致），
+AFK 里书在手上、`AFK=0` 时随退出动画收起。35 条约束（1 parent + 4 position + 30 rotation），
+每帧约 1.2 ms（含两趟矩阵更新，443 个节点）。
+
+---
+
+### 6.8 写冲突仲裁
 
 | 目标          | 优先级                                                                                                      |
 | ------------- | ----------------------------------------------------------------------------------------------------------- |
@@ -741,10 +798,11 @@ Base / Additive / Gesture / Action / FX 同时求值 + 顺序权重混合；手�
   权重归 0、状态回到 `IDLE Stand`，接着设 `VelocityZ = 2`，`UpperLeg.L` 四元数变化 **0.1032**
   （修之前是 0）。连续三轮「触发 → 清 0」都稳定回到 `w = 0 / IDLE Stand`。
 - **Action 播放层门控（`actionGateParams`）**：控制器里 `Prepare standing` 只有 `VRCEmote == 17..24`
-  的出口，emote 播到一半被清 0 会卡在那里、行为已经把权重抬到 1。门控是**双向**的：参数为 0 时
+  的出口，emote 播到一半被清 0 会卡在那里、行为已经把权重抬到 1。门控是**双向**的：生效时
   既淡出残留权重（0.5 s），也拒绝 `setPlayableWeight('action', >0)`（计入 `ignored().actionGate`）——
-  只做单向淡出会被「重入 Prepare standing 又抬回 1」来回抖。判定口径是「**所有**动作参数都为 0」：
-  页面传 `['VRCEmote', 'AFK']`，不传则完全按控制器跑。
+  只做单向淡出会被「重入 Prepare standing 又抬回 1」来回抖。
+  生效条件是**两条同时成立**（M4.6 收紧）：① 页面传的所有动作参数都为 0（`['VRCEmote','AFK']`）；
+  ② Action 层的状态机 `canProgress()` 为假（出口条件一条都不成立）。只看 ① 会掐掉收尾动画。
 - 单测：新增 `tests/unity-animator/vrc-behaviours.test.ts`（10 条：层权重即时/淡入/越界、
   `VRCAnimatorLayerControl` 行为、`copy`/`add`、快照可见性、0.5 s 淡入的三点采样、门控双向两条）+
   状态机补 1 条「exit-up 优先走父机器 exits」。合计 **147 passed / 1 skipped**（`tests/unity-animator` 85 条）。
@@ -780,6 +838,27 @@ Base / Additive / Gesture / Action / FX 同时求值 + 顺序权重混合；手�
 `ignored()` 里只剩「重置参数那一刻」的门控计数（正常流程为 0）。
 单测补 3 条：`toMachine` 走机器入口、AnyState 继承、AFK 也算「动作在播」（合计 **88 条** `tests/unity-animator`）。
 
+### M4.6 书回到手上 + AFK 退出动画（bundle v7）
+
+两个现象，根因分别是「约束没导出」和「门控收得太早」：
+
+1. **AFK 时书不在手上**：`Book_center` 挂的是 `VRCParentConstraint → Hand.R`，AFK 的三段动画只开
+   `khr_book_root` 的显隐、从不写位移，书能到手上全靠约束。v7 导出 35 条约束（1 parent + 4 position
+   - 30 rotation），运行时在动画写完之后求值（见 §6.7）。实测 `Book_center` 到 `Hand.R` 的世界距离
+     恒为 **0.179 m**（与 Unity 静止时一致），AFK 里书在手上、退出时随动画收起。
+     顺带发现的 `missingNode 2` 是 AFK 里两条 `Locator_Book_Root/Locator_Book2` 曲线——那个 locator
+     根本不在 VRM 里（是作者工程里的遗留物），不影响画面。
+2. **关 AFK 直接跳回 Standing、只有脸在演退出**：门控只看「参数为 0」，AFK 一关就把 Action 层
+   权重淡到 0，`Exit Motion`（3.6 s 的 `_khr_afk_out`）在权重 0 上白播。现在要求
+   `canProgress()` 也为假才收权：`Exit Motion` 的出口是 `hasExitTime 1 + Dummy ifNot 0`，条件成立
+   → 门控放行；emote 中途被清 0 时 `Prepare standing` 的出口全是 `VRCEmote == 1..8`，一条都不成立
+   → 照样收权（老 bug 不回退）。
+   实测：`AFK=0` 后权重保持 1.00 共 3.5 s，姿势角差 63.5° → 106.7° → 40.8° → 23.4° → 0
+   （逐帧在动，说明退出动画真的在播），随后 `IDLE Stand@0.00`。
+3. 单测 +6：约束 9 条（`constraints.test.ts`：parent 的 `源矩阵 × 偏移`、跟随、0.5 权重、逐轴、
+   position 不动旋转、双源平均、inactive、缺节点只记账、aim 记不支持）、`canProgress` 2 条、
+   门控 2 条（收尾放行 / 卡死收权）。合计 **163 passed / 1 skipped**（`tests/unity-animator` 101 条）。
+
 ### M5 交互与打磨
 
 参数面板完整分组、状态检查器、IndexedDB、错误提示、i18n、`Alt+D` 调试层、性能预热。
@@ -790,14 +869,14 @@ Base / Additive / Gesture / Action / FX 同时求值 + 顺序权重混合；手�
 
 ## 11. 代码落点
 
-| 路径                                                | 职责                                                 |
-| --------------------------------------------------- | ---------------------------------------------------- |
-| `tools/unity-avatar-exporter/*.cs`                  | Unity 侧导出器（仓库内为源，手动同步到 Unity 工程）  |
-| `public/avatar/koharu/{bundle.json,koharu.vrm}`     | 本地测试资产（`bundle.json` 与 `.vrm` 均 gitignore） |
-| `src/lib/unity-animator/*.ts`                       | 运行时（纯 TS）                                      |
-| `src/app/[lang]/(bare)/experience/avatar-lab/**`    | 调试台页面                                           |
-| `tests/unity-animator/*.test.ts`                    | 单测（`pnpm test` 只扫这里）                         |
-| `public/language/experience/avatar-lab/locale.json` | 文案                                                 |
+| 路径                                                | 职责                                                   |
+| --------------------------------------------------- | ------------------------------------------------------ |
+| `tools/unity-avatar-exporter/*.cs`                  | Unity 侧导出器（仓库内为源，手动同步到 Unity 工程）    |
+| `public/avatar/koharu/{bundle.json,koharu.vrm}`     | 本地测试资产（`bundle.json` 与 `.vrm` 均 gitignore）   |
+| `src/lib/unity-animator/*.ts`                       | 运行时（纯 TS）；约束在 `constraints.ts`（动画后求值） |
+| `src/app/[lang]/(bare)/experience/avatar-lab/**`    | 调试台页面                                             |
+| `tests/unity-animator/*.test.ts`                    | 单测（`pnpm test` 只扫这里）                           |
+| `public/language/experience/avatar-lab/locale.json` | 文案                                                   |
 
 不改动：`backend-go/`、`src/actions/admin/viewer-model-actions.ts`、`viewer_models` 表、R2 目录约定。
 

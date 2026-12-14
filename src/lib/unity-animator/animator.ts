@@ -18,6 +18,7 @@
 import { createAccumulator } from './accumulator';
 import { emptyStats, type ApplyStats, type Binder } from './binder';
 import { createCompositor } from './composite';
+import { createConstraints, type ConstraintStats } from './constraints';
 import { curveArity, sampleCurve } from './curve';
 import {
   buildFxHumanoidFilter,
@@ -90,6 +91,8 @@ export interface AnimatorSnapshot {
   composited: number;
   /** 被 tick 的层数 */
   ticked: number;
+  /** 约束求值情况（v7 起；没有约束时 total 为 0） */
+  constraints: ConstraintStats;
 }
 
 export interface Animator {
@@ -194,6 +197,11 @@ export function createAnimator(
   const params = createParams(bundle);
   const accumulator = createAccumulator(binder.table);
   const compositor = createCompositor(binder, binder.table);
+  // 约束在动画写完之后求值（Unity 的 LateUpdate）：书的「拿在手里」全靠它
+  const constraints = createConstraints(
+    (path) => binder.node(path),
+    bundle.constraints
+  );
   const table = binder.table;
   const scratch = [0, 0, 0, 0];
   const ignoredCounts: Record<string, number> = {};
@@ -313,11 +321,26 @@ export function createAnimator(
 
   /**
    * 门控生效中：Action 播放层不允许被抬起来（见 AnimatorOptions.actionGateParams）。
-   * 判定口径是「所有动作参数都为 0」，AFK 和 emote 任意一个在播都放行。
+   *
+   * 判定是**两个条件同时成立**：
+   * 1. 所有动作参数都为 0（AFK / emote 任意一个在播就放行）；
+   * 2. Action 层的状态机已经**走不动了**（`canProgress` 为假）。
+   *
+   * 只看参数会掐掉收尾动画：AFK 退出是 `In AFK → Exit Motion（播 3.6 s 的 afk_out）
+   * → AFK Exiting → exit`，这期间 `AFK` 已经是 0，只看参数就会把整层权重淡到 0，
+   * 表现成「身体直接跳回 Standing、只有脸在演退出」（真机 VRChat 是让收尾播完的）。
+   * 卡死的情形（emote 播到一半被清 0，`Prepare standing` 的出口全是 `VRCEmote == 1..8`）
+   * 依然会被 2 抓住。
    */
   function gatedOff(id: string): boolean {
     if (gateParams.length === 0 || playableIdOf(id) !== 'action') return false;
-    return gateParams.every((name) => (params.get(name) ?? 0) === 0);
+    const allZero = gateParams.every((name) => (params.get(name) ?? 0) === 0);
+    if (!allZero) return false;
+    const action = entries.find(
+      (item) => item.playable.id === 'action' && item.layer.index === 0
+    );
+    if (!action) return false;
+    return !action.runtime.canProgress(action.host);
   }
 
   function setPlayableWeight(
@@ -539,6 +562,8 @@ export function createAnimator(
 
     composited = compositor.count();
     compositor.commit(stats);
+    // 动画写完再跑约束：父约束会把节点直接摆到源骨骼上（AFK 的书 → Hand.R）
+    constraints.apply();
     return stats;
   }
 
@@ -579,6 +604,7 @@ export function createAnimator(
         params: params.snapshot(),
         composited,
         ticked: entries.length,
+        constraints: constraints.stats(),
       };
     },
     ignored() {

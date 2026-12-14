@@ -64,7 +64,17 @@ export interface LayerRuntime {
   readonly layer: BundleLayer;
   update(delta: number, host: LayerHost, layerWeight: number): Contribution[];
   snapshot(): LayerSnapshot;
-  /** writeDefaults 在进入状态时产生的「写回静止值」请求，取一次即清空 */
+  /**
+   * 当前 state 还有没有「可能走掉」的转移：任一转移条件此刻成立（`hasExitTime` 的
+   * 只要求条件成立，时间到了自然会走）就算能走。
+   *
+   * 用来区分「正在收尾」和「卡死」：AFK 退出链里 `Exit Motion` 是
+   * `hasExitTime = 1 + Dummy ifNot 0`，条件成立 → 能走；而 emote 播到一半被清 0 时
+   * `Prepare standing` 的出口全是 `VRCEmote == 1..8`，一条都不成立 → 卡死。
+   * Action 播放层的门控只该在「卡死」时收权，否则退出动画会被整层掐掉。
+   */
+  canProgress(host: LayerHost): boolean;
+  /** writeDefaults 在进入状态时产生的「写回初始值」请求，取一次即清空 */
   takeResets(): number[] | null;
   reset(): void;
 }
@@ -531,6 +541,23 @@ export function createLayerRuntime(layer: BundleLayer): LayerRuntime {
     layer,
     update,
     snapshot: () => snapshot,
+    canProgress(host: LayerHost) {
+      const state = currentState();
+      if (!state) return false;
+      // 过渡进行中：等淡完自然会重新判定
+      if (fade) return true;
+      for (const machine of machineChain(currentMachine)) {
+        for (const transition of machine.anyState) {
+          if (transition.to === currentId) continue;
+          if (conditionsMet(transition, host)) return true;
+        }
+      }
+      for (const transition of state.transitions) {
+        // 时间条件不参与：条件成立就说明「时间一到就会走」
+        if (conditionsMet(transition, host)) return true;
+      }
+      return false;
+    },
     takeResets() {
       const pending = resets;
       resets = null;

@@ -780,6 +780,100 @@ describe('AnyState 对嵌套子机器里的 state 生效', () => {
   });
 });
 
+describe('canProgress：还能不能走掉（门控靠它区分「收尾」和「卡死」）', () => {
+  const params: BundleParam[] = [
+    { name: 'AFK', type: 'bool', default: 0 },
+    { name: 'Dummy', type: 'bool', default: 0 },
+  ];
+  const clips: Record<string, BundleClip> = {
+    out: clip('out', { duration: 4, loop: false }),
+    idle: clip('idle', { duration: 1, loop: true }),
+  };
+
+  /** 复刻 koharu 的 AFK 收尾：In AFK --AFK ifNot--> Exit Motion --hasExitTime 1--> … */
+  function exitLayer(): BundleLayer {
+    return layer('AFK', 'IDLE', [
+      state('IDLE', {
+        motion: { kind: 'clip', clip: 'idle' },
+        transitions: [
+          {
+            to: 'AFK/In AFK',
+            duration: 0,
+            hasExitTime: false,
+            exitTime: 0,
+            conditions: [{ param: 'AFK', mode: 'if', threshold: 0 }],
+          },
+        ],
+      }),
+      state('In AFK', {
+        motion: { kind: 'clip', clip: 'idle' },
+        transitions: [
+          {
+            to: 'AFK/Exit Motion',
+            duration: 0.25,
+            hasExitTime: false,
+            exitTime: 0,
+            conditions: [{ param: 'AFK', mode: 'ifNot', threshold: 0 }],
+          },
+        ],
+      }),
+      state('Exit Motion', {
+        motion: { kind: 'clip', clip: 'out' },
+        transitions: [
+          {
+            to: 'AFK/IDLE',
+            duration: 0,
+            hasExitTime: true,
+            exitTime: 1,
+            conditions: [{ param: 'Dummy', mode: 'ifNot', threshold: 0 }],
+          },
+        ],
+      }),
+    ]);
+  }
+
+  it('收尾 state 的条件成立 → 能走（时间到了自然会走）', () => {
+    const { store, host } = setup(params, clips);
+    const runtime = createLayerRuntime(exitLayer());
+
+    store.set('AFK', 1);
+    runtime.update(0.016, host, 1);
+    expect(runtime.snapshot().stateName).toBe('In AFK');
+    // 稳态：AFK 开着，出口（AFK ifNot 0）不成立 —— 这里是「停着」不是「卡死」，
+    // 门控另外要求所有动作参数为 0，所以不会被误判
+    expect(runtime.canProgress(host)).toBe(false);
+
+    store.set('AFK', 0);
+    runtime.update(0.016, host, 1);
+    expect(runtime.snapshot().stateName).toBe('Exit Motion');
+    // 出口是 hasExitTime 1 + Dummy ifNot 0：条件成立，只是在等时间
+    expect(runtime.canProgress(host)).toBe(true);
+  });
+
+  it('出口条件全不成立 → 卡死（emote 播到一半被清 0 的形状）', () => {
+    const stuck = layer('Emote', 'Prepare', [
+      state('Prepare', {
+        motion: { kind: 'clip', clip: 'idle' },
+        transitions: [
+          {
+            to: 'Emote/OneShot',
+            duration: 0.25,
+            hasExitTime: false,
+            exitTime: 0,
+            conditions: [{ param: 'AFK', mode: 'equals', threshold: 20 }],
+          },
+        ],
+      }),
+      state('OneShot', { motion: { kind: 'clip', clip: 'out' } }),
+    ]);
+    const { host } = setup(params, clips);
+    const runtime = createLayerRuntime(stuck);
+    runtime.update(0.016, host, 1);
+    expect(runtime.snapshot().stateName).toBe('Prepare');
+    expect(runtime.canProgress(host)).toBe(false);
+  });
+});
+
 describe('参数与行为', () => {
   it('转移被采纳后消费 trigger', () => {
     const { store, host } = setup(HAT_PARAMS, HAT_CLIPS);

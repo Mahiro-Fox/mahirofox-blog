@@ -181,6 +181,46 @@ export interface BundlePlayable {
   layers: BundleLayer[];
 }
 
+/**
+ * VRChat 约束种类。`aim` / `scale` 已导出但运行时尚未求值（本工程只有 2 条
+ * 「瞄准自己子骨」的 aim，等于空操作），会记进 `constraints().unsupported`。
+ */
+export type ConstraintKind =
+  | 'parent'
+  | 'position'
+  | 'rotation'
+  | 'scale'
+  | 'aim';
+
+export interface ConstraintSource {
+  /** 源节点路径（相对 Animator 根） */
+  path: string;
+  weight: number;
+  /** 目标在**源物体局部空间**里的位置（已换算到 VRM 坐标系） */
+  pos: [number, number, number];
+  /** 同上，四元数 */
+  rot: [number, number, number, number];
+}
+
+/**
+ * 一条 VRChat 约束。书被「拿在手里」全靠 `Book_center` 上那条 parent → `Hand.R`：
+ * AFK 动画只开书根的显隐、从不写它的位移。约束在动画之后求值（= Unity 的 LateUpdate）。
+ */
+export interface BundleConstraint {
+  target: string;
+  kind: ConstraintKind;
+  /** IsActive；false 直接跳过 */
+  active: boolean;
+  /** GlobalWeight，乘在每个源上 */
+  weight: number;
+  affectsPos?: [boolean, boolean, boolean];
+  affectsRot?: [boolean, boolean, boolean];
+  sources: ConstraintSource[];
+  /** aim 专用（世界空间方向，已换算） */
+  aimAxis?: [number, number, number];
+  upAxis?: [number, number, number];
+}
+
 export interface BundleStats {
   layers: number;
   states: number;
@@ -195,6 +235,10 @@ export interface BundleStats {
   layerControls?: number;
   /** VRCPlayableLayerControl 数量 */
   playableControls?: number;
+  /** VRChat 约束数量（Parent / Position / Rotation / Scale / Aim） */
+  constraints?: number;
+  constraintSources?: number;
+  unsupportedConstraints?: number;
   unsupportedTop?: { name: string; count: number }[];
 }
 
@@ -210,12 +254,14 @@ export interface AvatarBundle {
   params: BundleParam[];
   playables: BundlePlayable[];
   defaults: { active: Record<string, boolean> };
+  /** v7：VRChat 约束（动画写完之后求值） */
+  constraints?: BundleConstraint[];
   clips: Record<string, BundleClip>;
   stats: BundleStats;
 }
 
 /** 当前支持的契约版本；导出器与运行时版本不一致时直接报错，不做静默兼容 */
-export const BUNDLE_VERSION = 6;
+export const BUNDLE_VERSION = 7;
 
 /** 通道的数值元数 */
 export function channelArity(channel: CurveChannel): number {

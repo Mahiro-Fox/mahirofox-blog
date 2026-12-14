@@ -41,6 +41,10 @@ export function parseBundle(raw: unknown): AvatarBundle {
     throw new BundleError('bundle.playables 为空');
   }
 
+  if (root.constraints !== undefined && !Array.isArray(root.constraints)) {
+    throw new BundleError('bundle.constraints 必须是数组');
+  }
+
   for (const [key, clip] of Object.entries(clips)) {
     const c = assertRecord(clip, `clips.${key}`);
     if (!Array.isArray(c.curves))

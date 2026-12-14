@@ -370,4 +370,98 @@ describe('VRChat 客户端门控：没有动作在播时 Action 播放层归 0',
         ?.weight
     ).toBe(0);
   });
+
+  it('收尾动画还在播时不许掐权重（AFK 退出的身体动画靠这条）', () => {
+    // 复刻 koharu：In AFK --AFK ifNot--> Exit Motion（4 s 的 afk_out）--hasExitTime 1--> IDLE
+    const action = layer('A', 'In AFK', [
+      state('In AFK', {
+        motion: { kind: 'clip', clip: 'empty' },
+        transitions: [
+          {
+            to: 'A/Exit Motion',
+            duration: 0.25,
+            hasExitTime: false,
+            exitTime: 0,
+            conditions: [{ param: 'AFK', mode: 'ifNot', threshold: 0 }],
+          },
+        ],
+      }),
+      state('Exit Motion', {
+        motion: { kind: 'clip', clip: 'empty' },
+        transitions: [
+          {
+            to: 'A/IDLE',
+            duration: 0,
+            hasExitTime: true,
+            exitTime: 1,
+            conditions: [{ param: 'Dummy', mode: 'ifNot', threshold: 0 }],
+          },
+        ],
+      }),
+      state('IDLE'),
+    ]);
+    const { animator } = setup(
+      { action: [action], fx: [emptyLayer('B', 1)] },
+      [
+        { name: 'VRCEmote', type: 'int', default: 0 },
+        { name: 'AFK', type: 'bool', default: 0 },
+      ],
+      { actionGateParams: ['VRCEmote', 'AFK'] }
+    );
+
+    animator.setParam('AFK', 1);
+    animator.setPlayableWeight('action', 1);
+    animator.update(0.016);
+    expect(
+      animator.snapshot().playables.find((item) => item.id === 'action')?.weight
+    ).toBe(1);
+
+    // AFK 关掉：状态机进到收尾 state，出口条件成立 → 门控不能收权
+    animator.setParam('AFK', 0);
+    animator.update(0.2);
+    const actionWeight = () =>
+      animator.snapshot().playables.find((item) => item.id === 'action')
+        ?.weight;
+    expect(actionWeight()).toBe(1);
+    animator.update(2);
+    expect(actionWeight()).toBe(1);
+  });
+
+  it('状态卡死（出口条件全不成立）时门控照样收权', () => {
+    const action = layer('A', 'STUCK', [
+      state('STUCK', {
+        transitions: [
+          {
+            to: 'A/NEXT',
+            duration: 0,
+            hasExitTime: false,
+            exitTime: 0,
+            conditions: [{ param: 'VRCEmote', mode: 'equals', threshold: 20 }],
+          },
+        ],
+      }),
+      state('NEXT'),
+    ]);
+    const { animator } = setup(
+      { action: [action], fx: [emptyLayer('B', 1)] },
+      [
+        { name: 'VRCEmote', type: 'int', default: 0 },
+        { name: 'AFK', type: 'bool', default: 0 },
+      ],
+      { actionGateParams: ['VRCEmote', 'AFK'] }
+    );
+
+    animator.setParam('AFK', 1);
+    animator.setPlayableWeight('action', 1);
+    animator.update(0.016);
+    expect(
+      animator.snapshot().playables.find((item) => item.id === 'action')?.weight
+    ).toBe(1);
+
+    animator.setParam('AFK', 0);
+    animator.update(0.6);
+    expect(
+      animator.snapshot().playables.find((item) => item.id === 'action')?.weight
+    ).toBe(0);
+  });
 });

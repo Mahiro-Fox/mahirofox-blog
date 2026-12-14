@@ -144,10 +144,11 @@ namespace AvatarAnimatorExporter
 
                 var w = new JsonWriter();
                 w.BeginObject();
+                // v7：约束（VRCParentConstraint 等）+ 曲线值/约束偏移统一换算到 VRM 坐标系
                 // v6：曲线值与 VRM 同坐标系（Unity 左手系 → glTF 右手系，在序列化处统一换算）
                 // v3：子状态机（entries / anyState / exits）+ exit 转移 + state.machine
                 // v2：mask 增加 humanoid 展开后的骨骼路径、BlendTree 增加 blendType
-                w.Key("version").Value(6);
+                w.Key("version").Value(7);
                 var avatarName = Path.GetFileNameWithoutExtension(prefabPath);
                 w.Key("avatar").BeginObject()
                     .Key("name").Value(avatarName)
@@ -194,6 +195,12 @@ namespace AvatarAnimatorExporter
                     w.Key(kv.Key).Value(kv.Value);
                 w.EndObject().EndObject();
 
+                // v7：约束。书被「拿在手里」全靠 Book_center 上的 VRCParentConstraint，
+                // 不导出就是书留在原点。约束在动画写完之后求值（相当于 Unity 的 LateUpdate）。
+                w.Key("constraints").BeginArray();
+                ConstraintReader.Write(instance.transform, w, ctx);
+                w.EndArray();
+
                 w.Key("clips").BeginObject();
                 foreach (var kv in ctx.clips)
                     WriteClip(w, kv.Key, kv.Value, ctx);
@@ -211,6 +218,9 @@ namespace AvatarAnimatorExporter
                     .Key("mirroredStates").Value(ctx.mirroredStates)
                     .Key("layerControls").Value(ctx.layerControlCount)
                     .Key("playableControls").Value(ctx.playableControlCount)
+                    .Key("constraints").Value(ctx.constraintCount)
+                    .Key("constraintSources").Value(ctx.constraintSources)
+                    .Key("unsupportedConstraints").Value(ctx.unsupportedConstraints)
                     .Key("unsupportedTop").BeginArray();
                 foreach (var kv in ctx.unsupportedProps.OrderByDescending(k => k.Value).Take(10))
                     w.BeginObject().Key("name").Value(kv.Key).Key("count").Value(kv.Value).EndObject();
@@ -225,15 +235,17 @@ namespace AvatarAnimatorExporter
 
                 Debug.Log($"[AvatarRuntime] 导出完成 layers={ctx.layerCount} states={ctx.stateCount} " +
                           $"transitions={ctx.transitionCount} clips={ctx.clips.Count} curves={ctx.curveCount} " +
-                          $"humanoidClips={ctx.humanoidClipCount} unsupported={ctx.unsupportedCurves} " +
-                          $"ignoredBehaviours={ctx.ignoredBehaviours} size={mb:0.00}MB -> {outputPath}");
+                          $"humanoidClips={ctx.humanoidClipCount} constraints={ctx.constraintCount} " +
+                          $"unsupported={ctx.unsupportedCurves} ignoredBehaviours={ctx.ignoredBehaviours} " +
+                          $"size={mb:0.00}MB -> {outputPath}");
 
                 foreach (var mode in ctx.unknownConditionModes)
                     Debug.LogWarning($"[AvatarRuntime] 未知过渡条件枚举值: {mode}");
 
                 LastSummary =
                     $"layers={ctx.layerCount} states={ctx.stateCount} transitions={ctx.transitionCount} " +
-                    $"clips={ctx.clips.Count} curves={ctx.curveCount} 体积 {mb:0.00} MB";
+                    $"clips={ctx.clips.Count} curves={ctx.curveCount} constraints={ctx.constraintCount} " +
+                    $"体积 {mb:0.00} MB";
                 return null;
             }
             finally
@@ -1199,10 +1211,13 @@ namespace AvatarAnimatorExporter
         public int mirroredStates;
         public int layerControlCount;
         public int playableControlCount;
+        public int constraintCount;
+        public int constraintSources;
+        public int unsupportedConstraints;
 
         readonly Dictionary<AnimationClip, string> clipKeys = new Dictionary<AnimationClip, string>();
 
-        static void ctxCount(Dictionary<string, int> map, string key)
+        public static void ctxCount(Dictionary<string, int> map, string key)
         {
             if (string.IsNullOrEmpty(key)) key = "(empty)";
             map.TryGetValue(key, out var n);
@@ -1845,6 +1860,150 @@ namespace AvatarAnimatorExporter
                 ctx.activeDefaults[path] = t.gameObject.activeSelf;
             }
         }
+    }
+
+    // =====================================================================
+    // 约束（VRChat Parent / Position / Rotation / Scale / Aim）
+    // =====================================================================
+
+    /// <summary>
+    /// 导出头像上的 VRChat 约束。
+    ///
+    /// **为什么必须导出**：koharu 的书 `Book_center` 挂的是 `VRCParentConstraint → Hand.R`，
+    /// AFK 动画只写 `khr_book_root` 的显隐、从不写它的位移，书能被"拿在手里"全靠约束在
+    /// LateUpdate 里把它搬到手上。不导出就是「书留在原点、人在旁边看书」。
+    ///
+    /// **偏移语义**（对着 koharu 实测）：`ParentPositionOffset` 是目标在**源物体局部空间**里的
+    /// 位置，`ParentRotationOffset` 是同一空间里的欧拉角；用
+    /// `world = source.matrixWorld * offset` 求值，再换算回目标父节点的局部空间。
+    /// 坐标换算与曲线同一套（`VrmAxis`），只在序列化这一处做。
+    ///
+    /// 对 VRC SDK 零编译期依赖：类型名 + SerializedObject 读取，SDK 版本变了也不会编译失败。
+    /// </summary>
+    public static class ConstraintReader
+    {
+        const int MaxSources = 16;
+
+        public static void Write(Transform root, JsonWriter w, ExportContext ctx)
+        {
+            foreach (var t in root.GetComponentsInChildren<Transform>(true))
+            {
+                foreach (var component in t.GetComponents<Component>())
+                {
+                    if (component == null) continue;
+                    var kind = KindOf(component.GetType().Name);
+                    if (kind == null) continue;
+
+                    var so = new SerializedObject(component);
+                    var sources = so.FindProperty("Sources");
+                    if (sources == null)
+                    {
+                        // Unity 内置约束（ParentConstraint 之类）用 m_Sources 数组；
+                        // VRChat 头像不会用它们，记一笔别假装导出了
+                        ctx.unsupportedConstraints++;
+                        ExportContext.ctxCount(ctx.unsupportedProps, component.GetType().Name);
+                        continue;
+                    }
+
+                    var targetPath = AnimationUtility.CalculateTransformPath(t, root);
+                    var isActive = so.FindProperty("IsActive");
+                    var weight = so.FindProperty("GlobalWeight");
+
+                    w.BeginObject()
+                        .Key("target").Value(targetPath)
+                        .Key("kind").Value(kind)
+                        .Key("active").Value(isActive == null || isActive.boolValue)
+                        .Key("weight").Value(weight == null ? 1f : weight.floatValue);
+
+                    WriteAffects(w, "affectsPos", so, "AffectsPositionX", "AffectsPositionY", "AffectsPositionZ");
+                    WriteAffects(w, "affectsRot", so, "AffectsRotationX", "AffectsRotationY", "AffectsRotationZ");
+
+                    if (kind == "aim")
+                    {
+                        var aim = so.FindProperty("AimAxis");
+                        var up = so.FindProperty("UpAxis");
+                        if (aim != null) WriteVector3(w, "aimAxis", aim.vector3Value, true);
+                        if (up != null) WriteVector3(w, "upAxis", up.vector3Value, true);
+                    }
+
+                    w.Key("sources").BeginArray();
+                    for (var i = 0; i < MaxSources; i++)
+                    {
+                        var transformProp = so.FindProperty($"Sources.source{i}.SourceTransform");
+                        var source = transformProp == null
+                            ? null
+                            : transformProp.objectReferenceValue as Transform;
+                        if (source == null) continue;
+
+                        var sourceWeight = so.FindProperty($"Sources.source{i}.Weight");
+                        var posProp = so.FindProperty($"Sources.source{i}.ParentPositionOffset");
+                        var rotProp = so.FindProperty($"Sources.source{i}.ParentRotationOffset");
+
+                        var offsetPos = posProp == null ? Vector3.zero : posProp.vector3Value;
+                        var offsetEuler = rotProp == null ? Vector3.zero : rotProp.vector3Value;
+                        var offsetRot = Quaternion.Euler(offsetEuler);
+
+                        w.BeginObject()
+                            .Key("path").Value(AnimationUtility.CalculateTransformPath(source, root))
+                            .Key("weight").Value(sourceWeight == null ? 1f : sourceWeight.floatValue);
+                        WriteVector3(w, "pos", VrmAxis.Position(offsetPos), false);
+                        WriteQuaternion(w, "rot", VrmAxis.Rotation(offsetRot));
+                        w.EndObject();
+                        ctx.constraintSources++;
+                    }
+                    w.EndArray();
+                    w.EndObject();
+                    ctx.constraintCount++;
+                }
+            }
+        }
+
+        static void WriteAffects(JsonWriter w, string key, SerializedObject so,
+            string x, string y, string z)
+        {
+            var px = so.FindProperty(x);
+            var py = so.FindProperty(y);
+            var pz = so.FindProperty(z);
+            if (px == null || py == null || pz == null) return;
+            w.Key(key).BeginArray()
+                .Value(px.boolValue).Value(py.boolValue).Value(pz.boolValue)
+                .EndArray();
+        }
+
+        static void WriteVector3(JsonWriter w, string key, Vector3 v, bool convert)
+        {
+            if (convert) v = VrmAxis.Position(v);
+            w.Key(key).BeginArray().Value(v.x).Value(v.y).Value(v.z).EndArray();
+        }
+
+        static void WriteQuaternion(JsonWriter w, string key, Quaternion q)
+        {
+            w.Key(key).BeginArray().Value(q.x).Value(q.y).Value(q.z).Value(q.w).EndArray();
+        }
+
+        /// <summary>类型名 → 运行时认识的 kind；不是约束就返回 null</summary>
+        static string KindOf(string typeName)
+        {
+            if (string.IsNullOrEmpty(typeName) || !typeName.EndsWith("Constraint", StringComparison.Ordinal))
+                return null;
+            if (typeName.Contains("ParentConstraint")) return "parent";
+            if (typeName.Contains("PositionConstraint")) return "position";
+            if (typeName.Contains("RotationConstraint")) return "rotation";
+            if (typeName.Contains("ScaleConstraint")) return "scale";
+            if (typeName.Contains("AimConstraint")) return "aim";
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Unity（左手系）→ glTF / three（右手系）的换算，**只在序列化处做一次**。
+    /// 曲线和约束偏移共用这一套，别在两处各写一遍。
+    /// </summary>
+    public static class VrmAxis
+    {
+        public static Vector3 Position(Vector3 v) => new Vector3(-v.x, v.y, v.z);
+
+        public static Quaternion Rotation(Quaternion q) => new Quaternion(q.x, -q.y, -q.z, q.w);
     }
 
     // =====================================================================

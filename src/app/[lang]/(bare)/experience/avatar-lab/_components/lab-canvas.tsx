@@ -50,6 +50,14 @@ export interface LabStats {
   fps: number;
   /** M0 单 clip 模式的播放时间 */
   time: number;
+  /** v7 约束求值情况（Parent / Position / Rotation） */
+  constraints?: {
+    total: number;
+    applied: number;
+    passes: number;
+    missing: string[];
+    unsupported: string[];
+  };
   layers?: LabLayerStat[];
   playables?: LabPlayableStat[];
   params?: Record<string, number>;
@@ -170,6 +178,7 @@ function Scene({
         composited: snapshot.composited,
         ticked: snapshot.ticked,
         time: 0,
+        constraints: snapshot.constraints,
         layers: snapshot.layers.map((layer) => ({
           index: layer.index,
           name: layer.name,
