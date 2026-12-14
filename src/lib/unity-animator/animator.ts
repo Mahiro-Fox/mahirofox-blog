@@ -106,6 +106,17 @@ export interface Animator {
   playable(): BundlePlayable | null;
   /** 直接设置播放层权重（不走淡入）；id 为 base / additive / gesture / action / fx */
   setPlayableWeight(id: string, weight: number, duration?: number): boolean;
+  /**
+   * 设置控制器内某一层的权重（`VRCAnimatorLayerControl`）。
+   * `id` 是播放层名（Action / FX / ...），`layerIndex` 是该控制器内的层序号，
+   * `duration` 秒内线性淡入。本工程这类行为 0 个，接口先补齐以便与 Unity 对齐。
+   */
+  setLayerWeight(
+    id: string,
+    layerIndex: number,
+    weight: number,
+    duration?: number
+  ): boolean;
 }
 
 export interface AnimatorOptions {
@@ -120,6 +131,18 @@ export interface AnimatorOptions {
    * 打开只用于对照「按 Unity 顺序叠加会怎样」。
    */
   fxHumanoidWrites?: boolean;
+  /**
+   * VRChat 客户端的 Action 播放层门控：该参数为 0 时把 Action 播放层权重压回 0。
+   *
+   * koharu 的 `Prepare standing` 只有 `VRCEmote == 17..24` 的出口，emote 播到一半被清 0 时
+   * 会停在那里，而它的 state 行为已经把 Action 权重抬到 1 —— Action 层带全身 humanoid mask，
+   * 权重 1 会整层盖掉 base（走路僵住）。真实客户端自己管这个播放层，网页端得补一手。
+   *
+   * 门控是**双向**的：参数为 0 时既把权重淡出到 0，也拒绝行为再把权重抬起来
+   * （`Prepare standing` 一旦被重入就会重新抬到 1，只做单向淡出会来回抖）。
+   * 页面传 `'VRCEmote'`；不传则完全按控制器逻辑跑。
+   */
+  actionGateParam?: string;
 }
 
 interface PlayableState {
@@ -136,11 +159,16 @@ interface PlayableState {
 interface Entry {
   playable: PlayableState;
   layer: BundleLayer;
+  /** 控制器内层序号（`VRCAnimatorLayerControl.layer` 指的就是它） */
+  index: number;
   runtime: LayerRuntime;
   filter: Uint8Array | null;
   maskCount: number;
   /** 层自身权重；索引 0 恒为 1 */
   weight: number;
+  /** setLayerWeight 设定的目标与淡入速率（单位/秒），rate=0 表示已到位 */
+  weightGoal: number;
+  weightRate: number;
   host: LayerHost;
   /** 本层所有 clip 会写到的槽位（writeDefaults 用） */
   slots?: number[];
@@ -168,6 +196,7 @@ export function createAnimator(
   const table = binder.table;
   const scratch = [0, 0, 0, 0];
   const ignoredCounts: Record<string, number> = {};
+  const gateParam = options.actionGateParam ?? null;
 
   /**
    * additive 层的参考姿势：Unity 默认取「该 clip 自己的第 0 帧」而不是骨架 bind pose。
@@ -281,6 +310,12 @@ export function createAnimator(
     return slots;
   }
 
+  /** 门控生效中：Action 播放层不允许被抬起来（见 AnimatorOptions.actionGateParam） */
+  function gatedOff(id: string): boolean {
+    if (!gateParam || playableIdOf(id) !== 'action') return false;
+    return (params.get(gateParam) ?? 0) === 0;
+  }
+
   function setPlayableWeight(
     id: string,
     weight: number,
@@ -288,6 +323,11 @@ export function createAnimator(
   ): boolean {
     const target = playables.find((item) => item.id === playableIdOf(id));
     if (!target) return false;
+    if (weight > 0 && gatedOff(id)) {
+      // 没在播 emote 时把 Action 抬到 1 = 整层盖掉 base，直接拒掉并记账
+      ignoredCounts.actionGate = (ignoredCounts.actionGate ?? 0) + 1;
+      return false;
+    }
     const next = clamp01(weight);
     target.goal = next;
     if (duration <= EPS) {
@@ -314,6 +354,43 @@ export function createAnimator(
     }
   }
 
+  function setLayerWeight(
+    id: string,
+    layerIndex: number,
+    weight: number,
+    duration = 0
+  ): boolean {
+    const pid = playableIdOf(id);
+    const entry = entries.find(
+      (item) => item.playable.id === pid && item.index === layerIndex
+    );
+    if (!entry) return false;
+
+    const next = clamp01(weight);
+    entry.weightGoal = next;
+    if (duration <= EPS) {
+      entry.weight = next;
+      entry.weightRate = 0;
+    } else {
+      entry.weightRate = (next - entry.weight) / duration;
+    }
+    return true;
+  }
+
+  function tickLayerWeights(delta: number) {
+    for (const entry of entries) {
+      if (entry.weightRate === 0) continue;
+      entry.weight += entry.weightRate * delta;
+      if (
+        (entry.weightRate > 0 && entry.weight >= entry.weightGoal) ||
+        (entry.weightRate < 0 && entry.weight <= entry.weightGoal)
+      ) {
+        entry.weight = entry.weightGoal;
+        entry.weightRate = 0;
+      }
+    }
+  }
+
   const host: LayerHost = {
     clip(key) {
       return bundle.clips[key] ?? null;
@@ -327,9 +404,10 @@ export function createAnimator(
     consumeTrigger(name) {
       params.consumeTrigger(name);
     },
-    onLayerWeight() {
-      // M4：控制器内层权重（VRCAnimatorLayerControl，本工程 0 个）
-      ignoredCounts.setLayerWeight = (ignoredCounts.setLayerWeight ?? 0) + 1;
+    onLayerWeight(playable, layer, weight, duration) {
+      // 本工程 0 个（VRCAnimatorLayerControl）；真遇到时按 Unity 语义改层权重
+      if (!setLayerWeight(playable, layer, weight, duration))
+        ignoredCounts.setLayerWeight = (ignoredCounts.setLayerWeight ?? 0) + 1;
     },
     onPlayableWeight(playable, weight, duration) {
       setPlayableWeight(playable, weight, duration);
@@ -349,11 +427,13 @@ export function createAnimator(
   for (const playable of playables) {
     const source = sourceById.get(playable.id);
     if (!source) continue;
-    for (const layer of source.layers) {
+    for (let layerIndex = 0; layerIndex < source.layers.length; layerIndex++) {
+      const layer = source.layers[layerIndex];
       const base = buildMaskFilter(layer, table);
       const entry: Entry = {
         playable,
         layer,
+        index: layerIndex,
         runtime: createLayerRuntime(layer),
         filter: playable.id === 'fx' ? intersectFilters(base, fxFilter) : base,
         maskCount: layer.mask
@@ -361,6 +441,8 @@ export function createAnimator(
           : -1,
         // 层权重直接取导出值；索引 0 的「恒为 1」已在导出时固化（见 docs §6.4）
         weight: layer.weight,
+        weightGoal: layer.weight,
+        weightRate: 0,
         host: null as unknown as LayerHost,
       };
       entry.host = hostFor(entry);
@@ -379,7 +461,18 @@ export function createAnimator(
   function update(delta: number): ApplyStats {
     stats = emptyStats();
     compositor.beginFrame();
+
+    // VRChat 客户端的门控：没有 emote 时 Action 播放层归 0（见 AnimatorOptions.actionGateParam）。
+    // 抬起来的动作在 setPlayableWeight 里就被拒了，这里只负责把残留权重淡出。
+    if (gateParam && params.get(gateParam) === 0) {
+      const action = playables.find((item) => item.id === 'action');
+      if (action && action.weight > 0 && action.rate === 0) {
+        setPlayableWeight('action', 0, 0.5);
+      }
+    }
+
     tickPlayableWeights(delta);
+    tickLayerWeights(delta);
 
     for (const entry of entries) {
       const weight = effectiveWeight(entry);
@@ -507,5 +600,6 @@ export function createAnimator(
     solo: () => soloName,
     playable: () => primary,
     setPlayableWeight,
+    setLayerWeight,
   };
 }

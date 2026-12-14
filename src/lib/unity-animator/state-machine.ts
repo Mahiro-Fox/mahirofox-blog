@@ -300,34 +300,48 @@ export function createLayerRuntime(layer: BundleLayer): LayerRuntime {
   }
 
   /**
-   * 退出当前机器：顺着 exits 找到目标，再走目标机器的入口转移；找不到就往父机器冒泡。
+   * 退出当前机器：顺着 exits 找到目标，找不到就往上冒泡。
    *
-   * 机器节点上的「退出到上层」转移（`exit: true`，无目标）是手势链路的关键：
-   * `GestureLeft` 一变，手里的 state 就走 exit → 机器的 exit-up → **父机器的入口转移重跑**
-   * → 按新参数挑到下一个手势 state。少了这一步会卡在 Neutral 不动。
-   * 根机器退出 = 整层重进，同样重跑根机器的入口转移。
+   * 两级语义，少一步就会走错分支（koharu 的 emote 链路踩过）：
+   * 1. 机器上的「退出到上层」转移（`exit: true`，无目标）不是直接重进父机器，
+   *    而是**先去父机器的 exits 里找目标**。`Onshot emote group 1` 退到
+   *    `Custom Standing Emote` 后，后者有一条无条件的 exit → `ACTION/IDLE Stand`；
+   *    直接重跑父机器入口的话，`VRCEmote` 还在范围里，会立刻又挑回 `Prepare standing`，
+   *    Action 播放层权重就永远压不回去。
+   * 2. 一路冒到「没有任何 exits 的机器」才重跑它的入口转移。手势层就是这个形状：
+   *    `Set N` 的 exit-up 冒到根机器 `Hand L`（exits 为空），重跑入口转移后
+   *    按新的 `GestureLeft` 挑下一个手势 state。
    */
   function exitMachine(host: LayerHost): boolean {
     let machineId = currentMachine;
+    let duration = 0;
     let depth = 0;
     while (machineId && depth++ < 8) {
       const machine = machines[machineId];
       if (!machine) return false;
 
+      let bubbled = false;
       for (const exit of machine.exits) {
         if (!conditionsMet(exit, host)) continue;
         if (exit.toMachine)
           return enterMachine(exit.toMachine, exit.duration, host);
         if (exit.to) return enterState(exit.to, exit.duration, host, exit);
-        // 没有目标 = 退出到上层：让父机器重新走入口转移
         if (exit.exit) {
-          const parent = machine.parent;
-          return enterMachine(
-            parent && machines[parent] ? parent : machineId,
-            exit.duration,
-            host
-          );
+          // 冒到父机器，先看父机器自己的 exits
+          duration = exit.duration;
+          bubbled = true;
+          break;
         }
+      }
+
+      // 这一层没有可用 exit：只有「压根没有 exits」才回退到重跑父机器入口转移
+      if (!bubbled && machine.exits.length === 0) {
+        const parent = machine.parent;
+        return enterMachine(
+          parent && machines[parent] ? parent : machineId,
+          duration,
+          host
+        );
       }
 
       machineId = machine.parent ?? '';

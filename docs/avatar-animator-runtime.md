@@ -415,10 +415,14 @@ useFrame((_, delta) => {
   2. 当前 state 的普通 `transitions`；
   3. 当前 state 的 **exit** 转移（`exit: true`）：命中后按「机器的 `exits` → 目标机器的 `entries`」继续走，
      目标机器入口转移全不满足时用它的 `default`；本机没有可用 `exits` 就向父机器冒泡。
-  4. 机器节点上的 **exit-up**（`exits` 里那条 `exit: true`、无目标、无条件的）：退出到父机器后**重跑父机器的
-     入口转移**；根机器退出 = 整层重进，同样重跑根机器入口。koharu 的 Gesture 全靠这条：
-     `Hand L` 根入口按 `SYNC_EM_HANDSIGN_PATTERN` 选 `Set N` 机 → `Set N` 入口按 `GestureLeft` 挑手指 state；
-     手指一变 → state exit → 机器 exit-up → 根入口重跑 → 新手势。少了第 4 步会永远停在 Neutral。
+  4. 机器节点上的 **exit-up**（`exits` 里那条 `exit: true`、无目标、无条件的）：**先冒到父机器，看父机器自己的
+     `exits` 有没有目标**；一路冒到「压根没有 `exits` 的机器」才重跑它的入口转移。两种收尾各有一个真实用例：
+     - 走父机器 exits：koharu 的 emote。`Recovery Tracking` → exit → `Onshot emote group 1` 的 exit-up →
+       `Custom Standing Emote` 的 exits → `ACTION/IDLE Stand`（那里把 Action 播放层权重压回 0）。
+       如果直接重跑父机器入口，`VRCEmote` 还在 17–24 里，会立刻又挑回 `Prepare standing`，
+       **Action 层就永远停在权重 1**，把 base 的移动整层盖掉。
+     - 重跑入口转移：Gesture。`Hand L` 根机器没有 `exits`，`Set N` 的 exit-up 冒到它以后按
+       `SYNC_EM_HANDSIGN_PATTERN` / `GestureLeft` 重新挑 state；少了这步会永远停在 Neutral。
 - 带 `toMachine` 的转移（入口 / 机器转移）**必须进入那台机器并跑它的入口转移**，不能直接跳到它的默认 state，
   否则 `Set N` 里按 `GestureLeft` 挑 state 的那一步就丢了。
 - `hasExitTime` 时必须 `normalized >= exitTime`。
@@ -692,7 +696,7 @@ Base / Additive / Gesture / Action / FX 同时求值 + 顺序权重混合；手�
 - 回归：帽子 / 包 / 鞋 / 比基尼四个开关逐个开再关，`khr_hat` / `khr_bag` / `khr_shoes→khr_sandal` / `khr_bikini`
   依次变化并完整复原，`khr_book_root` 全程 false。
 - 手势仍成立：14 次切换后手骨最大残留 **2.58°**（原 0.00° 是「世界冻结」的假象，现在是呼吸造成的漂移）。
-- 单测：删掉两条「镜像开关」用例（换算已挪到导出侧），总数 134 passed / 1 skipped。
+- 单测：删掉两条「镜像开关」用例（换算已挪到导出侧）。
 
 **补记（同一轮反馈的第 4 条：手臂角度）**：坐标换算修好后手臂仍和 Unity 差一截，
 根因在 additive 的参考姿势——见 §6.4。用 Unity 现场对账钉死了这件事：
@@ -711,11 +715,32 @@ Base / Additive / Gesture / Action / FX 同时求值 + 顺序权重混合；手�
   手骨在 additive 开/关之间 **0.00°** 变化（手势层在 additive 之后写手指，Unity 那边没有手势层，
   这一项不可比）。呼吸仍在：1.2 s 内 146 个节点在动，`applied 414`，书 `visible false`。
 
-### M4 VRC 行为
+### M4 VRC 行为（已完成）
 
-`setParams`（237 个）+ `setPlayableWeight`（84 个，带 `blendDuration` 淡入）+ `setLayerWeight`（本工程 0 个）。
+597 条行为：`setParams` 237（`set` 333 / `copy` 13 / `add` 9，无 `random`）、
+`setPlayableWeight` 84（几乎都在抬/压 Action 播放层，时长 0 / 0.1 / 0.5 / 1 秒）、
+`setLayerWeight` 本工程 0 个（接口已补齐，`Animator.setLayerWeight(playable, layerIndex, weight, duration)`，
+带淡入与 `index` 定位，写错返回 `false` 并计入 `ignored().setLayerWeight`）。
 
-- 验收：开关切换时层权重 0→1 有淡入（目视无闪跳）；`SYNC_EM_EMOTE` 这类参数驱动链路生效（状态检查器里能看到参数被改）。
+- **播放层权重淡入**：`setPlayableWeight` 存的是「速率 = (目标 − 当前) / duration」，每帧推进，
+  到位后 `rate = 0`。控制器里 `Prepare standing` 是 `Action:1@0.5`、`Recovery standing` 是
+  `Action:0@0.5`、`IDLE Stand` 是 `Action:0@0`（瞬时）。实测按帧采样：淡入 0 → 0.58 约 0.27 s
+  （≈2 单位/秒，与 duration 0.5 吻合），曲线上**唯一的大跳变全部是落回 0**（0.31 / 0.29 / 0.27），
+  来源是 `IDLE Stand` 那条 `duration = 0` 的行为——控制器自己这么写的，不是运行时补的。
+- **参数驱动链路**：`EM_EMOTE_SELECT_L = 3` → `INPUT CONVERTER L` → `FACE EMOTE SET CONTROL/EMOTE 10`
+  → `SYNC_EM_EMOTE = 10`；改成 7 得 14，回 0 得 0。快照 `params.SYNC_EM_EMOTE` 同一帧可见。
+- **修掉一个真 bug（exit-up 冒泡顺序）**：见 §6.2 第 4 条。改之前 emote 播完 Action 层停在
+  `Prepare standing`、权重 1，把 base 的移动整层盖掉（走路僵住）；改之后 `VRCEmote` 清 0 →
+  权重归 0、状态回到 `IDLE Stand`，接着设 `VelocityZ = 2`，`UpperLeg.L` 四元数变化 **0.1032**
+  （修之前是 0）。连续三轮「触发 → 清 0」都稳定回到 `w = 0 / IDLE Stand`。
+- **Action 播放层门控（`actionGateParam`）**：控制器里 `Prepare standing` 只有 `VRCEmote == 17..24`
+  的出口，emote 播到一半被清 0 会卡在那里、行为已经把权重抬到 1。门控是**双向**的：参数为 0 时
+  既淡出残留权重（0.5 s），也拒绝 `setPlayableWeight('action', >0)`（计入 `ignored().actionGate`）——
+  只做单向淡出会被「重入 Prepare standing 又抬回 1」来回抖。页面传 `'VRCEmote'`，不传则完全按控制器跑。
+- 统计未变：`tick 39 层 · applied 414 · 60 fps`，`ignored()` 为空（正常流程不会触发门控计数）。
+- 单测：新增 `tests/unity-animator/vrc-behaviours.test.ts`（10 条：层权重即时/淡入/越界、
+  `VRCAnimatorLayerControl` 行为、`copy`/`add`、快照可见性、0.5 s 淡入的三点采样、门控双向两条）+
+  状态机补 1 条「exit-up 优先走父机器 exits」。合计 **147 passed / 1 skipped**（`tests/unity-animator` 85 条）。
 
 ### M5 交互与打磨
 
@@ -765,7 +790,7 @@ Base / Additive / Gesture / Action / FX 同时求值 + 顺序权重混合；手�
 
 ```bash
 pnpm lint && pnpm typecheck
-pnpm test                      # 134 passed / 1 skipped，其中 tests/unity-animator 72 条
+pnpm test                      # 147 passed / 1 skipped，其中 tests/unity-animator 85 条
 docker compose up -d --build next-frontend   # http://127.0.0.1:3000/experience/avatar-lab
 ```
 

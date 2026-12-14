@@ -21,6 +21,10 @@ backend-go
 .agents
 .pnpm-store
 
+# 本地工作目录（验证脚本、临时截图、无头 Chrome profile 都在这里；
+# profile 带文件锁，进了构建上下文会让 build 直接失败）
+.workbuddy
+
 # 数据与上传（迁移期挂载，不进镜像）
 data
 uploads

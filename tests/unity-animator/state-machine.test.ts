@@ -482,6 +482,101 @@ describe('子状态机（Input Converter 形态）', () => {
     runtime.update(0.016, host, 1);
     expect(runtime.snapshot().stateName).toBe('SET0/N');
   });
+
+  /**
+   * 冒泡顺序：state 的 exit-up 先看父机器自己的 exits，没有 exits 才重跑入口转移。
+   * 反过来的话 koharu 的 emote 会卡住（docs §6.2 / §10 M4）。
+   */
+  function bubbleLayer(): BundleLayer {
+    return layer(
+      'L',
+      'L/M1/X',
+      [
+        state('M1/X', {
+          machine: 'L/M1',
+          motion: { kind: 'clip', clip: 'empty' },
+          transitions: [
+            {
+              to: '',
+              exit: true,
+              duration: 0,
+              hasExitTime: false,
+              exitTime: 0,
+              conditions: [{ param: 'STOP', mode: 'if', threshold: 0 }],
+            },
+          ],
+        }),
+        state('C', { motion: { kind: 'clip', clip: 'empty' } }),
+      ],
+      {
+        machines: {
+          L: {
+            name: 'L',
+            default: 'L/M1/X',
+            entries: [
+              {
+                to: 'L/M1/X',
+                toMachine: 'L/M1',
+                duration: 0,
+                hasExitTime: false,
+                exitTime: 0,
+                conditions: [],
+              },
+            ],
+            anyState: [],
+            // 根机器自己的出口：冒泡到这里应当直接去 C
+            exits: [
+              {
+                to: 'L/C',
+                duration: 0,
+                hasExitTime: false,
+                exitTime: 0,
+                conditions: [],
+              },
+            ],
+          },
+          'L/M1': {
+            name: 'M1',
+            parent: 'L',
+            default: 'L/M1/X',
+            entries: [
+              {
+                to: 'L/M1/X',
+                duration: 0,
+                hasExitTime: false,
+                exitTime: 0,
+                conditions: [],
+              },
+            ],
+            anyState: [],
+            exits: [
+              {
+                to: '',
+                exit: true,
+                duration: 0,
+                hasExitTime: false,
+                exitTime: 0,
+                conditions: [],
+              },
+            ],
+          },
+        },
+      }
+    );
+  }
+
+  it('exit-up 冒泡到父机器时优先走父机器的 exits，而不是重跑入口转移', () => {
+    const { store, host } = setup([{ name: 'STOP', type: 'bool', default: 0 }]);
+    const runtime = createLayerRuntime(bubbleLayer());
+
+    runtime.update(0.016, host, 1);
+    expect(runtime.snapshot().stateName).toBe('M1/X');
+
+    store.set('STOP', 1);
+    runtime.update(0.016, host, 1);
+    // 重跑根机器入口会回到 M1/X（入口无条件），走 exits 才是 C
+    expect(runtime.snapshot().stateName).toBe('C');
+  });
 });
 
 describe('参数与行为', () => {

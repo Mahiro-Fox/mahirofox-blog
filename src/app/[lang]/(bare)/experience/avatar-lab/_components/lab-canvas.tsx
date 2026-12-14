@@ -101,7 +101,14 @@ function Scene({
     return createBinder(buildNodeIndex(scene), table);
   }, [scene, table, bundle]);
   const animator = useMemo(
-    () => (binder ? createAnimator(bundle, binder) : null),
+    () =>
+      binder
+        ? createAnimator(bundle, binder, {
+            // VRChat 客户端的行为：没在播 emote（VRCEmote=0）时 Action 播放层权重归 0，
+            // 否则半路清 0 会卡在 Prepare standing 并整层盖掉 base
+            actionGateParam: 'VRCEmote',
+          })
+        : null,
     [binder, bundle]
   );
 

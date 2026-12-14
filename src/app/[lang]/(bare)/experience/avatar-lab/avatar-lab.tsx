@@ -311,7 +311,7 @@ export function AvatarLab() {
   const active = stats?.params ?? values;
 
   return (
-    <div className="flex h-[calc(100dvh-4rem)] w-full flex-col gap-3 p-3 lg:flex-row">
+    <div className="mt-16 flex h-[calc(100dvh-4rem)] w-full flex-col gap-3 p-3 lg:flex-row">
       <div className="border-border bg-muted/20 relative min-h-[55vh] flex-1 overflow-hidden rounded-xl border">
         {bundle ? (
           <LabCanvas
