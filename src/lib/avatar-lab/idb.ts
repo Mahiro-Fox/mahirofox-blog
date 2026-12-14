@@ -21,6 +21,8 @@ export interface CachedBundle {
   sha1: string;
   text: string;
   savedAt: number;
+  /** 来源 URL；缓存只有一格，切到别的模型时靠它挡住上一份 */
+  url: string;
 }
 
 export interface ParamSnapshot {
@@ -116,9 +118,13 @@ export async function sha1Hex(text: string): Promise<string | null> {
   }
 }
 
-export async function readCachedBundle(): Promise<CachedBundle | null> {
+export async function readCachedBundle(
+  url: string
+): Promise<CachedBundle | null> {
   const entry = await idbGet<CachedBundle>(BUNDLE_LATEST);
   if (!entry || typeof entry.text !== 'string' || !entry.sha1) return null;
+  // 缓存是「最近一份」：不是当前入口的就当没有，别把上一个模型顶上来
+  if (entry.url !== url) return null;
   return entry;
 }
 

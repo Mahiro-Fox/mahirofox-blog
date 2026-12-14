@@ -3,11 +3,13 @@ import { describe, expect, it } from 'vitest';
 import {
   buildNodeIndex,
   findDanglingRefs,
+  MIN_BUNDLE_VERSION,
   parseBundle,
   resolveNode,
   summarize,
 } from '@/lib/unity-animator/bundle';
 import type { AvatarBundle } from '@/lib/unity-animator/types';
+import { BUNDLE_VERSION } from '@/lib/unity-animator/types';
 
 function minimalBundle(over: Partial<AvatarBundle> = {}): AvatarBundle {
   return {
@@ -101,10 +103,20 @@ function minimalBundle(over: Partial<AvatarBundle> = {}): AvatarBundle {
 }
 
 describe('bundle 解析', () => {
-  it('版本不一致直接报错', () => {
+  it('版本超出支持窗口直接报错', () => {
     expect(() => parseBundle({ ...minimalBundle(), version: 1 })).toThrow(
       /版本/
     );
+    expect(() =>
+      parseBundle({ ...minimalBundle(), version: BUNDLE_VERSION + 1 })
+    ).toThrow(/版本/);
+  });
+
+  it('旧版本（v6）可读：缺 constraints 时补空数组', () => {
+    const raw = minimalBundle();
+    const old = { ...raw, version: MIN_BUNDLE_VERSION };
+    delete (old as { constraints?: unknown }).constraints;
+    expect(parseBundle(old).constraints).toEqual([]);
   });
 
   it('缺少 vrm 报错', () => {

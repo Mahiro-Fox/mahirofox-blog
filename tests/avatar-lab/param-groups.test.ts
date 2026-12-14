@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  defaultOpenGroups,
   filterParams,
   groupParams,
-  PINNED_PARAMS,
-  QUICK_SWITCHES,
-  QUICK_TUNERS,
+  tokenizeParamName,
 } from '@/lib/avatar-lab/param-groups';
 import type { BundleParam } from '@/lib/unity-animator/types';
 
@@ -13,138 +12,168 @@ const param = (
   type: BundleParam['type'] = 'bool'
 ): BundleParam => ({ name, type, default: 0 });
 
-/** 覆盖 koharu 的每个前缀 + 几个边界名 */
-const PARAMS: BundleParam[] = [
-  param('GestureLeft', 'int'),
-  param('GestureRight', 'int'),
-  param('GestureLeftWeight', 'float'),
-  param('VRCEmote', 'int'),
-  param('AFK'),
-  param('Voice', 'float'),
-  param('CN_EMOTE_OVERRIDE'),
-  param('CNST_TOUCH_NADENADE_POINT'),
-  param('SYNC_CN_AFK_LOCOMOTION_ENABLE'),
-  param('EM_EMOTE_SELECT_L', 'int'),
-  param('EM_EMOTE_PATTERN', 'int'),
-  param('BLUSH_TOTAL', 'float'),
-  param('PALE_INTENSITY', 'float'),
-  param('EYE_COLOR_CHANGE'),
-  param('HAIR_COLOR_CHANGE'),
-  param('SLEEVE_LENGTH', 'float'),
-  param('WING_COLOR_CHANGE'),
-  param('LOWTWIN_ENABLE'),
-  param('IsLocal'),
-  param('Upright', 'float'),
-  param('TrackingType', 'int'),
-  param('COLLIDER_SHIFT', 'float'),
-  param('Dummy'),
-  param('HAT_ENABLE'),
-  param('SHOES_ENABLE'),
-  param('BIKINI_ENABLE'),
-  param('BAG_ENABLE'),
-  param('GUN_ENABLE'),
-  param('GUN_COVER_ENABLE'),
-  param('EYE_CONTROL_VERTICAL', 'float'),
-  param('EYE_CONTROL_HORIZONTAL', 'float'),
-  param('EV_PLAY_INDICATOR_SOUND', 'trigger'),
-];
-
-function flatten(groups: ReturnType<typeof groupParams>): string[] {
-  return groups.flatMap((group) => group.params.map((item) => item.name));
+function byId(groups: ReturnType<typeof groupParams>) {
+  return Object.fromEntries(
+    groups.map((group) => [group.id, group.params.map((item) => item.name)])
+  ) as Record<string, string[]>;
 }
 
+describe('tokenizeParamName', () => {
+  it('拆下划线、点和 CamelCase', () => {
+    expect(tokenizeParamName('CN_EMOTE_SELECT_L')).toEqual([
+      'cn',
+      'emote',
+      'select',
+      'l',
+    ]);
+    expect(tokenizeParamName('HairFlatBangs')).toEqual(['hair', 'flat', 'bangs']);
+    expect(tokenizeParamName('eye.control')).toEqual(['eye', 'control']);
+  });
+});
+
 describe('groupParams', () => {
-  it('每个参数恰好归入一个分组（被钉住的除外）', () => {
-    const groups = groupParams(PARAMS);
-    const names = flatten(groups);
-    expect(new Set(names).size).toBe(names.length);
-    expect(names.length).toBe(
-      PARAMS.length -
-        PARAMS.filter((item) => PINNED_PARAMS.has(item.name)).length
-    );
-    for (const pinned of [...QUICK_SWITCHES, ...QUICK_TUNERS, 'Voice']) {
-      expect(names).not.toContain(pinned);
-    }
-  });
-
-  it('按前缀归组', () => {
-    const byId = Object.fromEntries(
-      groupParams(PARAMS).map((group) => [
-        group.id,
-        group.params.map((p) => p.name),
-      ])
-    );
-    expect(byId.gesture).toEqual(
-      expect.arrayContaining(['VRCEmote', 'AFK', 'GestureLeftWeight'])
-    );
-    expect(byId.gesture).not.toContain('GestureLeft');
-    expect(byId.cn).toEqual(
-      expect.arrayContaining(['CN_EMOTE_OVERRIDE', 'CNST_TOUCH_NADENADE_POINT'])
-    );
-    expect(byId.sync).toContain('SYNC_CN_AFK_LOCOMOTION_ENABLE');
-    expect(byId.em).toEqual(
-      expect.arrayContaining(['EM_EMOTE_SELECT_L', 'EM_EMOTE_PATTERN'])
-    );
-    expect(byId.appearance).toEqual(
-      expect.arrayContaining([
-        'EYE_COLOR_CHANGE',
-        'HAIR_COLOR_CHANGE',
-        'PALE_INTENSITY',
-        'SLEEVE_LENGTH',
-        'WING_COLOR_CHANGE',
-        'LOWTWIN_ENABLE',
-      ])
-    );
-    // 常用滑杆被钉在常用区，不再进分组；同前缀的 INTENSITY 仍留在组里
-    expect(byId.appearance).not.toContain('BLUSH_TOTAL');
-    expect(byId.runtime).toEqual(
-      expect.arrayContaining([
-        'IsLocal',
-        'Upright',
-        'TrackingType',
-        'COLLIDER_SHIFT',
-        'Dummy',
-      ])
-    );
-    expect(byId.other).toContain('EV_PLAY_INDICATOR_SOUND');
-  });
-
-  it('组内开关排前面，同类型按名字', () => {
-    const gesture = groupParams(PARAMS).find((group) => group.id === 'gesture');
-    expect(gesture?.params.map((p) => p.name)).toEqual([
-      'AFK',
+  it('内置参数进固定组，不混进模型参数的词元组', () => {
+    const groups = groupParams([
+      param('GestureLeft', 'int'),
+      param('GestureLeftWeight', 'float'),
+      param('VRCEmote', 'int'),
+      param('Voice', 'float'),
+      param('Viseme', 'int'),
+      param('Upright', 'float'),
+      param('IsLocal'),
+      param('GestureLock'),
+    ]);
+    const ids = byId(groups);
+    // 组内 int 在前、float 在后，同类型按名字
+    expect(ids['builtin:gesture']).toEqual([
+      'GestureLeft',
       'VRCEmote',
       'GestureLeftWeight',
     ]);
-    const appearance = groupParams(PARAMS).find(
-      (group) => group.id === 'appearance'
-    );
-    const types = appearance?.params.map((p) => p.type) ?? [];
-    expect(types.indexOf('float')).toBeGreaterThan(types.lastIndexOf('bool'));
+    expect(ids['builtin:voice']).toEqual(['Viseme', 'Voice']);
+    expect(ids['builtin:status']).toEqual(['IsLocal', 'Upright']);
+    // GestureLock 不是内置名（模型自己的锁参数），落回类型组
+    expect(ids['type:switch']).toEqual(['GestureLock']);
   });
 
-  it('空参数不会产生空分组', () => {
-    const groups = groupParams([param('HAT_ENABLE')]);
-    expect(groups).toEqual([]);
+  it('共享词元 ≥3 个就从类型组里独立出来', () => {
+    const groups = groupParams([
+      param('CN_EMOTE_OVERRIDE'),
+      param('CN_EMOTE_LOCK'),
+      param('CN_BLINK'),
+      param('HAT_ENABLE'),
+      param('SHOE_ENABLE'),
+      param('BAG_ENABLE'),
+      param('CAP'),
+    ]);
+    const ids = byId(groups);
+    expect(ids['token:cn']).toEqual([
+      'CN_BLINK',
+      'CN_EMOTE_LOCK',
+      'CN_EMOTE_OVERRIDE',
+    ]);
+    expect(ids['token:enable']).toEqual([
+      'BAG_ENABLE',
+      'HAT_ENABLE',
+      'SHOE_ENABLE',
+    ]);
+    expect(ids['type:switch']).toEqual(['CAP']);
+  });
+
+  it('CamelCase 名字也能聚出来（换模型的泛化样本）', () => {
+    const ids = byId(
+      groupParams([
+        param('AnimalEar', 'int'),
+        param('EarControl', 'int'),
+        param('Ear'),
+        param('Sweater'),
+      ])
+    );
+    expect(ids['token:ear']).toEqual(['Ear', 'AnimalEar', 'EarControl']);
+    expect(ids['type:switch']).toEqual(['Sweater']);
+  });
+
+  it('被常用区 / 手势盘占用的参数不出现在分组里', () => {
+    const params = [param('HAT_ENABLE'), param('SHOE_ENABLE'), param('CAP')];
+    const ids = byId(groupParams(params, new Set(['HAT_ENABLE', 'CAP'])));
+    expect(ids['type:switch']).toEqual(['SHOE_ENABLE']);
+    expect(byId(groupParams([param('HAT_ENABLE')], new Set(['HAT_ENABLE'])))).toEqual(
+      {}
+    );
+  });
+
+  it('组顺序：内置 → 词元（大的在前）→ 类型兜底；组内开关在前再 int、float', () => {
+    const groups = groupParams([
+      param('AMOUNT', 'float'),
+      param('COUNTER', 'int'),
+      param('SWITCH_ONLY'),
+      param('GestureLeft', 'int'),
+      param('CN_A'),
+      param('CN_B'),
+      param('CN_C'),
+      param('SYNC_A'),
+      param('SYNC_B'),
+      param('SYNC_C'),
+      param('SYNC_D'),
+    ]);
+    expect(groups.map((group) => group.id)).toEqual([
+      'builtin:gesture',
+      'token:sync',
+      'token:cn',
+      'type:switch',
+      'type:int',
+      'type:float',
+    ]);
+    expect(groups.at(-3)?.params.map((item) => item.name)).toEqual([
+      'SWITCH_ONLY',
+    ]);
+  });
+});
+
+describe('defaultOpenGroups', () => {
+  it('手势组 + 至多两个词元组默认展开', () => {
+    const groups = groupParams([
+      param('GestureLeft', 'int'),
+      param('CN_A'),
+      param('CN_B'),
+      param('CN_C'),
+      param('SYNC_A'),
+      param('SYNC_B'),
+      param('SYNC_C'),
+      param('EM_A'),
+      param('EM_B'),
+      param('EM_C'),
+    ]);
+    const open = defaultOpenGroups(groups);
+    expect(open.has('builtin:gesture')).toBe(true);
+    expect([...open].filter((id) => id.startsWith('token:'))).toHaveLength(2);
+    expect(open.size).toBe(3);
   });
 });
 
 describe('filterParams', () => {
-  it('按名字跨组过滤，并能搜到被钉住的常用参数', () => {
-    const groups = groupParams(PARAMS);
-    const result = filterParams(groups, PARAMS, 'EYE_');
-    const names = flatten(result.groups);
-    expect(names).toEqual(expect.arrayContaining(['EYE_COLOR_CHANGE']));
-    expect(result.pinned.map((p) => p.name)).toEqual([
-      'EYE_CONTROL_VERTICAL',
-      'EYE_CONTROL_HORIZONTAL',
+  const params = [
+    param('HAT_ENABLE'),
+    param('SHOE_ENABLE'),
+    param('BAG_ENABLE'),
+    param('EYE_CONTROL', 'float'),
+  ];
+  const excluded = new Set(['HAT_ENABLE']);
+
+  it('跨组过滤，被占用的命中项单独返回', () => {
+    const groups = groupParams(params, excluded);
+    const result = filterParams(groups, params, '_enable', excluded);
+    expect(result.groups.flatMap((g) => g.params.map((p) => p.name))).toEqual([
+      'BAG_ENABLE',
+      'SHOE_ENABLE',
     ]);
+    expect(result.excluded.map((p) => p.name)).toEqual(['HAT_ENABLE']);
   });
 
-  it('空查询原样返回，不复制 pinned', () => {
-    const groups = groupParams(PARAMS);
-    const result = filterParams(groups, PARAMS, '   ');
+  it('空查询原样返回，不复制 excluded', () => {
+    const groups = groupParams(params, excluded);
+    const result = filterParams(groups, params, '   ', excluded);
     expect(result.groups).toEqual(groups);
-    expect(result.pinned).toEqual([]);
+    expect(result.excluded).toEqual([]);
   });
 });

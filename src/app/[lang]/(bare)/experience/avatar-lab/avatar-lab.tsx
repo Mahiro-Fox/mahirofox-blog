@@ -13,6 +13,16 @@ import {
   writeCachedBundle,
   writeParamSnapshot,
 } from '@/lib/avatar-lab/idb';
+import {
+  analyzeParamUsage,
+  suggestQuickParams,
+  VRC_RUNTIME_DEFAULTS,
+} from '@/lib/avatar-lab/param-roles';
+import {
+  readQuickPins,
+  sanitizeQuickPins,
+  writeQuickPins,
+} from '@/lib/avatar-lab/quick-pins';
 import { isMobileDevice } from '@/lib/shared/device';
 import type { Animator } from '@/lib/unity-animator/animator';
 import {
@@ -23,12 +33,14 @@ import {
 import type {
   AvatarBundle,
   BundleClip,
+  BundleParam,
   ParamType,
 } from '@/lib/unity-animator/types';
+import { BUNDLE_VERSION } from '@/lib/unity-animator/types';
 import { AssetLoader } from './_components/asset-loader';
-import { GesturePad } from './_components/gesture-pad';
+import { GesturePad, type GestureParam } from './_components/gesture-pad';
 import type { LabControls, LabMode, LabStats } from './_components/lab-canvas';
-import { ParamPanel, QuickSwitches } from './_components/param-panel';
+import { ParamPanel, QuickPanel } from './_components/param-panel';
 import { StateInspector } from './_components/state-inspector';
 
 const LabCanvas = dynamic(
@@ -43,16 +55,23 @@ const LabCanvas = dynamic(
   }
 );
 
-const BUNDLE_URL = '/avatar/koharu/bundle.json';
+const DEFAULT_AVATAR = 'koharu';
 
-/** 本地预览：这几个参数在 VRChat 里由客户端提供，网页里必须自己补 */
-const RUNTIME_DEFAULTS: Record<string, number> = {
-  IsLocal: 1,
-  Upright: 1,
-  Grounded: 1,
-  // TrackingType 保持 0：koharu 的 additive / FX Idle 层在 6（VRChat 桌面）时会切到空 state
-  TrackingType: 0,
-};
+/**
+ * 资产入口：默认 `public/avatar/<id>/bundle.json`。
+ * 换模型测试走查询参数（`?avatar=eku`），不需要改代码——参数面板、常用区全部按
+ * bundle 内容推断，不认任何模型私有的名字。
+ */
+function resolveBundlePath(): { url: string; avatar: string } {
+  const fallback = {
+    url: `/avatar/${DEFAULT_AVATAR}/bundle.json`,
+    avatar: DEFAULT_AVATAR,
+  };
+  if (typeof window === 'undefined') return fallback;
+  const id = new URLSearchParams(window.location.search).get('avatar');
+  if (!id || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id)) return fallback;
+  return { url: `/avatar/${id}/bundle.json`, avatar: id };
+}
 
 function defaultValue(type: ParamType, raw: number): number {
   if (type === 'bool' || type === 'trigger') return raw ? 1 : 0;
@@ -79,7 +98,7 @@ async function initialValues(
     }
   }
 
-  for (const [name, value] of Object.entries(RUNTIME_DEFAULTS)) {
+  for (const [name, value] of Object.entries(VRC_RUNTIME_DEFAULTS)) {
     if (name in values) values[name] = value;
   }
   return values;
@@ -120,6 +139,8 @@ export function AvatarLab() {
   const [clipQuery, setClipQuery] = useState('');
   const [dropActive, setDropActive] = useState(false);
   const [loading, setLoading] = useState(true);
+  // 常用区自选：null = 用按用法推断的结果；数组 = 用户自己定的（空数组也算）
+  const [quickPins, setQuickPins] = useState<string[] | null>(null);
 
   // 播放时间放在可变对象里：每帧读写不触发 React 重渲染
   const controls = useRef<LabControls>({ playing: true, time: 0 });
@@ -178,6 +199,9 @@ export function AvatarLab() {
           (key) => next.clips[key].curves.length > 0
         ) ?? null
       );
+      // 常用区跟着模型走：存过就按存的（过期的名字由 sanitize 过滤），没存过用推断
+      const stored = readQuickPins(next.avatar.name);
+      setQuickPins(stored ? sanitizeQuickPins(stored, next.params) : null);
       animatorRef.current = null;
     },
     []
@@ -191,8 +215,9 @@ export function AvatarLab() {
     setLoading(true);
     setError(null);
     let usedCache = false;
+    const { url } = resolveBundlePath();
 
-    const cachedEntry = await readCachedBundle();
+    const cachedEntry = await readCachedBundle(url);
     if (cachedEntry) {
       try {
         const parsed = parseBundle(JSON.parse(cachedEntry.text));
@@ -205,18 +230,19 @@ export function AvatarLab() {
     }
 
     try {
-      const res = await fetch(BUNDLE_URL, { cache: 'no-cache' });
+      const res = await fetch(url, { cache: 'no-cache' });
       if (!res.ok) throw new Error(`bundle 请求失败：${res.status}`);
       const text = await res.text();
       const sha1 = await sha1Hex(text);
       if (sha1 && cachedEntry?.sha1 === sha1) {
         // 内容没变；缓存已经装上，只刷新时间戳
-        void writeCachedBundle({ sha1, text, savedAt: Date.now() });
+        void writeCachedBundle({ sha1, text, url, savedAt: Date.now() });
       } else {
         const parsed = parseBundle(JSON.parse(text));
         if (!aliveRef.current) return;
         await installBundle(parsed, sha1, false);
-        if (sha1) void writeCachedBundle({ sha1, text, savedAt: Date.now() });
+        if (sha1)
+          void writeCachedBundle({ sha1, text, url, savedAt: Date.now() });
       }
     } catch (err) {
       if (!aliveRef.current) return;
@@ -252,7 +278,68 @@ export function AvatarLab() {
     () => (bundle ? findDanglingRefs(bundle) : []),
     [bundle]
   );
-  const params = bundle?.params ?? [];
+  const params = useMemo(() => bundle?.params ?? [], [bundle]);
+
+  // 参数用法 / 常用区推荐：只依赖 bundle 内容，换模型自动适配
+  const usage = useMemo(
+    () => (bundle ? analyzeParamUsage(bundle) : null),
+    [bundle]
+  );
+  const suggestion = useMemo(
+    () =>
+      bundle && usage
+        ? suggestQuickParams(bundle, usage)
+        : { switches: [], tuners: [] },
+    [bundle, usage]
+  );
+  const quickNames = useMemo(
+    () => quickPins ?? [...suggestion.switches, ...suggestion.tuners],
+    [quickPins, suggestion]
+  );
+  const quickSwitches = useMemo(
+    () =>
+      quickNames
+        .map((name) => params.find((param) => param.name === name))
+        .filter(
+          (param): param is BundleParam => param?.type === 'bool'
+        ),
+    [quickNames, params]
+  );
+  const quickTuners = useMemo(
+    () =>
+      quickNames
+        .map((name) => params.find((param) => param.name === name))
+        .filter(
+          (param): param is BundleParam =>
+            param?.type === 'float' || param?.type === 'int'
+        ),
+    [quickNames, params]
+  );
+  const pins = useMemo(() => new Set(quickNames), [quickNames]);
+
+  // 手势盘独占的参数：内置名，但模型没声明就不渲染 / 不占用分组
+  const gesture = useMemo(() => {
+    const has = (name: string) => params.some((param) => param.name === name);
+    return {
+      left: has('GestureLeft'),
+      right: has('GestureRight'),
+      voice: has('Voice'),
+    };
+  }, [params]);
+
+  /**
+   * 分组要剔除的参数 = 常用区 + 手势盘占用的内置参数。
+   * 用 `useMemo` 固定集合身份，否则每次渲染都会重算整个分组。
+   */
+  const excluded = useMemo(() => {
+    const set = new Set<string>();
+    for (const param of quickSwitches) set.add(param.name);
+    for (const param of quickTuners) set.add(param.name);
+    if (gesture.left) set.add('GestureLeft');
+    if (gesture.right) set.add('GestureRight');
+    if (gesture.voice) set.add('Voice');
+    return set;
+  }, [quickSwitches, quickTuners, gesture]);
 
   const clipOptions = useMemo(() => {
     if (!bundle) return [];
@@ -304,6 +391,21 @@ export function AvatarLab() {
     setValues(next);
     animatorRef.current?.setParam(name, value);
   }, []);
+
+  /** 固定 / 移出常用区；第一次操作时以推断结果为底，之后完全按用户 */
+  const togglePin = useCallback(
+    (name: string, next: boolean) => {
+      if (!bundle) return;
+      const base = quickPins ?? [...suggestion.switches, ...suggestion.tuners];
+      const merged = next
+        ? [...base, name]
+        : base.filter((item) => item !== name);
+      const sanitized = sanitizeQuickPins(merged, bundle.params);
+      setQuickPins(sanitized);
+      writeQuickPins(bundle.avatar.name, sanitized);
+    },
+    [bundle, quickPins, suggestion]
+  );
 
   const toggleSolo = useCallback(
     (name: string, playable: string) => {
@@ -672,35 +774,49 @@ export function AvatarLab() {
 
                 {mode === 'stack' ? (
                   <>
-                    <section>
+                    <section data-lab="quick">
                       <div className="text-muted-foreground mb-1 text-[11px]">
                         {t('avatar-lab.quick')}
                       </div>
-                      <QuickSwitches
-                        params={params}
+                      <QuickPanel
+                        switches={quickSwitches}
+                        tuners={quickTuners}
                         values={active}
+                        source={quickPins ? 'pinned' : 'suggested'}
                         onChange={setParam}
+                        onUnpin={(name) => togglePin(name, false)}
                       />
                     </section>
 
-                    <section>
-                      <div className="text-muted-foreground mb-1 text-[11px]">
-                        {t('avatar-lab.gesture')} ·{' '}
-                        {t('avatar-lab.gesture.hint')}
-                      </div>
-                      <GesturePad
-                        left={active.GestureLeft ?? 0}
-                        right={active.GestureRight ?? 0}
-                        voice={active.Voice ?? 0}
-                        onChange={(param, value) => setParam(param, value)}
-                      />
-                    </section>
+                    {(gesture.left || gesture.right) && (
+                      <section data-lab="gesture">
+                        <div className="text-muted-foreground mb-1 text-[11px]">
+                          {t('avatar-lab.gesture')} ·{' '}
+                          {t('avatar-lab.gesture.hint')}
+                        </div>
+                        <GesturePad
+                          left={active.GestureLeft ?? 0}
+                          right={active.GestureRight ?? 0}
+                          voice={active.Voice ?? 0}
+                          available={gesture}
+                          onChange={(param: GestureParam, value: number) =>
+                            setParam(param, value)
+                          }
+                        />
+                      </section>
+                    )}
 
-                    <section className="border-border border-t pt-2">
+                    <section
+                      className="border-border border-t pt-2"
+                      data-lab="params"
+                    >
                       <ParamPanel
                         params={params}
                         values={active}
                         onChange={setParam}
+                        excluded={excluded}
+                        pins={pins}
+                        onTogglePin={togglePin}
                       />
                     </section>
 
@@ -836,6 +952,11 @@ export function AvatarLab() {
                 fileName={fileName}
                 cached={cached}
                 warning={assetWarning}
+                compat={
+                  bundle && bundle.version < BUNDLE_VERSION
+                    ? { version: bundle.version, current: BUNDLE_VERSION }
+                    : null
+                }
                 onFiles={(files) => void handleFiles(files)}
                 onReset={handleReset}
               />

@@ -3,51 +3,87 @@
 import { useMemo, useState } from 'react';
 import { useT } from '@/i18n/dictionary-provider';
 import {
+  defaultOpenGroups,
   filterParams,
   groupParams,
-  QUICK_SWITCHES,
-  QUICK_TUNERS,
 } from '@/lib/avatar-lab/param-groups';
 import type { BundleParam } from '@/lib/unity-animator/types';
+
+/** 常用区里一个参数的固定开关（☆ / ★） */
+export interface PinToggle {
+  pinned: boolean;
+  onToggle: (next: boolean) => void;
+}
+
+function PinButton({ pin }: { pin: PinToggle }) {
+  const t = useT();
+  return (
+    <button
+      type="button"
+      aria-pressed={pin.pinned}
+      aria-label={t(
+        pin.pinned ? 'avatar-lab.quick.unpin' : 'avatar-lab.quick.pin'
+      )}
+      title={t(pin.pinned ? 'avatar-lab.quick.unpin' : 'avatar-lab.quick.pin')}
+      onClick={(event) => {
+        event.stopPropagation();
+        pin.onToggle(!pin.pinned);
+      }}
+      className={`shrink-0 px-1 leading-none ${
+        pin.pinned
+          ? 'text-amber-500'
+          : 'text-muted-foreground/50 hover:text-foreground'
+      }`}
+    >
+      {pin.pinned ? '★' : '☆'}
+    </button>
+  );
+}
 
 /** 单个参数控件：bool / trigger 是按钮，int 加减，float 滑杆 */
 export function ParamRow({
   param,
   value,
   onChange,
+  pin,
 }: {
   param: BundleParam;
   value: number;
   onChange: (value: number) => void;
+  pin?: PinToggle;
 }) {
   const t = useT();
 
   if (param.type === 'bool' || param.type === 'trigger') {
     const on = value > 0;
     return (
-      <button
-        type="button"
-        onClick={() => onChange(param.type === 'trigger' ? 1 : on ? 0 : 1)}
-        aria-pressed={on}
-        className={`flex w-full items-center justify-between gap-1 rounded-md border px-2 py-1 text-[11px] ${
-          on ? 'border-foreground/40 bg-muted' : 'border-border hover:bg-muted'
-        }`}
-      >
-        <span className="truncate font-mono">{param.name}</span>
-        <span
-          className={`shrink-0 ${on ? 'text-emerald-500' : 'text-muted-foreground'}`}
+      <div className="flex items-stretch gap-0.5">
+        <button
+          type="button"
+          onClick={() => onChange(param.type === 'trigger' ? 1 : on ? 0 : 1)}
+          aria-pressed={on}
+          className={`flex min-w-0 flex-1 items-center justify-between gap-1 rounded-md border px-2 py-1 text-[11px] ${
+            on ? 'border-foreground/40 bg-muted' : 'border-border hover:bg-muted'
+          }`}
         >
-          {param.type === 'trigger'
-            ? t(on ? 'avatar-lab.trigger.fired' : 'avatar-lab.trigger.fire')
-            : t(on ? 'avatar-lab.bool.on' : 'avatar-lab.bool.off')}
-        </span>
-      </button>
+          <span className="truncate font-mono">{param.name}</span>
+          <span
+            className={`shrink-0 ${on ? 'text-emerald-500' : 'text-muted-foreground'}`}
+          >
+            {param.type === 'trigger'
+              ? t(on ? 'avatar-lab.trigger.fired' : 'avatar-lab.trigger.fire')
+              : t(on ? 'avatar-lab.bool.on' : 'avatar-lab.bool.off')}
+          </span>
+        </button>
+        {pin && <PinButton pin={pin} />}
+      </div>
     );
   }
 
   if (param.type === 'int') {
     return (
       <div className="border-border flex items-center gap-1 rounded-md border px-2 py-1 text-[11px]">
+        {pin && <PinButton pin={pin} />}
         <span className="truncate font-mono">{param.name}</span>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           <button
@@ -77,6 +113,7 @@ export function ParamRow({
   return (
     <div className="border-border rounded-md border px-2 py-1 text-[11px]">
       <div className="flex items-center justify-between gap-2">
+        {pin && <PinButton pin={pin} />}
         <span className="truncate font-mono">{param.name}</span>
         <span className="text-muted-foreground shrink-0 tabular-nums">
           {value.toFixed(2)}
@@ -96,90 +133,138 @@ export function ParamRow({
   );
 }
 
-/** 常用换装开关：一排放得下，开 / 关一眼可见 */
-export function QuickSwitches({
-  params,
+/**
+ * 常用区：换装开关一排 + 滑杆两列。
+ * 内容来自「按状态机用法推断」或用户自选（见 `param-roles.ts` / `quick-pins.ts`），
+ * 因此换模型不需要改任何常量；每个条目都能 ✕ / ★ 移出。
+ */
+export function QuickPanel({
+  switches,
+  tuners,
   values,
+  source,
   onChange,
+  onUnpin,
 }: {
-  params: BundleParam[];
+  switches: BundleParam[];
+  tuners: BundleParam[];
   values: Record<string, number>;
+  source: 'suggested' | 'pinned';
   onChange: (name: string, value: number) => void;
+  onUnpin: (name: string) => void;
 }) {
-  const switches = QUICK_SWITCHES.map((name) =>
-    params.find((param) => param.name === name)
-  ).filter((param): param is BundleParam => Boolean(param));
-  const tuners = QUICK_TUNERS.map((name) =>
-    params.find((param) => param.name === name)
-  ).filter((param): param is BundleParam => Boolean(param));
+  const t = useT();
+  const empty = switches.length === 0 && tuners.length === 0;
 
   return (
     <div className="space-y-1.5">
-      <div className="grid grid-cols-2 gap-1">
-        {switches.map((param) => {
-          const on = (values[param.name] ?? 0) > 0;
-          return (
-            <button
-              key={param.name}
-              type="button"
-              aria-pressed={on}
-              onClick={() => onChange(param.name, on ? 0 : 1)}
-              className={`rounded-md border px-2 py-1 font-mono text-[11px] ${
-                on
-                  ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-600'
-                  : 'border-border text-muted-foreground hover:bg-muted'
-              }`}
-            >
-              {param.name.replace(/_ENABLE$/, '')}
-            </button>
-          );
-        })}
-      </div>
-      {tuners.length > 0 && (
-        <div className="grid grid-cols-2 gap-1">
-          {tuners.map((param) => (
-            <ParamRow
-              key={param.name}
-              param={param}
-              value={values[param.name] ?? 0}
-              onChange={(value) => onChange(param.name, value)}
-            />
-          ))}
-        </div>
+      {empty ? (
+        <p className="text-muted-foreground text-[10px] leading-relaxed">
+          {t('avatar-lab.quick.empty')}
+        </p>
+      ) : (
+        <>
+          {switches.length > 0 && (
+            <div className="grid grid-cols-2 gap-1">
+              {switches.map((param) => {
+                const on = (values[param.name] ?? 0) > 0;
+                return (
+                  <div key={param.name} className="flex items-stretch gap-0.5">
+                    <button
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => onChange(param.name, on ? 0 : 1)}
+                      className={`min-w-0 flex-1 truncate rounded-md border px-2 py-1 font-mono text-[11px] ${
+                        on
+                          ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-600'
+                          : 'border-border text-muted-foreground hover:bg-muted'
+                      }`}
+                    >
+                      {param.name.replace(/_ENABLE$/i, '')}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={t('avatar-lab.quick.unpin')}
+                      title={t('avatar-lab.quick.unpin')}
+                      onClick={() => onUnpin(param.name)}
+                      className="text-muted-foreground/50 hover:text-foreground shrink-0 px-1 text-[10px] leading-none"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {tuners.length > 0 && (
+            <div className="grid grid-cols-2 gap-1">
+              {tuners.map((param) => (
+                <div
+                  key={param.name}
+                  className={
+                    param.type === 'float' || param.type === 'int'
+                      ? 'col-span-2'
+                      : ''
+                  }
+                >
+                  <ParamRow
+                    param={param}
+                    value={values[param.name] ?? 0}
+                    onChange={(value) => onChange(param.name, value)}
+                    pin={{
+                      pinned: true,
+                      onToggle: () => onUnpin(param.name),
+                    }}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+          <p className="text-muted-foreground/70 text-[10px]">
+            {t(
+              source === 'pinned'
+                ? 'avatar-lab.quick.pinned'
+                : 'avatar-lab.quick.inferred'
+            )}
+          </p>
+        </>
       )}
     </div>
   );
 }
 
 /**
- * 完整参数面板：搜索 + 按前缀分组。
- * 被 `PINNED_PARAMS` 钉住的常用参数不重复出现（常用区 / 手势盘已经有）。
+ * 完整参数面板：搜索 + 自动分组。
+ * 被常用区 / 手势盘占用的参数不再出现在分组里（`excluded`），搜索时单独列出。
  */
 export function ParamPanel({
   params,
   values,
   onChange,
+  excluded,
+  pins,
+  onTogglePin,
 }: {
   params: BundleParam[];
   values: Record<string, number>;
   onChange: (name: string, value: number) => void;
+  excluded: ReadonlySet<string>;
+  pins: ReadonlySet<string>;
+  onTogglePin: (name: string, next: boolean) => void;
 }) {
   const t = useT();
   const [query, setQuery] = useState('');
-  // 默认只展开手势组，其余折叠；搜索时强制全展开
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({
-    cn: true,
-    sync: true,
-    em: true,
-    appearance: true,
-    runtime: true,
-    other: true,
-  });
+  // 只记用户显式改过的组：没记录的按 `defaultOpenGroups` 的默认值
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
-  const groups = useMemo(() => groupParams(params), [params]);
+  const groups = useMemo(
+    () => groupParams(params, excluded),
+    [params, excluded]
+  );
+  const defaults = useMemo(() => defaultOpenGroups(groups), [groups]);
   const filtered = useMemo(
-    () => filterParams(groups, params, query),
-    [groups, params, query]
+    () => filterParams(groups, params, query, excluded),
+    [groups, params, query, excluded]
   );
   const searching = query.trim().length > 0;
   const total = filtered.groups.reduce(
@@ -197,27 +282,32 @@ export function ParamPanel({
         className="border-border focus:border-foreground/40 w-full rounded-md border bg-transparent px-2 py-1 text-[11px] outline-none"
       />
 
-      {searching && filtered.pinned.length > 0 && (
+      {searching && filtered.excluded.length > 0 && (
         <div className="space-y-1">
-          {filtered.pinned.map((param) => (
+          {filtered.excluded.map((param) => (
             <ParamRow
               key={param.name}
               param={param}
               value={values[param.name] ?? 0}
               onChange={(value) => onChange(param.name, value)}
+              pin={{
+                pinned: pins.has(param.name),
+                onToggle: (next) => onTogglePin(param.name, next),
+              }}
             />
           ))}
         </div>
       )}
 
-      {searching && total === 0 && filtered.pinned.length === 0 && (
+      {searching && total === 0 && filtered.excluded.length === 0 && (
         <p className="text-muted-foreground text-[11px]">
           {t('avatar-lab.params.empty')}
         </p>
       )}
 
       {filtered.groups.map((group) => {
-        const open = searching || !collapsed[group.id];
+        const open =
+          searching || !(collapsed[group.id] ?? !defaults.has(group.id));
         return (
           <section key={group.id}>
             <button
@@ -232,7 +322,9 @@ export function ParamPanel({
               className="text-muted-foreground hover:text-foreground flex w-full items-center gap-1 text-[11px]"
             >
               <span className="w-2 shrink-0">{open ? '▾' : '▸'}</span>
-              <span className="truncate">{t(group.labelKey)}</span>
+              <span className="truncate">
+                {group.labelKey ? t(group.labelKey) : group.label}
+              </span>
               <span className="ml-auto shrink-0 tabular-nums opacity-60">
                 {group.params.length}
               </span>
@@ -252,6 +344,10 @@ export function ParamPanel({
                       param={param}
                       value={values[param.name] ?? 0}
                       onChange={(value) => onChange(param.name, value)}
+                      pin={{
+                        pinned: pins.has(param.name),
+                        onToggle: (next) => onTogglePin(param.name, next),
+                      }}
                     />
                   </div>
                 ))}

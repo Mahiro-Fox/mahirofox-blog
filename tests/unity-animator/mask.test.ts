@@ -1,4 +1,3 @@
-import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { createBindingTable } from '@/lib/unity-animator/bindings';
 import { buildMaskFilter } from '@/lib/unity-animator/mask';

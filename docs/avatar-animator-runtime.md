@@ -99,6 +99,9 @@ Unity 工程 (koharu)                         构建期                    浏�
 | v6   | **曲线值改成 VRM / glTF 空间**（导出时换算：位移 x 取反、旋转 y/z 取反）                  | Unity 左手系、glTF 右手系；不换算会让「腿对、手臂折进胸口、翅膀朝上、手指畸形」（见 6.6）                |
 | v7   | `constraints`（VRChat Parent / Position / Rotation / Scale / Aim）                        | 书被「拿在手里」全靠 `Book_center` 上的 `VRCParentConstraint → Hand.R`，AFK 动画从不写它的位移（见 6.7） |
 
+运行时接受 `v6–v7`（`MIN_BUNDLE_VERSION = 6`）：v7 只多一个可选的 `constraints`，缺省补 `[]`；
+更老的版本曲线语义没对齐过，仍然拒绝并提示重新导出。资产区会显示「bundle v6，运行时 v7」。
+
 ```jsonc
 {
   "version": 7,
@@ -709,16 +712,18 @@ src/app/[lang]/(bare)/experience/avatar-lab/
   lab 字典覆盖即可，`useT()` 在客户端组件里通用。
 - 左右分栏用 `src/components/shared/split-pane.tsx`（`storageKey: "mahiro:avatar-lab:split"`），
   `xl` 以上左右、以下上下堆叠；两侧高度固定为 `calc(100dvh-5.5rem)`，各自滚动，不顶动页面。
-- 参数面板按前缀分 7 组：手势 / `CN_*` / `SYNC_*` / `EM_*` / 外观材质 / 运行时 / 其余；
-  组内 bool/trigger 排前面，再 int、float。`QUICK_SWITCHES` + `QUICK_TUNERS` 置顶，
-  `GestureLeft/Right` 与 `Voice` 由手势盘独占（`PINNED_PARAMS`），不在分组里重复出现。
-  分组规则在 `src/lib/avatar-lab/param-groups.ts`，有单测。
+- 参数面板不认模型私有的名字（见 §10 M5.1）：内置参数按协议固定成组（手势 / 语音口型 /
+  运行时），其余按「名字里共享的词元」聚类（同词元 ≥3 个才独立成组），再按类型兜底
+  （开关 / 整数 / 滑杆）；组内 bool/trigger 排前面，再 int、float。
+  常用区的内容由 `analyzeParamUsage` 从状态机用法推断，用户 `☆` 固定后以用户为准；
+  常用区与手势盘占用的参数不在分组里重复出现。规则在 `src/lib/avatar-lab/{param-roles,param-groups,quick-pins}.ts`，有单测。
 - 状态检查器：5 个播放层权重滑杆 + 39 层列表（state、有效权重、crossfade 进度、`M` 标记、
   点层名 solo）+「只看贡献层」。层列表不再套内层滚动，统一由侧栏滚动。
 - **调试层默认收起**：画布左上只留 `Alt+D` 按钮；按下后显示帧统计浮层 + 检查器里的
   `missing*` / 约束 / ignored 明细。按钮与快捷键等价。
-- 资产：默认 `public/avatar/koharu`；整页接收拖入 / 文件选择（`bundle.json` 必需，`.vrm` 可选，
-  给了就换成 `blob:` URL），改完可「恢复默认」。本地文件不写 IndexedDB。
+- 资产：默认 `public/avatar/<slug>/bundle.json`（`?avatar=eku` 换模型，校验 slug 后拼路径）；
+  整页接收拖入 / 文件选择（`bundle.json` 必需，`.vrm` 可选，给了就换成 `blob:` URL），
+  改完可「恢复默认」。本地文件不写 IndexedDB；缓存按来源 URL 隔离，切模型不会闪回上一份。
 - 缓存：`bundle.json` 原文按 sha1 存 IDB（`mahiro:avatar-lab:bundle:<sha1>` + `latest` 指针），
   启动先吃缓存再 `cache: 'no-cache'` 复验；参数快照 1.2s 防抖落库，sha1 变化自动失效。
 - 错误分四类：bundle 版本不符（显示运行时要求，带重试）/ VRM 缺路径（列前 10 条）/
@@ -984,6 +989,47 @@ Base / Additive / Gesture / Action / FX 同时求值 + 顺序权重混合；手�
   `Book_center`–`Hand.R` 0.179 m，退出后回 `IDLE Stand` 权重 0。
 - 单测：`tests/avatar-lab` 9 条（分组边界、文案键/占位符对齐）；全量 **177 passed / 1 skipped**。
 
+### M5.1 参数不再认模型（已完成）
+
+M5 的常用区与分组是 koharu 私有名字：`QUICK_SWITCHES = [HAT_ENABLE, SHOES_ENABLE, …]`、
+`QUICK_TUNERS`、`/^(BLUSH|PALE|EYE_|HAIR_)…/` 正则、`CN_/SYNC_/EM_` 七个前缀组。
+拿 eku（全 CamelCase、没有 `_ENABLE` 后缀）一试，常用区为空、分组只剩「其他」——
+「兼容大部分模型」这句话是假的。改成从 bundle 内容推断，只有协议名留在代码里：
+
+- **硬编码只剩 VRChat 协议**：`VRC_BUILTIN_PARAMS`（客户端注入的 Gesture / Voice / Velocity…）
+  与 `VRC_RUNTIME_DEFAULTS`（网页要自己补的 `IsLocal / Upright / Grounded / TrackingType`）。
+  这两张表跟着 VRChat 文档走，不跟模型走。
+- **开关 / 滑杆按用法推断**（`analyzeParamUsage`）：遍历所有转移条件、`toMachine` 子树与
+  blend tree 参数，统计两个量——
+  - `toggledNodes`：当它作为条件时，能到达的 state 里被开关（`active` 曲线）的节点集合；
+  - `drivenCurves`：当它作为 blend tree 参数时，树里 morph / 材质曲线的集合。
+  开关按 `toggledNodes / conditions` 排序：道具开关只被几条转移读（比值 ≈1），
+  运行时/表情参数被上百条转移读、几乎不直接开关节点（比值 ≈0.01），噪点自己沉底。
+- **分组按词元聚类**：名字拆成词元（下划线 + CamelCase），同一词元被 ≥3 个参数用到就独立成组
+  （`CN`、`ENABLE`、`Ear*`、`*Contact*` 都能自己聚出来），剩下的按类型兜底（开关 / 整数 / 滑杆）。
+  组名就是词元本身，所以不走 i18n；协议组与类型组才有固定文案。
+- **用户自选覆盖推断**：每个参数行一个 `☆`，常用区每条一个 `✕`；按头像名存
+  `mahiro:avatar-lab:quick:<avatar>`（不用 sha1，重新导出不丢），失效名字/类型过滤掉。
+  一旦写过就完全按用户，推断结果不再插队。
+- **兼容窗口**：`parseBundle` 接受 `v6–v7`（v7 只多一个可选 `constraints`，缺省补 `[]`），
+  资产区显示「bundle v6，运行时 v7」；`?avatar=<slug>` 直接换模型（校验 slug 后拼路径），
+  IndexedDB 缓存带来源 URL，切模型不会先闪回上一份。
+- 实测（容器 + headless Chrome 1440×900，同一套代码两个模型）：
+  - koharu：常用 = `LOWTWIN / BIKINI / SHOES / BAG / GUN / HAT` + `EYE_CONTROL_H/V`、`BLUSH_TOTAL`、
+    `PALE_TOTAL`（与 M5 手写名单一致，只是少了 `GUN_COVER_ENABLE`）；分组 = 手势 / 运行时 / CN /
+    EMOTE / CHANGE / EYE / CNST / SYNC / 开关 / 滑杆；`tick 39 层 · 写 414 槽`、约束 `35/35`、`missing* = 0`。
+  - eku（`?avatar=eku`，bundle v6）：常用 = `OneSideUp / Spats / Sweater / ChocoBand / Ear / Jacket` +
+    `Head_Contact`；分组 = 手势 / 语音与口型 / 运行时 / TAIL / 开关 / 整数 / 滑杆；
+    `tick 37 层 · 写 70 槽`、约束 `0/0`（v6 没有约束字段）、`missing* = 0`；`Voice` 没有就整行不渲染。
+  - 自选：把 `AFK` 固定进常用 → 写库 → 刷新后仍在（`["AFK", …]`），`✕` 移除后同步落库。
+- 单测：`param-roles`（合成 bundle 钉住排序/内置排除，两个真实 bundle 做回归）、
+  `param-groups`（词元聚类 / 类型兜底 / 排除 / 默认展开）、`quick-pins`（脏数据与顺序）、
+  `bundle`（v6 可读、v8 拒绝）；全量 **196 passed / 1 skipped**。
+
+- 验收：换任意一份导出（当前 v6/v7）不改代码即可打开，常用区有内容、分组不塌成一个「其他」。
+
+---
+
 - 验收：§1 五条全过 + 性能红线。
 
 ---
@@ -995,6 +1041,7 @@ Base / Additive / Gesture / Action / FX 同时求值 + 顺序权重混合；手�
 | `tools/unity-avatar-exporter/*.cs`                  | Unity 侧导出器（仓库内为源，手动同步到 Unity 工程）    |
 | `public/avatar/koharu/{bundle.json,koharu.vrm}`     | 本地测试资产（`bundle.json` 与 `.vrm` 均 gitignore）   |
 | `src/lib/unity-animator/*.ts`                       | 运行时（纯 TS）；约束在 `constraints.ts`（动画后求值） |
+| `src/lib/avatar-lab/*.ts`                           | 调试台逻辑：参数用法推断 / 分组 / 常用区自选 / IDB    |
 | `src/app/[lang]/(bare)/experience/avatar-lab/**`    | 调试台页面                                             |
 | `tests/unity-animator/*.test.ts`                    | 单测（`pnpm test` 只扫这里）                           |
 | `public/language/experience/avatar-lab/locale.json` | 文案                                                   |
@@ -1028,7 +1075,7 @@ Base / Additive / Gesture / Action / FX 同时求值 + 顺序权重混合；手�
 
 ```bash
 pnpm lint && pnpm typecheck
-pnpm test                      # 147 passed / 1 skipped，其中 tests/unity-animator 85 条
+pnpm test                      # 196 passed / 1 skipped，其中 tests/avatar-lab 27 条
 docker compose up -d --build next-frontend   # http://127.0.0.1:3000/experience/avatar-lab
 ```
 
@@ -1045,6 +1092,7 @@ docker compose up -d --build next-frontend   # http://127.0.0.1:3000/experience/
 - [ ] 表情面板选中的 morph 不被 Animator 覆盖回去
 - [ ] 眨眼 / 口型正常，与表情面板不叠两套
 - [ ] 状态检查器显示的 state 与 Unity Animator 窗口一致
+- [x] 换模型不改代码（`?avatar=eku`，bundle v6）：常用区有内容、分组正常、`missing* = 0`、`Voice` 缺失时不渲染（M5.1）
 - [x] 未支持曲线计数与导出器统计一致（`missingNode/missingMorph/missingMaterial = 0`；`ignored` 已无 `setPlayableWeight`）
 - [ ] 中端独显 60 fps，集显 ≥ 30 fps（当前 60 fps / 276 槽 / 39 层）
 

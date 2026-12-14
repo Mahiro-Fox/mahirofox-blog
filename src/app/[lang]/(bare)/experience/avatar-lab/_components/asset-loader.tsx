@@ -12,6 +12,7 @@ export function AssetLoader({
   fileName,
   cached,
   warning,
+  compat,
   onFiles,
   onReset,
 }: {
@@ -19,6 +20,8 @@ export function AssetLoader({
   fileName: string | null;
   cached: boolean;
   warning: string | null;
+  /** bundle 版本低于运行时（旧导出仍可用，只是缺新字段） */
+  compat: { version: number; current: number } | null;
   onFiles: (files: File[]) => void;
   onReset: () => void;
 }) {
@@ -75,6 +78,14 @@ export function AssetLoader({
       <p className="text-muted-foreground text-[10px] leading-relaxed">
         {t('avatar-lab.assets.hint')}
       </p>
+      {compat && (
+        <p className="text-[10px] leading-relaxed text-amber-600">
+          {t('avatar-lab.assets.compat', {
+            version: compat.version,
+            current: compat.current,
+          })}
+        </p>
+      )}
       {warning && (
         <p className="text-[10px] leading-relaxed text-amber-600">{warning}</p>
       )}

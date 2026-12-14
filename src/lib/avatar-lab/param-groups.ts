@@ -1,114 +1,50 @@
+import { builtinGroupOf, type BuiltinGroup } from '@/lib/avatar-lab/param-roles';
 import type { BundleParam } from '@/lib/unity-animator/types';
 
 /**
- * 参数面板分组。
+ * 参数面板分组。**不认任何模型私有的前缀表**：
  *
- * koharu 有 71 个参数：43 bool + 11 int + 16 float + 1 trigger。
- * 全平铺没法用，按「前缀 → 用途」分组；匹配顺序从上到下，第一个命中即归组。
- * 分组只决定展示位置，不影响运行时语义。
+ * 1. 内置参数（VRChat 协议级的 30 来个名字）按手势 / 语音口型 / 运行时状态固定成组；
+ * 2. 其余参数按「名字里共享的词元」聚类：同一个词元被 ≥3 个参数用到就单独成组
+ *    （`CN_*` / `*_ENABLE` / `Ear*` / `*Contact*` 都能自己聚出来）；
+ * 3. 还没归组的按类型兜底：开关（bool/trigger）/ 整数 / 滑杆（float）。
+ *
+ * 分组只决定展示位置，不影响运行时语义；换模型不需要改这里。
  */
 
-export type ParamGroupId =
-  | 'gesture'
-  | 'cn'
-  | 'sync'
-  | 'em'
-  | 'appearance'
-  | 'runtime'
-  | 'other';
-
-export interface ParamGroupSpec {
-  id: ParamGroupId;
-  labelKey: string;
-  test: (name: string) => boolean;
+export interface ParamGroup {
+  /** `builtin:<组>` / `token:<词元>` / `type:<类型组>` */
+  id: string;
+  /** 兜底标签：词元大写（固定分组用 labelKey 走 i18n） */
+  label: string;
+  labelKey?: string;
+  params: BundleParam[];
 }
 
-/** 运行时注入 / 由客户端提供的参数，单独一组，避免混进换装开关 */
-const RUNTIME_NAMES = new Set([
-  'IsLocal',
-  'Upright',
-  'Grounded',
-  'Seated',
-  'InStation',
-  'TrackingType',
-  'VelocityX',
-  'VelocityY',
-  'VelocityZ',
-  'Blend',
-  'COLLIDER_SHIFT',
-  'Dummy',
-]);
+const BUILTIN_ORDER: BuiltinGroup[] = ['gesture', 'voice', 'status'];
 
-/** 外观 / 材质 / 表情强度类：blendShape 与材质颜色大多落在这里 */
-const APPEARANCE =
-  /^(BLUSH|PALE|EYE_|HAIR_|CLOTHES|SLEEVE|WING_|LOWTWIN|FACIAL_)/;
+const BUILTIN_LABEL: Record<BuiltinGroup, string> = {
+  gesture: 'avatar-lab.params.group.gesture',
+  voice: 'avatar-lab.params.group.voice',
+  status: 'avatar-lab.params.group.runtime',
+};
 
-export const PARAM_GROUPS: ParamGroupSpec[] = [
+/** 至少这么多个参数共享同一词元，才值得单独成组 */
+const CLUSTER_MIN = 3;
+
+const TYPE_GROUPS = [
   {
-    id: 'gesture',
-    labelKey: 'avatar-lab.params.group.gesture',
-    // GestureLeft/Right、权重、emote 选择与 AFK 都靠手势/动作驱动
-    test: (name) =>
-      /^Gesture/.test(name) || name === 'VRCEmote' || name === 'AFK',
+    id: 'type:switch',
+    labelKey: 'avatar-lab.params.group.switch',
+    types: ['bool', 'trigger'] as const,
   },
+  { id: 'type:int', labelKey: 'avatar-lab.params.group.int', types: ['int'] as const },
   {
-    id: 'cn',
-    labelKey: 'avatar-lab.params.group.cn',
-    test: (name) => /^(CN_|CNST_)/.test(name),
+    id: 'type:float',
+    labelKey: 'avatar-lab.params.group.float',
+    types: ['float'] as const,
   },
-  {
-    id: 'sync',
-    labelKey: 'avatar-lab.params.group.sync',
-    test: (name) => /^SYNC_/.test(name),
-  },
-  {
-    id: 'em',
-    labelKey: 'avatar-lab.params.group.em',
-    test: (name) => /^EM_/.test(name),
-  },
-  {
-    id: 'appearance',
-    labelKey: 'avatar-lab.params.group.appearance',
-    test: (name) => APPEARANCE.test(name),
-  },
-  {
-    id: 'runtime',
-    labelKey: 'avatar-lab.params.group.runtime',
-    test: (name) => RUNTIME_NAMES.has(name),
-  },
-  { id: 'other', labelKey: 'avatar-lab.params.group.other', test: () => true },
 ];
-
-/** 常用换装开关：bool，一排放得下 */
-export const QUICK_SWITCHES = [
-  'HAT_ENABLE',
-  'SHOES_ENABLE',
-  'BIKINI_ENABLE',
-  'BAG_ENABLE',
-  'GUN_ENABLE',
-  'GUN_COVER_ENABLE',
-];
-
-/** 常用滑杆：表情强度与视线，调参时最常动 */
-export const QUICK_TUNERS = [
-  'BLUSH_TOTAL',
-  'PALE_TOTAL',
-  'EYE_CONTROL_VERTICAL',
-  'EYE_CONTROL_HORIZONTAL',
-];
-
-/**
- * 已经单独占了一块的参数（常用区 / 手势盘 / Voice）。
- * 分组列表里要剔除，否则同一个参数会出现两次。
- * `GestureLeft` / `GestureRight` 在手势盘上点，不需要再加一个 int 加减器。
- */
-export const PINNED_PARAMS = new Set([
-  ...QUICK_SWITCHES,
-  ...QUICK_TUNERS,
-  'Voice',
-  'GestureLeft',
-  'GestureRight',
-]);
 
 const TYPE_RANK: Record<BundleParam['type'], number> = {
   bool: 0,
@@ -117,61 +53,161 @@ const TYPE_RANK: Record<BundleParam['type'], number> = {
   float: 2,
 };
 
-export interface ParamGroup {
-  id: ParamGroupId;
-  labelKey: string;
-  params: BundleParam[];
+/**
+ * 名字 → 词元：拆开下划线、点、空格，也拆 CamelCase。
+ * `CN_EMOTE_SELECT_L` → [cn, emote, select, l]；`HairFlatBangs` → [hair, flat, bangs]。
+ */
+export function tokenizeParamName(name: string): string[] {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean)
+    .map((token) => token.toLowerCase());
+}
+
+/** 参数归到哪个词元组：取出现次数最多的合格词元（并列取名字里靠前的） */
+function clusterOf(
+  name: string,
+  frequency: ReadonlyMap<string, number>
+): string | null {
+  let best: string | null = null;
+  let bestCount = 0;
+  for (const token of tokenizeParamName(name)) {
+    const count = frequency.get(token) ?? 0;
+    if (count < CLUSTER_MIN) continue;
+    if (count > bestCount) {
+      best = token;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
+function compareParams(a: BundleParam, b: BundleParam): number {
+  const rank = TYPE_RANK[a.type] - TYPE_RANK[b.type];
+  return rank !== 0 ? rank : a.name.localeCompare(b.name);
 }
 
 /**
- * 把参数按前缀分组；组内开关（bool/trigger）排前面，再 int，再 float，同类型按名字。
- * 被 `exclude` 掉的参数（常用区 / Voice）不参与分组。
+ * 把参数分组；`exclude` 里的参数（常用区 / 手势盘已经占用的）不参与分组。
+ * 组顺序：内置三组 → 词元组（大的在前）→ 类型兜底组；组内开关在前，再 int、float。
  */
 export function groupParams(
   params: readonly BundleParam[],
-  exclude: ReadonlySet<string> = PINNED_PARAMS
+  exclude: ReadonlySet<string> = new Set()
 ): ParamGroup[] {
-  const buckets = new Map<ParamGroupId, BundleParam[]>(
-    PARAM_GROUPS.map((group) => [group.id, []])
-  );
+  const visible = params.filter((param) => !exclude.has(param.name));
 
-  for (const param of params) {
-    if (exclude.has(param.name)) continue;
-    const group =
-      PARAM_GROUPS.find((item) => item.test(param.name)) ??
-      PARAM_GROUPS[PARAM_GROUPS.length - 1];
-    buckets.get(group.id)?.push(param);
+  const builtin = new Map<BuiltinGroup, BundleParam[]>();
+  const rest: BundleParam[] = [];
+  for (const param of visible) {
+    const group = builtinGroupOf(param.name);
+    if (group) {
+      const list = builtin.get(group);
+      if (list) list.push(param);
+      else builtin.set(group, [param]);
+    } else {
+      rest.push(param);
+    }
   }
 
-  return PARAM_GROUPS.map((group) => ({
-    id: group.id,
-    labelKey: group.labelKey,
-    params: (buckets.get(group.id) ?? []).sort((a, b) => {
-      const rank = TYPE_RANK[a.type] - TYPE_RANK[b.type];
-      return rank !== 0 ? rank : a.name.localeCompare(b.name);
-    }),
-  })).filter((group) => group.params.length > 0);
+  // 词元只在「非内置参数」里统计：内置名不该把模型参数拽进协议组
+  const frequency = new Map<string, number>();
+  for (const param of rest) {
+    for (const token of new Set(tokenizeParamName(param.name))) {
+      frequency.set(token, (frequency.get(token) ?? 0) + 1);
+    }
+  }
+
+  const clusters = new Map<string, BundleParam[]>();
+  const fallback = new Map<string, BundleParam[]>();
+  for (const param of rest) {
+    const token = clusterOf(param.name, frequency);
+    if (token) {
+      const key = `token:${token}`;
+      const list = clusters.get(key);
+      if (list) list.push(param);
+      else clusters.set(key, [param]);
+      continue;
+    }
+    const typeGroup = TYPE_GROUPS.find((group) =>
+      (group.types as readonly string[]).includes(param.type)
+    );
+    const key = typeGroup?.id ?? 'type:switch';
+    const list = fallback.get(key);
+    if (list) list.push(param);
+    else fallback.set(key, [param]);
+  }
+
+  const groups: ParamGroup[] = [];
+  for (const group of BUILTIN_ORDER) {
+    const list = builtin.get(group);
+    if (!list?.length) continue;
+    groups.push({
+      id: `builtin:${group}`,
+      label: group.toUpperCase(),
+      labelKey: BUILTIN_LABEL[group],
+      params: [...list].sort(compareParams),
+    });
+  }
+
+  for (const [id, list] of [...clusters.entries()].sort(
+    (a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0])
+  )) {
+    groups.push({
+      id,
+      label: id.slice('token:'.length).toUpperCase(),
+      params: [...list].sort(compareParams),
+    });
+  }
+
+  for (const group of TYPE_GROUPS) {
+    const list = fallback.get(group.id);
+    if (!list?.length) continue;
+    groups.push({
+      id: group.id,
+      label: group.labelKey.split('.').pop() ?? group.id,
+      labelKey: group.labelKey,
+      params: [...list].sort(compareParams),
+    });
+  }
+
+  return groups;
 }
 
-/** 搜索：跨全部分组按名字子串过滤（包含被钉住的常用参数） */
+export interface FilteredParams {
+  groups: ParamGroup[];
+  /** 被常用区 / 手势盘占用的命中项，搜索时单独列出来 */
+  excluded: BundleParam[];
+}
+
+/** 搜索：跨全部分组按名字子串过滤，顺带给出被占用的命中项 */
 export function filterParams(
   groups: readonly ParamGroup[],
   all: readonly BundleParam[],
-  query: string
-): { groups: ParamGroup[]; pinned: BundleParam[] } {
+  query: string,
+  exclude: ReadonlySet<string> = new Set()
+): FilteredParams {
   const q = query.trim().toLowerCase();
-  if (!q) return { groups: [...groups], pinned: [] };
+  if (!q) return { groups: [...groups], excluded: [] };
 
   const match = (param: BundleParam) => param.name.toLowerCase().includes(q);
   return {
     groups: groups
-      .map((group) => ({
-        ...group,
-        params: group.params.filter(match),
-      }))
+      .map((group) => ({ ...group, params: group.params.filter(match) }))
       .filter((group) => group.params.length > 0),
-    pinned: all.filter(
-      (param) => PINNED_PARAMS.has(param.name) && match(param)
-    ),
+    excluded: all.filter((param) => exclude.has(param.name) && match(param)),
   };
+}
+
+/** 默认展开哪些组：手势组 + 前两个词元组，其余折叠 */
+export function defaultOpenGroups(groups: readonly ParamGroup[]): Set<string> {
+  const open = new Set<string>();
+  const gesture = groups.find((group) => group.id === 'builtin:gesture');
+  if (gesture) open.add(gesture.id);
+  for (const group of groups) {
+    if (open.size >= 3) break;
+    if (group.id.startsWith('token:')) open.add(group.id);
+  }
+  return open;
 }

@@ -21,6 +21,10 @@ const config = [
       '**/plugins-src/',
       '**/.claude/',
       '**/.trae/',
+      // 本地临时脚本 / 调试产物，整目录 gitignore（不是仓库内容）
+      '**/.workbuddy/',
+      // 静态资产（含 vendored 的 wasm 解码器），不参与 lint
+      '**/public/',
     ],
   },
 

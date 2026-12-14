@@ -4,7 +4,11 @@
  */
 
 import type * as THREE from 'three';
-import { BUNDLE_VERSION, type AvatarBundle, type BundleCurve } from './types';
+import {
+  BUNDLE_VERSION,
+  type AvatarBundle,
+  type BundleCurve,
+} from './types';
 
 export class BundleError extends Error {
   constructor(message: string) {
@@ -13,6 +17,14 @@ export class BundleError extends Error {
   }
 }
 
+/**
+ * 运行时能读的最老契约版本。
+ * v7 只比 v6 多一个可选的 `constraints`，旧导出照常能跑——
+ * 打到手一份别人模型的老 bundle 时不该因为差一个版本号就整页打不开，
+ * 但 v5 及更早的曲线语义没对齐过，仍然拒绝。
+ */
+export const MIN_BUNDLE_VERSION = 6;
+
 function assertRecord(value: unknown, path: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new BundleError(`${path} 必须是对象`);
@@ -20,13 +32,18 @@ function assertRecord(value: unknown, path: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-/** 校验并收敛成运行时契约；版本不一致直接抛错，不做静默兼容 */
+/** 校验并收敛成运行时契约；超出支持窗口直接抛错，不做静默兼容 */
 export function parseBundle(raw: unknown): AvatarBundle {
   const root = assertRecord(raw, 'bundle');
   const version = root.version;
-  if (version !== BUNDLE_VERSION) {
+  if (
+    typeof version !== 'number' ||
+    !Number.isInteger(version) ||
+    version < MIN_BUNDLE_VERSION ||
+    version > BUNDLE_VERSION
+  ) {
     throw new BundleError(
-      `bundle 版本 ${String(version)} 与运行时 ${BUNDLE_VERSION} 不一致，请重新导出`
+      `bundle 版本 ${String(version)} 不在运行时支持范围 ${MIN_BUNDLE_VERSION}–${BUNDLE_VERSION}，请重新导出`
     );
   }
 
@@ -51,7 +68,10 @@ export function parseBundle(raw: unknown): AvatarBundle {
       throw new BundleError(`clips.${key}.curves 不是数组`);
   }
 
-  return raw as AvatarBundle;
+  const bundle = raw as AvatarBundle;
+  // 旧版本没有约束字段：补齐成空数组，运行时不必区分「没有」和「空」
+  bundle.constraints ??= [];
+  return bundle;
 }
 
 /** 节点路径索引：key 是相对根节点的完整路径，根节点是空串 */
