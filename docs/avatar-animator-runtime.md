@@ -1144,6 +1144,21 @@ M5 的常用区与分组是 koharu 私有名字：`QUICK_SWITCHES = [HAT_ENABLE,
   （scale 1.5/0.66）、重置高度回 `0.66m` / scale 1、重置模型仍在基础选项；
   760×560 时回退居中弹窗（`aria-modal=true`）；控制台 0 错误；koharu smoke 无回归。
 
+### M5.7 初始镜头自适应（按包围盒取景）
+
+- 原先相机固定 `[0,1.45,3.2]` / `target y 1.05`，小体型模型（kipfel 眼睛高 0.66 m）
+  在画面里又小又靠下。现在载入后量**可见 Mesh 的绑定姿势包围盒**（跳过被换装开关隐藏的网格），
+  按 `frameDistance`（`src/lib/avatar-lab/framing.ts`）同时满足竖向 84% / 横向 90% 占比算距离，
+  相机放在包围盒中心 + 原俯角方向（`VIEW_DIRECTION [0,0.125,1]`）。
+- 只在载入时定一次机位；`OrbitControls` 改用 `makeDefault` 拿实例，移除固定 `target` prop。
+  头像高度缩放只让 `target` 跟随模型中心（`center × modelScale`），不重新拉远相机——
+  否则拖高度滑杆时模型屏幕大小不变，看起来像没生效。
+- 验收（容器 + headless Chrome，1440×900）：kipfel 包围盒高 0.994 → 相机距离 2.06；
+  eku 1.373 → 2.85；koharu 1.351 → 2.81；三者画面占比都约 84%，水平居中；
+  拖高度到 1.50 m（scale 2.273）时相机位置不变、模型按比例放大；重置高度 / 重置模型正常；
+  拖拽旋转视角正常；轮盘 docked 回归通过；控制台 0 错误；单测 238 passed / 1 skipped
+  （新增 `framing.test.ts` 7 条）。
+
 ---
 
 - 验收：§1 五条全过 + 性能红线。
@@ -1222,6 +1237,7 @@ docker compose up -d --build next-frontend   # http://127.0.0.1:3000/experience/
 - [x] 调试面板默认收起，齿轮 / Alt+D 打开并持久化（`mahiro:avatar-lab:debug`）（M5.3）
 - [x] 假弹簧根骨（stiffness 0 且无重力，kipfel `Hair_Back`）按刚性锚点跟随父骨骼，AFK 不发散（M5.5）
 - [x] 轮盘贴画布右下角（入口按钮上方），无遮罩、不挡模型，窄屏回退居中弹窗（M5.6）
+- [x] 初始镜头按模型可见包围盒自适应距离（竖向 ~84%），大小模型取景一致（M5.7）
 - [ ] 中端独显 60 fps，集显 ≥ 30 fps（当前 60 fps / 276 槽 / 39 层）
 
 ---

@@ -9,6 +9,11 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { Component, useEffect, useMemo, useRef } from 'react';
 import type { ReactNode } from 'react';
+import {
+  frameDistance,
+  measureVisibleBounds,
+  VIEW_DIRECTION,
+} from '@/lib/avatar-lab/framing';
 import { dropRigidSpringRoots } from '@/lib/avatar-lab/spring-rig';
 import { createAnimator, type Animator } from '@/lib/unity-animator/animator';
 import { applyActiveDefaults, createBinder } from '@/lib/unity-animator/binder';
@@ -108,6 +113,11 @@ function Scene({
   const gl = useLoader(GLTFLoader, url, extendLoader);
   const gl3 = useThree((state) => state.gl);
   const camera = useThree((state) => state.camera);
+  // OrbitControls 在 Canvas 里用 makeDefault 注册，这里拿到实例以便定初始机位时同步 target
+  const orbitControls = useThree((state) => state.controls) as unknown as {
+    target: THREE.Vector3;
+    update: () => void;
+  } | null;
   const scene = useMemo(() => (gl.scene as THREE.Group) ?? null, [gl]);
   const vrm = (gl.userData.vrm as VRM | undefined) ?? null;
 
@@ -132,6 +142,8 @@ function Scene({
   );
 
   const reportRef = useRef({ time: -1, frames: 0 });
+  /** 模型未缩放时的包围盒中心；初始机位只定一次，之后只跟着 modelScale 移动观察目标 */
+  const frameRef = useRef<{ center: THREE.Vector3 } | null>(null);
 
   useEffect(() => {
     return enableLilToon(gl3);
@@ -177,9 +189,11 @@ function Scene({
     dropRigidSpringRoots(vrm.springBoneManager);
   }, [vrm]);
 
-  // 量一次模型原始身高（米）：给「头像高度」滑杆做默认显示与缩放基准。
-  // VRChat 的 Avatar Height 是视点高度（眼睛所在高度），所以优先取眼睛骨骼的世界 y；
-  // 没有眼睛骨骼时退回包围盒。放在缩放 effect 之前，保证量的是未缩放的原始尺寸。
+  // 量一次模型原始身高（米）并给镜头定初始机位：
+  // - Avatar Height 用视点高度（眼睛骨骼世界 y），没有眼睛时退回包围盒；
+  // - 初始距离按可见包围盒自动算（frameDistance），小模型拉近、大模型推远，
+  //   让不同体型的模型在画布里占差不多的高度；只在载入后定一次，之后不自动动相机。
+  // 放在缩放 effect 之前，保证量的是未缩放的原始尺寸（scene.scale 在量完后再套）。
   useEffect(() => {
     if (!scene) return;
     scene.updateMatrixWorld(true);
@@ -196,19 +210,51 @@ function Scene({
       if (eyes.length > 0)
         height = eyes.reduce((sum, y) => sum + y, 0) / eyes.length;
     }
-    if (height == null) {
-      const box = new THREE.Box3().setFromObject(scene);
+    const box = measureVisibleBounds(scene);
+    if (height == null && !box.isEmpty()) {
       height = box.max.y - box.min.y;
     }
-    if (Number.isFinite(height) && height > 0.2 && height < 10)
+    if (height != null && Number.isFinite(height) && height > 0.2 && height < 10)
       onModelHeight?.(Math.round(height * 100) / 100);
-  }, [scene, vrm, onModelHeight]);
+
+    if (!orbitControls || frameRef.current || box.isEmpty()) return;
+    const scale = scene.scale.x || 1;
+    const worldSize = box.getSize(new THREE.Vector3());
+    const worldCenter = box.getCenter(new THREE.Vector3());
+    const size = worldSize.clone().divideScalar(scale);
+    const center = worldCenter.clone().divideScalar(scale);
+    if (!(size.y > 0.1) || !Number.isFinite(size.y)) return;
+    const perspective = camera as THREE.PerspectiveCamera;
+    const distance =
+      frameDistance({
+        // 旋转模型时横向可能露出进深方向，取水平两轴里更大的一边
+        width: Math.max(size.x, size.z),
+        height: size.y,
+        fovDeg: perspective.isPerspectiveCamera ? perspective.fov : 32,
+        aspect: perspective.isPerspectiveCamera ? perspective.aspect : 1,
+      }) * scale;
+    const direction = new THREE.Vector3(...VIEW_DIRECTION).normalize();
+    camera.position.copy(worldCenter).addScaledVector(direction, distance);
+    orbitControls.target.copy(worldCenter);
+    camera.lookAt(worldCenter);
+    orbitControls.update();
+    frameRef.current = { center };
+  }, [scene, vrm, orbitControls, camera, onModelHeight]);
 
   // 头像高度：整体缩放模型（脚底仍在原点）
   useEffect(() => {
     if (!scene) return;
     scene.scale.setScalar(modelScale);
   }, [scene, modelScale]);
+
+  // 高度缩放只让观察目标跟随模型中心（保持旋转支点在模型身上），不改变相机距离：
+  // 如果这里跟着重新取景，拖高度滑杆时模型屏幕尺寸不变，看起来像没生效
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!orbitControls || !frame) return;
+    orbitControls.target.copy(frame.center).multiplyScalar(modelScale);
+    orbitControls.update();
+  }, [orbitControls, modelScale]);
 
   // 首帧预热：材质 / 着色器程序在遮罩后面先编译好，避免第一帧长卡顿。
   // three 的 compile() 走 traverseVisible，所以不能把 scene 藏起来再编译。
@@ -387,10 +433,10 @@ export function LabCanvas({
           onReady={onReady}
         />
         <OrbitControls
-          target={[0, 1.05 * modelScale, 0]}
+          makeDefault
           enableDamping
-          minDistance={0.6}
-          maxDistance={9}
+          minDistance={0.25}
+          maxDistance={20}
         />
       </Canvas>
     </CanvasBoundary>
