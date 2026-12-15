@@ -48,8 +48,20 @@ export interface LayerHost {
   onPlayableWeight?(playable: string, weight: number, duration: number): void;
   /** 未实现的 setParams op（copy 缺 source / random）计数，不静默 */
   onUnsupported?(what: string): void;
-  /** writeDefaults：返回该 state 未动画、需要写回静止值的槽位（由 animator 缓存） */
-  resetSlots?(state: BundleState): number[];
+  /**
+   * writeDefaults：离开 `leaving` 进入 `entering` 时需要写回静止值的槽位。
+   * 取「leaving 的 motion 写过、entering 不写」的槽位（由 animator 用绑定表换算并缓存）。
+   */
+  writeBackSlots?(leaving: BundleState, entering: BundleState): number[];
+  /** 该 state 的 motion 会写到的槽位（修正「淡出收尾时被同帧新状态接走」的过滤用） */
+  animatedSlots?(state: BundleState): number[];
+}
+
+export interface ResetRequest {
+  /** 该 state 没有动画、需要写回静止值的槽位 */
+  slots: number[];
+  /** 这份静止值的权重（已乘层权重与 crossfade 进度） */
+  weight: number;
 }
 
 export interface LayerSnapshot {
@@ -74,8 +86,8 @@ export interface LayerRuntime {
    * Action 播放层的门控只该在「卡死」时收权，否则退出动画会被整层掐掉。
    */
   canProgress(host: LayerHost): boolean;
-  /** writeDefaults 在进入状态时产生的「写回初始值」请求，取一次即清空 */
-  takeResets(): number[] | null;
+  /** 本帧的 writeDefaults「写回静止值」请求（按帧给出，只在离开状态/过渡期间产生） */
+  takeResets(): ResetRequest[] | null;
   reset(): void;
 }
 
@@ -84,6 +96,8 @@ interface Fade {
   fromTime: number;
   elapsed: number;
   duration: number;
+  /** writeDefaults：淡出状态动过、新状态不动的槽位（按进度 p 写回静止值） */
+  resetSlots: number[] | null;
 }
 
 const EPS = 1e-4;
@@ -207,7 +221,10 @@ export function createLayerRuntime(layer: BundleLayer): LayerRuntime {
   let currentMachine = layer.states[currentId]?.machine ?? rootMachine;
   let stateTime = 0;
   let fade: Fade | null = null;
-  let resets: number[] | null = null;
+  let frameResets: ResetRequest[] = [];
+  /** 本帧发起的一次性写回（瞬时转移、淡出收尾） */
+  let frameOneShots: number[][] = [];
+  let initializing = false;
   let started = false;
   let snapshot: LayerSnapshot = {
     state: currentId,
@@ -289,18 +306,33 @@ export function createLayerRuntime(layer: BundleLayer): LayerRuntime {
     if (transition) consumeConditions(transition, host);
     runBehaviours(target, host);
 
-    // writeDefaults：进入该 state 时，把它「没有动画」的槽位写回静止值
-    if (target.writeDefaults && host.resetSlots) {
-      const slots = host.resetSlots(target);
-      if (slots.length > 0) resets = slots;
+    // writeDefaults：离开一个写动画的状态时，把它动过、而新状态不动的槽位写回静止值。
+    // 只在「离开」这一刻（过渡期间按进度混合，或瞬时写一次）发生，不做持续写回：
+    // eku 的 FX 里 Left Hand / Right Hand / Head_Contact_Facial / AFK 都有 0 曲线的空 state，
+    // 它们和 Facial 层共用同一批脸部 morph；持续写回会让这些层每帧把脸擦成默认值。
+    let resetSlots: number[] | null = null;
+    const leaving = layer.states[fromId];
+    if (
+      !initializing &&
+      leaving &&
+      fromId !== toId &&
+      target.writeDefaults &&
+      host.writeBackSlots
+    ) {
+      const slots = host.writeBackSlots(leaving, target);
+      if (slots.length > 0) resetSlots = slots;
     }
 
     currentId = toId;
     currentMachine = target.machine ?? currentMachine;
     stateTime = 0;
 
-    if (duration > EPS) fade = { fromId, fromTime, elapsed: 0, duration };
-    else fade = null;
+    if (duration > EPS) {
+      fade = { fromId, fromTime, elapsed: 0, duration, resetSlots };
+    } else {
+      fade = null;
+      if (resetSlots) frameOneShots.push(resetSlots);
+    }
     return true;
   }
 
@@ -443,6 +475,28 @@ export function createLayerRuntime(layer: BundleLayer): LayerRuntime {
     return null;
   }
 
+  /** 把一次性写回槽位过滤掉当前状态会写的槽位，再按权重记成本帧请求 */
+  function pushOneShots(weight: number, active: BundleState, host: LayerHost) {
+    if (frameOneShots.length === 0) return;
+    if (weight <= EPS) {
+      frameOneShots = [];
+      return;
+    }
+    let animated: Set<number> | null = null;
+    if (host.animatedSlots) {
+      animated = new Set(host.animatedSlots(active));
+    }
+    for (const slots of frameOneShots) {
+      if (!animated) {
+        frameResets.push({ slots, weight });
+        continue;
+      }
+      const filtered = slots.filter((index) => !animated!.has(index));
+      if (filtered.length > 0) frameResets.push({ slots: filtered, weight });
+    }
+    frameOneShots = [];
+  }
+
   function pushState(
     out: Contribution[],
     state: BundleState,
@@ -498,12 +552,16 @@ export function createLayerRuntime(layer: BundleLayer): LayerRuntime {
     host: LayerHost,
     layerWeight: number
   ): Contribution[] {
+    frameResets = [];
+    frameOneShots = [];
     if (!started) {
       started = true;
       // 首次 tick 才算「进入 layer」：走根机器的入口转移，并执行初始 state 的行为
       if (rootMachine && machines[rootMachine]) {
+        initializing = true;
         if (!enterMachine(rootMachine, 0, host))
           runBehaviours(currentState() ?? ({} as BundleState), host);
+        initializing = false;
       } else if (currentState()) {
         runBehaviours(currentState()!, host);
       }
@@ -522,7 +580,12 @@ export function createLayerRuntime(layer: BundleLayer): LayerRuntime {
     if (fade && fade.elapsed < fade.duration) {
       // 过渡进行中：不判定新转移
     } else {
-      fade = null;
+      if (fade) {
+        // 淡出收尾：把淡出状态动过的槽位按满权重写回一次静止值（否则停在最后一帧的残留值上）
+        if (fade.resetSlots && fade.resetSlots.length > 0)
+          frameOneShots.push(fade.resetSlots);
+        fade = null;
+      }
       const move = pickMove(state, stateTime, host);
       if (move === 'exit') exitMachine(host);
       else if (move) takeTransition(move, host);
@@ -538,7 +601,14 @@ export function createLayerRuntime(layer: BundleLayer): LayerRuntime {
       const from = layer.states[fade.fromId];
       if (from)
         pushState(out, from, fade.fromTime, layerWeight * (1 - progress), host);
+      // 过渡中：淡出状态的动画 (1-p) 与静止值 p 相加，权重和恒为 1 → 线性滑回默认值
+      if (fade.resetSlots && fade.resetSlots.length > 0)
+        frameResets.push({
+          slots: fade.resetSlots,
+          weight: layerWeight * progress,
+        });
       pushState(out, active, stateTime, layerWeight * progress, host);
+      pushOneShots(layerWeight, active, host);
       snapshot = {
         state: currentId,
         stateName: active.name,
@@ -552,6 +622,7 @@ export function createLayerRuntime(layer: BundleLayer): LayerRuntime {
       };
     } else {
       pushState(out, active, stateTime, layerWeight, host);
+      pushOneShots(layerWeight, active, host);
       snapshot = {
         state: currentId,
         stateName: active.name,
@@ -586,16 +657,16 @@ export function createLayerRuntime(layer: BundleLayer): LayerRuntime {
       return false;
     },
     takeResets() {
-      const pending = resets;
-      resets = null;
-      return pending;
+      return frameResets.length > 0 ? frameResets : null;
     },
     reset() {
       currentId = layer.entry;
       currentMachine = layer.states[currentId]?.machine ?? rootMachine;
       stateTime = 0;
       fade = null;
-      resets = null;
+      frameResets = [];
+      frameOneShots = [];
+      initializing = false;
       started = false;
       snapshot = {
         state: currentId,

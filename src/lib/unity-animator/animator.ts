@@ -175,8 +175,6 @@ interface Entry {
   weightGoal: number;
   weightRate: number;
   host: LayerHost;
-  /** 本层所有 clip 会写到的槽位（writeDefaults 用） */
-  slots?: number[];
 }
 
 const EPS = 1e-6;
@@ -205,6 +203,8 @@ export function createAnimator(
   );
   const table = binder.table;
   const scratch = [0, 0, 0, 0];
+  // writeDefaults 写回静止值时复用，避免每帧分配
+  const restScratch = [0, 0, 0, 0];
   const ignoredCounts: Record<string, number> = {};
   const gateParams = (options.actionGateParams ?? []).filter(Boolean);
   // 口型同步只在模型声明了 Viseme 参数时生效（VRChat 客户端注入的那个）
@@ -267,7 +267,6 @@ export function createAnimator(
     ? null
     : buildFxHumanoidFilter(table, humanoidPaths);
 
-  const resetCache = new Map<BundleState, number[]>();
   let soloName: string | null = null;
   let soloPlayable: string | null = null;
   let stats: ApplyStats = emptyStats();
@@ -297,29 +296,32 @@ export function createAnimator(
     return slots;
   }
 
-  function layerSlots(entry: Entry): number[] {
-    if (entry.slots) return entry.slots;
-    const all = new Set<number>();
-    for (const state of Object.values(entry.layer.states)) {
-      for (const slot of slotsOfMotion(state.motion)) all.add(slot);
-    }
-    entry.slots = [...all];
-    return entry.slots;
+  /** 某个 state 的 motion 会写到的槽位（按 state 缓存；writeDefaults 写回范围用） */
+  const stateSlotCache = new WeakMap<BundleState, number[]>();
+  function animatedSlotsFor(state: BundleState): number[] {
+    const cached = stateSlotCache.get(state);
+    if (cached) return cached;
+    const slots = [...slotsOfMotion(state.motion)];
+    stateSlotCache.set(state, slots);
+    return slots;
   }
 
   /**
-   * writeDefaults：该 state 没动画、但本层其它 state 会动的槽位，进入时写回静止值。
-   * 只取「本层自己动过的槽位」而不是整张表——整表会把无关骨骼按静止值覆盖下层，
-   * 那是 Unity「WD 会遮住下层」的副作用，不是我们想要的层内语义。
+   * writeDefaults：离开 `leaving` 进入 `entering` 时要写回静止值的槽位 =
+   * leaving 动过、entering 不动的槽位。
+   *
+   * 不能取「整个层的槽位并集」：eku 的 FX 里 Left Hand / Right Hand / Head_Contact_Facial /
+   * AFK 都和 Facial 共用同一批脸部 morph 槽位，这些层的空 state 如果按层并集写回，
+   * 会把表情层每帧擦掉（切表情/手势脸完全不动）。
    */
-  function resetSlotsFor(state: BundleState, entry: Entry): number[] {
-    const cached = resetCache.get(state);
-    if (cached) return cached;
-
-    const animated = slotsOfMotion(state.motion);
-    const slots = layerSlots(entry).filter((index) => !animated.has(index));
-    resetCache.set(state, slots);
-    return slots;
+  function writeBackSlotsFor(
+    leaving: BundleState,
+    entering: BundleState
+  ): number[] {
+    const leavingSlots = animatedSlotsFor(leaving);
+    if (leavingSlots.length === 0) return [];
+    const enteringSlots = new Set(animatedSlotsFor(entering));
+    return leavingSlots.filter((index) => !enteringSlots.has(index));
   }
 
   /**
@@ -447,9 +449,13 @@ export function createAnimator(
     },
   };
 
-  /** writeDefaults 的槽位集合依赖「哪一层」，所以每层拿一份薄壳 */
-  function hostFor(entry: Entry): LayerHost {
-    return { ...host, resetSlots: (state) => resetSlotsFor(state, entry) };
+  /** writeDefaults 的槽位换算依赖绑定表，每层拿一份薄壳 */
+  function hostFor(_entry: Entry): LayerHost {
+    return {
+      ...host,
+      writeBackSlots: writeBackSlotsFor,
+      animatedSlots: animatedSlotsFor,
+    };
   }
 
   const sourceById = new Map(active.map((item) => [item.id, item]));
@@ -556,6 +562,22 @@ export function createAnimator(
         }
       }
 
+      // writeDefaults「离开状态写回」的静止值按一个贡献加进累加器，和动画曲线一起按权重混合：
+      // crossfade 期间 from 的动画 (1-p) 与静止值 (p) 线性交接；瞬时转移/淡出收尾按满权重
+      // 写一次。只在离开时产生请求（稳态不写），详见 state-machine.ts 的 enterState 与 docs §6.5。
+      const resets = entry.runtime.takeResets();
+      if (resets && weight > 0) {
+        for (const request of resets) {
+          if (request.weight <= 0) continue;
+          for (const index of request.slots) {
+            if (entry.filter && !entry.filter[index]) continue;
+            if (!binder.base(index, restScratch)) continue;
+            const arity = Math.max(1, Math.min(4, table.refs[index].arity));
+            accumulator.add(index, restScratch, arity, request.weight);
+          }
+        }
+      }
+
       accumulator.flush((index, values, layerWeight) => {
         if (additive)
           compositor.blendAdditive(
@@ -567,14 +589,6 @@ export function createAnimator(
         else compositor.blend(index, values, layerWeight);
       });
       accumulator.reset();
-
-      const resets = entry.runtime.takeResets();
-      if (resets && weight > 0) {
-        for (const index of resets) {
-          if (entry.filter && !entry.filter[index]) continue;
-          compositor.blendRest(index, weight);
-        }
-      }
     }
 
     composited = compositor.count();

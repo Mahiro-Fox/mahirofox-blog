@@ -247,6 +247,148 @@ describe('多层顺序合成', () => {
     expect(morphOf(body)).toBeCloseTo(0.8, 4);
   });
 
+  it('writeDefaults 零动画状态 crossfade：回到默认表情并保持（eku Facial 回归）', () => {
+    const face = layer(
+      'Face',
+      'Empty',
+      [
+        state('Empty', {
+          motion: { kind: 'clip', clip: 'empty' },
+          writeDefaults: true,
+        }),
+        state('Mood', {
+          motion: { kind: 'clip', clip: 'bright' },
+          writeDefaults: true,
+        }),
+      ],
+      {
+        index: 0,
+        weight: 1,
+        machines: {
+          Face: {
+            name: 'Face',
+            default: 'Face/Empty',
+            entries: [],
+            exits: [],
+            anyState: [
+              {
+                to: 'Face/Empty',
+                duration: 0.1,
+                hasExitTime: false,
+                exitTime: 0.75,
+                conditions: [{ param: 'FC', mode: 'equals', threshold: 0 }],
+              },
+              {
+                to: 'Face/Mood',
+                duration: 0.1,
+                hasExitTime: false,
+                exitTime: 0.75,
+                conditions: [{ param: 'FC', mode: 'equals', threshold: 1 }],
+              },
+            ],
+          },
+        },
+      }
+    );
+
+    const { animator, body } = setup(
+      [face],
+      [{ name: 'FC', type: 'int', default: 0 }]
+    );
+    animator.update(0.016);
+    expect(morphOf(body)).toBeCloseTo(0, 4);
+
+    animator.setParam('FC', 1);
+    for (let i = 0; i < 10; i++) animator.update(0.016);
+    expect(morphOf(body)).toBeCloseTo(0.8, 4);
+
+    // 关闭表情：Empty 是 0 曲线状态，crossfade 期间应从 0.8 线性回到 0，
+    // 淡出结束后还要持续写回静止值，不能停在最后一帧的残留表情上
+    animator.setParam('FC', 0);
+    animator.update(0.04);
+    expect(morphOf(body)).toBeCloseTo(0.8, 3);
+    animator.update(0.04); // crossfade 40%
+    expect(morphOf(body)).toBeCloseTo(0.48, 3);
+    animator.update(0.04); // crossfade 80%
+    expect(morphOf(body)).toBeCloseTo(0.16, 3);
+    animator.update(0.04); // 淡出结束，Empty 持续写回静止值
+    expect(morphOf(body)).toBeCloseTo(0, 4);
+    animator.update(0.04);
+    expect(morphOf(body)).toBeCloseTo(0, 4);
+  });
+
+  it('writeDefaults 空状态不持续擦除其它层动画（eku 手势/头部接触层回归）', () => {
+    const face = layer(
+      'Face',
+      'On',
+      [state('On', { motion: { kind: 'clip', clip: 'bright' } })],
+      { index: 0, weight: 1 }
+    );
+    const contact = layer(
+      'Contact',
+      'Empty',
+      [
+        state('Empty', {
+          motion: { kind: 'clip', clip: 'empty' },
+          writeDefaults: true,
+        }),
+        state('Hit', {
+          motion: { kind: 'clip', clip: 'dim' },
+          writeDefaults: true,
+        }),
+      ],
+      {
+        index: 1,
+        weight: 1,
+        machines: {
+          Contact: {
+            name: 'Contact',
+            default: 'Contact/Empty',
+            entries: [],
+            exits: [],
+            anyState: [
+              {
+                to: 'Contact/Empty',
+                duration: 0.1,
+                hasExitTime: false,
+                exitTime: 0,
+                conditions: [{ param: 'HIT', mode: 'equals', threshold: 0 }],
+              },
+              {
+                to: 'Contact/Hit',
+                duration: 0.1,
+                hasExitTime: false,
+                exitTime: 0,
+                conditions: [{ param: 'HIT', mode: 'equals', threshold: 1 }],
+              },
+            ],
+          },
+        },
+      }
+    );
+
+    const { animator, body } = setup(
+      [face, contact],
+      [{ name: 'HIT', type: 'int', default: 0 }]
+    );
+    animator.update(0.016);
+    // Contact/Empty 是 0 曲线的 WD 状态且与 Face 共用 morph 槽位；
+    // 它只在离开 Hit 时写回一次，不能每帧把 Face 层正在播的表情清零
+    expect(morphOf(body)).toBeCloseTo(0.8, 4);
+    animator.update(0.016);
+    expect(morphOf(body)).toBeCloseTo(0.8, 4);
+
+    animator.setParam('HIT', 1);
+    for (let i = 0; i < 10; i++) animator.update(0.016);
+    expect(morphOf(body)).toBeCloseTo(0.2, 4);
+
+    animator.setParam('HIT', 0);
+    for (let i = 0; i < 10; i++) animator.update(0.016);
+    // 淡出收尾写回默认值一次；之后 Contact 不再写，Face 层下一帧重新露出来
+    animator.update(0.016);
+    expect(morphOf(body)).toBeCloseTo(0.8, 4);
+  });
+
   it('进入 writeDefaults 状态时，未动画的槽位写回静止值', () => {
     const wd = layer(
       'WD',

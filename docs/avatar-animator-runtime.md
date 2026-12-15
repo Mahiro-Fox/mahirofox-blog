@@ -538,10 +538,21 @@ useFrame((_, delta) => {
 
 ### 6.5 writeDefaults
 
-koharu 的 713 个 state 里 **0 个** `m_WriteDefaultValues: 1`，所以这条路径在本工程是空跑，实现只保证语义正确：
-进入该 state 时，把「本层其它 state 会动、但本 state 不动」的槽位按层权重写回静止值。
-只取「本层自己动过的槽位」而不是整张绑定表——整表会把无关骨骼按静止值覆盖下层，那是 Unity WD 遮住下层的副作用，
-不是层内语义。`tests/unity-animator/layer-stack.test.ts` 用合成 fixture 钉住了这条行为。
+koharu / kipfel 的 state 全为 WD OFF，这条路径只在 eku（117 个）/ kaguya（126 个）上生效。
+**WD 是「离开状态时写回」语义，不是「当前状态每帧持续写默认值」**：
+
+- 离开 state A（A 的 WD 为 ON）进入 state B 时，把「A 的 motion 写过、B 不写」的槽位写回静止值；
+  `duration > 0` 的过渡里，这份静止值按进度 p 作为贡献加进累加器（A 的动画按 1−p），权重量和恒为 1，
+  权重不足/超出都由 `accumulator` 统一归一；淡出收尾（`elapsed >= duration` 的那一帧）再按满权重写回一次，
+  避免停在最后一帧的残留值上（eku 的「关 Angry 2 卡在半路」）。
+- **不能换成「0 曲线 WD state 持续每帧写回整层槽位并集」**（M5.9 第一版踩过）：eku 的 FX 里
+  Left Hand / Right Hand / Facial / Head_Contact_Facial / AFK 共用同一批 345 条脸部 morph 曲线，
+  这些层的空 state（`c_Empty`，0 曲线、WD ON）在稳态持续写回会把 Facial 层画好的表情每帧擦成 0，
+  表现是「切表情/手势脸完全不动」。只在「离开」这一刻写回，稳态的 0 曲线 state 不产生任何贡献，
+  其它层（以及更早层的手势表情）就能照常露出来。
+- 首帧进入根机器（`initializing`）不触发写回：此时还没有离开任何已经播放过的 state。
+- `tests/unity-animator/layer-stack.test.ts` 用合成 fixture 钉住了：零动画状态 crossfade 回默认并保持、
+  跨层共享槽位时上层空 WD state 不清零下层表情、瞬时进入 WD 状态时写回未动画槽位。
 
 ### 6.6 绑定与坐标换算
 
