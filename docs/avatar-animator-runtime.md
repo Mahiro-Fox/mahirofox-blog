@@ -1075,15 +1075,39 @@ M5 的常用区与分组是 koharu 私有名字：`QUICK_SWITCHES = [HAT_ENABLE,
   `menuDefaults` 只把「菜单里声明、控制器里没有」的参数（如 `Skill` / `Takt`）补默认值写入，
   `controlWrites` / `radialWrites` / `axisWrites` 把点击翻译成参数写入，`isControlOn` / `radialFill`
   读动画器当前值做高亮。菜单不认模型私有的名字——一切名字来自 bundle，外部 bundle 也通用。
-- **环形轮盘**（`expression-wheel.tsx`）：8 扇区 SVG（VRChat 一页上限），SubMenu 进子页 + 面包屑、
+- **环形轮盘**（`expression-wheel.tsx`）：SubMenu 进子页 + 面包屑、
   Toggle/Button 写参数、RadialPuppet 在扇区内拖 0–1 写 `subParameters[0]`、TwoAxis/FourAxis 拖摇杆。
-  键盘：数字 1–8 选扇区、Esc 关整个轮盘（退回上一页走中心的「返回」）。
+  键盘：数字 1–N 选当前页选项、Esc 关整个轮盘。
 - **调试面板默认收起**：非调试模式不渲染右栏（画布占满），画布右下角留「功能轮盘」入口；
   齿轮 / `Alt+D` 打开，持久化到 `mahiro:avatar-lab:debug`，折叠时保留 `split` 宽度。
   `SplitPane` 的 `right` 改成可空。
-- 验收：eku 根页 8 扇区 → Animal Parts → Ears OFF（`Ear` 0↔1）→ 返回 → Body 拖 Breast（`BreastSize`）
+- 验收：eku 根页 → Animal Parts → Ears OFF（`Ear` 0↔1）→ 返回 → Body 拖 Breast（`BreastSize`）
   → Esc 关轮盘 → 齿轮开面板 → 刷新保持 → 收面板；koharu（v8 无 menu）不出轮盘入口，39 层无回归；
   控制台 0 错误。
+
+### M5.4 轮盘等分布局 + 基础选项（Quick Actions）
+
+按 VRChat 实机截图重做轮盘几何与交互：
+
+- **等分规则**：扇区数 = 选项数 + 1，**最顶上固定是「返回」**（扇区 0 居中 -90°），其余选项顺时针等分；
+  2 个选项 → 3 等分（120°）、4 个 → 5 等分（72°）、最多 8 个选项 + 返回 = 9 等分（40°）。
+  工具函数在 `menu.ts`：`wheelLayout(optionCount)` → `{ slots, step, shown, overflow }`，`wheelSlotAt(angle, step, slots)`。
+- **根页内置「基础选项」**：紧随返回之后（截图二位置），`Quick Actions` 页固定 4 项
+  （顺时针：重置模型 / 释放姿势 / 重置高度 / 头像高度），合计 5 等分。根页 7 个 + 基础选项 = 8 个选项 = 9 等分。
+  内置页 id 用 `__quick__`（不会与 bundle 页 id 冲突），文案全部走 locale。
+- **头像高度**：`Avatar Height` 是径向滑杆，拖动改模型整体缩放（`scene.scale`）。默认值按 **VRChat 的视点高度**
+  量取——优先取 VRM 眼睛骨骼（`leftEye` / `rightEye`）世界 y 的平均值（eku = **1.12m**，与截图一致），
+  没有眼睛骨骼时退回包围盒。范围 0.6–2.4m（`HEIGHT_MIN/MAX`），`heightToUnit/unitToHeight` 互转；
+  扇区上直接显示 `1.12m` 这样的数值。`OrbitControls` 的 target 随缩放同步，避免高个子被切头。
+- **重置模型**：参数回 bundle 默认值 + 高度回原始身高 + 重挂 Canvas（状态机回 entry、骨骼/表情/弹簧骨/缩放全清）。
+- **重置高度**：高度回原始身高（scale = 1）。
+- **释放姿势**：UI 占位（扇区半透明 + tooltip），点击提示「拖拽动骨暂未支持，后续开放」—— 动骨拖拽留到后续。
+- **鼠标跟随圆圈**：`pointermove` 时在 SVG 内画一个跟随指针的圆圈（r=11 环 + 中心点），
+  按角度算所在扇区并高亮（`fill-accent`），点击触发；换页清掉旧下标，等下一次 pointermove 重算。
+- 验收（容器 + headless Chrome，eku）：根页 9 等分（40°，Back 在顶、基础选项右上）；基础选项 5 等分（72°，
+  `1.12m`）；拖高度到 0.5 → `1.50m` / scale 1.3393；重置高度 → `1.12m` / scale 1；重置模型 → `Ear` 回 0、
+  scale 1、37 层重挂且轮盘仍停在基础选项页；Animal Parts / Takt 各 3 等分（120°）；顶部返回逐级退页、根页返回关闭；
+  Esc 关闭；控制台 0 错误。单测 229 passed / 1 skipped。
 
 ---
 
@@ -1155,8 +1179,11 @@ docker compose up -d --build next-frontend   # http://127.0.0.1:3000/experience/
 - [x] AFK 全流程：`AFK` 开 → Action 层 `AFK_Intro → AFK → AFK_Loop`，关 → `WaitForActionOrAFK` 回站姿；
       与 Unity 同刻采样对账，Hips/Chest ≤ 2°、Spine/Head 个别帧 ≤ 8.6°（间隔一帧），Hips 位移逐轴一致
 - [x] 未支持曲线计数与导出器统计一致（`missingNode/missingMorph/missingMaterial = 0`；`ignored` 已无 `setPlayableWeight`）
-- [x] 功能轮盘（v9 `menu`）：根页 8 扇区 → 子页 → Toggle/径向滑杆写参数 → Esc 关闭；
+- [x] 功能轮盘（v9 `menu`）：根页 → 子页 → Toggle/径向滑杆写参数 → Esc 关闭；
       无 menu 的 bundle（koharu）不显示轮盘入口（M5.3）
+- [x] 轮盘等分布局：返回固定顶部，选项数 + 1 等分（2→3 等分 / 5 项→9 等分），最多 9 等分；
+      根页内置「基础选项」，头像高度 / 重置模型 / 重置高度 / 释放姿势占位（M5.4）
+- [x] 鼠标圆圈跟随 + 扇区悬停高亮 + 点击触发（M5.4）
 - [x] 调试面板默认收起，齿轮 / Alt+D 打开并持久化（`mahiro:avatar-lab:debug`）（M5.3）
 - [ ] 中端独显 60 fps，集显 ≥ 30 fps（当前 60 fps / 276 槽 / 39 层）
 

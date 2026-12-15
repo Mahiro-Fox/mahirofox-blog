@@ -84,8 +84,10 @@ function Scene({
   controls,
   mode,
   humanoidUpdate,
+  modelScale,
   onStats,
   onAnimator,
+  onModelHeight,
   onReady,
 }: {
   bundle: AvatarBundle;
@@ -94,8 +96,12 @@ function Scene({
   controls: LabControls;
   mode: LabMode;
   humanoidUpdate: boolean;
+  /** 头像缩放（高度 / 原始身高）；1 = 原始大小 */
+  modelScale: number;
   onStats: (stats: LabStats) => void;
   onAnimator?: (animator: Animator | null) => void;
+  /** 模型原始身高（米），载入后量一次，给「头像高度」滑杆做默认值 */
+  onModelHeight?: (height: number) => void;
   onReady?: () => void;
 }) {
   const gl = useLoader(GLTFLoader, url, extendLoader);
@@ -162,6 +168,39 @@ function Scene({
     // 会把 binder 写进去的动画整个盖掉（表现为「applied 在涨、姿势不动」）。
     if (vrm?.humanoid) vrm.humanoid.autoUpdateHumanBones = humanoidUpdate;
   }, [vrm, humanoidUpdate]);
+
+  // 量一次模型原始身高（米）：给「头像高度」滑杆做默认显示与缩放基准。
+  // VRChat 的 Avatar Height 是视点高度（眼睛所在高度），所以优先取眼睛骨骼的世界 y；
+  // 没有眼睛骨骼时退回包围盒。放在缩放 effect 之前，保证量的是未缩放的原始尺寸。
+  useEffect(() => {
+    if (!scene) return;
+    scene.updateMatrixWorld(true);
+    let height: number | null = null;
+    if (vrm?.humanoid) {
+      const tmp = new THREE.Vector3();
+      const eyes: number[] = [];
+      for (const name of ['leftEye', 'rightEye'] as const) {
+        const node = vrm.humanoid.getRawBoneNode(name);
+        if (!node) continue;
+        node.getWorldPosition(tmp);
+        if (Number.isFinite(tmp.y)) eyes.push(tmp.y);
+      }
+      if (eyes.length > 0)
+        height = eyes.reduce((sum, y) => sum + y, 0) / eyes.length;
+    }
+    if (height == null) {
+      const box = new THREE.Box3().setFromObject(scene);
+      height = box.max.y - box.min.y;
+    }
+    if (Number.isFinite(height) && height > 0.2 && height < 10)
+      onModelHeight?.(Math.round(height * 100) / 100);
+  }, [scene, vrm, onModelHeight]);
+
+  // 头像高度：整体缩放模型（脚底仍在原点）
+  useEffect(() => {
+    if (!scene) return;
+    scene.scale.setScalar(modelScale);
+  }, [scene, modelScale]);
 
   // 首帧预热：材质 / 着色器程序在遮罩后面先编译好，避免第一帧长卡顿。
   // three 的 compile() 走 traverseVisible，所以不能把 scene 藏起来再编译。
@@ -283,8 +322,10 @@ export function LabCanvas({
   controls,
   mode,
   humanoidUpdate,
+  modelScale = 1,
   onStats,
   onAnimator,
+  onModelHeight,
   onReady,
   onLoadError,
 }: {
@@ -294,8 +335,12 @@ export function LabCanvas({
   controls: LabControls;
   mode: LabMode;
   humanoidUpdate: boolean;
+  /** 头像缩放（高度 / 原始身高）；1 = 原始大小 */
+  modelScale?: number;
   onStats: (stats: LabStats) => void;
   onAnimator?: (animator: Animator | null) => void;
+  /** 模型原始身高（米），载入后量一次 */
+  onModelHeight?: (height: number) => void;
   onReady?: () => void;
   onLoadError?: (message: string) => void;
 }) {
@@ -327,12 +372,14 @@ export function LabCanvas({
           controls={controls}
           mode={mode}
           humanoidUpdate={humanoidUpdate}
+          modelScale={modelScale}
           onStats={onStats}
           onAnimator={onAnimator}
+          onModelHeight={onModelHeight}
           onReady={onReady}
         />
         <OrbitControls
-          target={[0, 1.05, 0]}
+          target={[0, 1.05 * modelScale, 0]}
           enableDamping
           minDistance={0.6}
           maxDistance={9}

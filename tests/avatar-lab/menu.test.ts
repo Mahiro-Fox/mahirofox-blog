@@ -4,6 +4,9 @@ import { describe, expect, it } from 'vitest';
 import {
   axisWrites,
   controlWrites,
+  HEIGHT_MAX,
+  HEIGHT_MIN,
+  heightToUnit,
   indexMenu,
   isControlOn,
   menuDefaults,
@@ -12,6 +15,9 @@ import {
   radialFill,
   radialWrites,
   toggleTarget,
+  unitToHeight,
+  wheelLayout,
+  wheelSlotAt,
 } from '@/lib/avatar-lab/menu';
 import { parseBundle } from '@/lib/unity-animator/bundle';
 import type {
@@ -170,6 +176,46 @@ describe('功能轮盘：控件语义', () => {
     expect(isControlOn(Toggle({ param: 'Ear', value: 1 }), 1)).toBe(true);
     expect(isControlOn(Toggle({ param: 'Ear', value: 1 }), 0)).toBe(false);
     expect(isControlOn(Toggle({ param: 'Skill', value: 0 }), 0)).toBe(true);
+  });
+});
+
+describe('功能轮盘：等分与内置动作', () => {
+  it('扇区数 = 选项数 + 1（返回），最多 9 等分', () => {
+    expect(wheelLayout(0)).toMatchObject({ slots: 1, step: 360, overflow: 0 });
+    expect(wheelLayout(2)).toMatchObject({ slots: 3, step: 120, overflow: 0 });
+    expect(wheelLayout(4)).toMatchObject({ slots: 5, step: 72, overflow: 0 });
+    expect(wheelLayout(8)).toMatchObject({ slots: 9, step: 40, overflow: 0 });
+    expect(wheelLayout(10)).toMatchObject({
+      slots: 9,
+      step: 40,
+      shown: 8,
+      overflow: 2,
+    });
+  });
+
+  it('正上方固定为返回（扇区 0），其余顺时针均分', () => {
+    const step = 120;
+    expect(wheelSlotAt(-90, step, 3)).toBe(0);
+    expect(wheelSlotAt(-120, step, 3)).toBe(0);
+    expect(wheelSlotAt(-59, step, 3)).toBe(0);
+    expect(wheelSlotAt(-30, step, 3)).toBe(1);
+    expect(wheelSlotAt(0, step, 3)).toBe(1);
+    expect(wheelSlotAt(89, step, 3)).toBe(1);
+    expect(wheelSlotAt(90, step, 3)).toBe(2);
+    expect(wheelSlotAt(180, step, 3)).toBe(2);
+    expect(wheelSlotAt(210, step, 3)).toBe(0);
+  });
+
+  it('头像高度：0.6–2.4 米与 0–1 径向滑杆互转', () => {
+    expect(HEIGHT_MIN).toBe(0.6);
+    expect(HEIGHT_MAX).toBe(2.4);
+    expect(heightToUnit(HEIGHT_MIN)).toBe(0);
+    expect(heightToUnit(HEIGHT_MAX)).toBe(1);
+    expect(heightToUnit(0.1)).toBe(0);
+    expect(heightToUnit(9)).toBe(1);
+    expect(unitToHeight(0)).toBeCloseTo(0.6, 6);
+    expect(unitToHeight(1)).toBeCloseTo(2.4, 6);
+    expect(unitToHeight(heightToUnit(1.12))).toBeCloseTo(1.12, 6);
   });
 });
 

@@ -33,6 +33,69 @@ export interface ParamWrite {
   value: number;
 }
 
+/**
+ * VRChat 功能轮盘的分区规则：
+ * - 最顶上固定是「返回」；
+ * - 其余选项与返回**等分圆周**（2 个选项 → 3 等分，4 个选项 → 5 等分）；
+ * - 一页最多 8 个选项（连同返回共 9 等分），多出来的只能去参数面板。
+ */
+export const WHEEL_MAX_OPTIONS = 8;
+
+export interface WheelLayout {
+  /** 总扇区数（含返回），1–9 */
+  slots: number;
+  /** 每个扇区的角度（度） */
+  step: number;
+  /** 这一页实际显示的选项数 */
+  shown: number;
+  /** 超出 9 等分上限的选项数 */
+  overflow: number;
+}
+
+export function wheelLayout(optionCount: number): WheelLayout {
+  const total = Math.max(0, Math.floor(optionCount));
+  const shown = Math.min(total, WHEEL_MAX_OPTIONS);
+  const slots = shown + 1;
+  return { slots, step: 360 / slots, shown, overflow: total - shown };
+}
+
+/**
+ * 指针角度（度，0 = 右、-90 = 正上）落在哪个扇区。
+ * 扇区 0 是「返回」，居中于正上方；其余顺时针排布。
+ */
+export function wheelSlotAt(
+  angleDeg: number,
+  step: number,
+  slots: number
+): number | null {
+  if (!(step > 0) || slots <= 0) return null;
+  const relative = angleDeg + 90 + step / 2;
+  const norm = ((relative % 360) + 360) % 360;
+  const slot = Math.floor(norm / step);
+  if (slot < 0 || slot >= slots) return null;
+  return slot;
+}
+
+/** 头像高度（米）：VRChat 缩放范围的合理近似，默认值由模型实测身高决定 */
+export const HEIGHT_MIN = 0.6;
+export const HEIGHT_MAX = 2.4;
+
+export function clampHeight(height: number): number {
+  return Math.min(HEIGHT_MAX, Math.max(HEIGHT_MIN, height));
+}
+
+/** 高度（米）→ 径向滑杆 0–1 */
+export function heightToUnit(height: number): number {
+  const unit = (height - HEIGHT_MIN) / (HEIGHT_MAX - HEIGHT_MIN);
+  return Math.min(1, Math.max(0, Number.isFinite(unit) ? unit : 0));
+}
+
+/** 径向滑杆 0–1 → 高度（米） */
+export function unitToHeight(unit: number): number {
+  const clamped = Math.min(1, Math.max(0, Number.isFinite(unit) ? unit : 0));
+  return HEIGHT_MIN + clamped * (HEIGHT_MAX - HEIGHT_MIN);
+}
+
 export function indexMenu(bundle: AvatarBundle): MenuIndex | null {
   const menu = bundle.menu;
   if (!menu || menu.pages.length === 0) return null;

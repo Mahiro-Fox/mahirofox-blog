@@ -87,9 +87,23 @@ function persistDebug(on: boolean) {
   }
 }
 
-function defaultValue(type: ParamType, raw: number): number {  if (type === 'bool' || type === 'trigger') return raw ? 1 : 0;
+function defaultValue(type: ParamType, raw: number): number {
+  if (type === 'bool' || type === 'trigger') return raw ? 1 : 0;
   if (type === 'int') return Math.round(raw);
   return raw;
+}
+
+/** 纯默认值：bundle 默认值 + 运行时注入 + 菜单独有参数（「重置模型」用，不读快照） */
+function defaultValues(bundle: AvatarBundle): Record<string, number> {
+  const values: Record<string, number> = {};
+  for (const param of bundle.params) {
+    values[param.name] = defaultValue(param.type, param.default);
+  }
+  for (const [name, value] of Object.entries(VRC_RUNTIME_DEFAULTS)) {
+    if (name in values) values[name] = value;
+  }
+  Object.assign(values, menuDefaults(indexMenu(bundle), bundle));
+  return values;
 }
 
 /** 初始参数：bundle 默认值 + 运行时注入 + 该 bundle 的参数快照 */
@@ -135,6 +149,10 @@ export function AvatarLab() {
   const [humanoidUpdate, setHumanoidUpdate] = useState(false);
   const [mode, setMode] = useState<LabMode>('stack');
   const [values, setValues] = useState<Record<string, number>>({});
+  /** 模型原始身高（米），载入后量一次；「头像高度」滑杆的基准与默认值 */
+  const [baseHeight, setBaseHeight] = useState<number | null>(null);
+  /** 当前头像高度（米）；null = 还没量出来 */
+  const [height, setHeight] = useState<number | null>(null);
   const [solo, setSolo] = useState<{ name: string; playable: string } | null>(
     null
   );
@@ -225,6 +243,8 @@ export function AvatarLab() {
       setWeights(null);
       setSolo(null);
       setReady(false);
+      setBaseHeight(null);
+      setHeight(null);
       setCanvasKey((key) => key + 1);
       setClipKey(
         Object.keys(next.clips).find(
@@ -450,6 +470,41 @@ export function AvatarLab() {
     []
   );
 
+  /** 画布量到模型原始身高：默认高度 = 原始身高 */
+  const handleModelHeight = useCallback((next: number) => {
+    setBaseHeight(next);
+    setHeight(next);
+  }, []);
+
+  const handleHeightChange = useCallback((next: number) => {
+    setHeight(next);
+  }, []);
+
+  const resetHeight = useCallback(() => {
+    setHeight(baseHeight);
+  }, [baseHeight]);
+
+  /**
+   * 重置模型：参数回默认值 + 高度回原始身高 + 重挂画布。
+   * 重挂 Canvas 是最彻底的「初始状态」——状态机回到 entry、骨骼 / 表情 / 弹簧骨全部重来，
+   * 不会留下上一个表情写过的 morph 或拖过的姿势。
+   */
+  const resetAvatar = useCallback(() => {
+    if (!bundle) return;
+    const defaults = defaultValues(bundle);
+    valuesRef.current = defaults;
+    setValues(defaults);
+    setSolo(null);
+    setWeights(null);
+    setHeight(baseHeight);
+    setReady(false);
+    setCanvasKey((key) => key + 1);
+    animatorRef.current = null;
+  }, [baseHeight, bundle]);
+
+  const modelScale =
+    baseHeight && height && baseHeight > 0 ? height / baseHeight : 1;
+
   /** 固定 / 移出常用区；第一次操作时以推断结果为底，之后完全按用户 */
   const togglePin = useCallback(
     (name: string, next: boolean) => {
@@ -642,8 +697,10 @@ export function AvatarLab() {
                   controls={controls.current}
                   mode={mode}
                   humanoidUpdate={humanoidUpdate}
+                  modelScale={modelScale}
                   onStats={handleStats}
                   onAnimator={handleAnimator}
+                  onModelHeight={handleModelHeight}
                   onReady={handleReady}
                   onLoadError={handleLoadError}
                 />
@@ -1055,7 +1112,12 @@ export function AvatarLab() {
           bundle={bundle}
           index={menu}
           values={active}
+          height={height}
+          baseHeight={baseHeight}
           onWrite={writeMenuParams}
+          onHeightChange={handleHeightChange}
+          onResetAvatar={resetAvatar}
+          onResetHeight={resetHeight}
           onClose={() => setWheelOpen(false)}
         />
       )}

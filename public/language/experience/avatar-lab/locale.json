@@ -110,7 +110,13 @@
     "avatar-lab.wheel.close": "关闭",
     "avatar-lab.wheel.overflow": "还有 {{count}} 项在参数面板里",
     "avatar-lab.debug.show": "显示调试面板",
-    "avatar-lab.debug.hide": "隐藏调试面板"
+    "avatar-lab.debug.hide": "隐藏调试面板",
+    "avatar-lab.wheel.quickActions": "基础选项",
+    "avatar-lab.wheel.avatarHeight": "头像高度",
+    "avatar-lab.wheel.resetAvatar": "重置模型",
+    "avatar-lab.wheel.resetHeight": "重置高度",
+    "avatar-lab.wheel.releasePoses": "释放姿势",
+    "avatar-lab.wheel.releasePosesHint": "拖拽动骨暂未支持，后续开放"
   },
   "en": {
     "avatar-lab.title": "Animator Runtime Lab",
@@ -223,6 +229,12 @@
     "avatar-lab.wheel.close": "Close",
     "avatar-lab.wheel.overflow": "{{count}} more in the param panel",
     "avatar-lab.debug.show": "Show debug panel",
-    "avatar-lab.debug.hide": "Hide debug panel"
+    "avatar-lab.debug.hide": "Hide debug panel",
+    "avatar-lab.wheel.quickActions": "Quick Actions",
+    "avatar-lab.wheel.avatarHeight": "Avatar Height",
+    "avatar-lab.wheel.resetAvatar": "Reset Avatar",
+    "avatar-lab.wheel.resetHeight": "Reset Height",
+    "avatar-lab.wheel.releasePoses": "Release Poses",
+    "avatar-lab.wheel.releasePosesHint": "Dragged poses are not supported yet"
   }
 }
