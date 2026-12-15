@@ -1159,6 +1159,17 @@ M5 的常用区与分组是 koharu 私有名字：`QUICK_SWITCHES = [HAT_ENABLE,
   拖拽旋转视角正常；轮盘 docked 回归通过；控制台 0 错误；单测 238 passed / 1 skipped
   （新增 `framing.test.ts` 7 条）。
 
+### M5.8 旋转轴心 / 开发环境 R2 容错
+
+- **旋转轴心用身体中轴**：按包围盒中心做 OrbitControls target 时，长后发 / 尾巴 / 背包会把中心
+  拽到身后（kipfel z=-0.113、eku z=-0.100，hips 在 z≈0.01），左右拖动像绕一根看不见的轴公转。
+  `orbitPivot(bounds, axis)` 水平取 hips 世界 x/z（取不到退回根节点），竖向仍取包围盒中心；
+  实测 kipfel 旋转时相机到 hips 水平半径前后 2.048 / 2.044，模型原地自转。
+- **R2 开发环境容错**：`src/lib/cloudflare/r2.ts` 所有 R2 读写经 `runR2` 包装，`NODE_ENV=development`
+  下失败按操作告警一次并返回兜底值（列表空、读取空 Buffer、写入忽略），生产照常抛出；
+  实测把 R2 四项环境变量改成非法值启动 `pnpm dev`，各页面仍 200，只打一条告警；
+  新增 `tests/r2-dev-fallback.test.ts`。单测 242 passed / 1 skipped。
+
 ---
 
 - 验收：§1 五条全过 + 性能红线。

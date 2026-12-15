@@ -39,6 +39,22 @@ export function frameDistance({
   return Math.max(vertical, horizontal);
 }
 
+/**
+ * 旋转轴心（OrbitControls 的 target）：
+ * 水平方向取身体中轴（hips / 根节点）的 x/z，避免长后发、尾巴、背包把包围盒中心拽到身后，
+ * 导致左右旋转时模型像绕着一根看不见的轴公转；竖向取包围盒中心，保持画面上下居中。
+ */
+export function orbitPivot(
+  bounds: THREE.Box3,
+  axis: { x: number; z: number } | null | undefined
+): THREE.Vector3 {
+  const center = bounds.getCenter(new THREE.Vector3());
+  if (!axis || !Number.isFinite(axis.x) || !Number.isFinite(axis.z)) {
+    return center;
+  }
+  return new THREE.Vector3(axis.x, center.y, axis.z);
+}
+
 /** 节点自身及所有祖先都可见才算可见（被换装开关隐藏的部件不应撑大取景范围） */
 function isVisibleIn(object: THREE.Object3D, root: THREE.Object3D): boolean {
   let node: THREE.Object3D | null = object;

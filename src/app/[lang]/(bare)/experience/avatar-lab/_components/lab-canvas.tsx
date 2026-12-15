@@ -12,6 +12,7 @@ import type { ReactNode } from 'react';
 import {
   frameDistance,
   measureVisibleBounds,
+  orbitPivot,
   VIEW_DIRECTION,
 } from '@/lib/avatar-lab/framing';
 import { dropRigidSpringRoots } from '@/lib/avatar-lab/spring-rig';
@@ -220,10 +221,28 @@ function Scene({
     if (!orbitControls || frameRef.current || box.isEmpty()) return;
     const scale = scene.scale.x || 1;
     const worldSize = box.getSize(new THREE.Vector3());
-    const worldCenter = box.getCenter(new THREE.Vector3());
     const size = worldSize.clone().divideScalar(scale);
-    const center = worldCenter.clone().divideScalar(scale);
     if (!(size.y > 0.1) || !Number.isFinite(size.y)) return;
+    // 旋转轴心用身体中轴（hips 的 x/z），不用包围盒中心：
+    // 长后发 / 尾巴 / 背包会把包围盒中心拉到身后，左右旋转就变成绕一根看不见的轴公转
+    let axis: { x: number; z: number } | null = null;
+    if (vrm?.humanoid) {
+      const hips = vrm.humanoid.getRawBoneNode('hips');
+      if (hips) {
+        const point = hips.getWorldPosition(new THREE.Vector3());
+        if (Number.isFinite(point.x) && Number.isFinite(point.z)) {
+          axis = { x: point.x, z: point.z };
+        }
+      }
+    }
+    if (!axis) {
+      // 模型根节点（脚底中心）就是标准的转轴位置，hips 拿不到时用它兜底
+      const root = scene.getWorldPosition(new THREE.Vector3());
+      if (Number.isFinite(root.x) && Number.isFinite(root.z)) {
+        axis = { x: root.x, z: root.z };
+      }
+    }
+    const pivot = orbitPivot(box, axis);
     const perspective = camera as THREE.PerspectiveCamera;
     const distance =
       frameDistance({
@@ -234,11 +253,11 @@ function Scene({
         aspect: perspective.isPerspectiveCamera ? perspective.aspect : 1,
       }) * scale;
     const direction = new THREE.Vector3(...VIEW_DIRECTION).normalize();
-    camera.position.copy(worldCenter).addScaledVector(direction, distance);
-    orbitControls.target.copy(worldCenter);
-    camera.lookAt(worldCenter);
+    camera.position.copy(pivot).addScaledVector(direction, distance);
+    orbitControls.target.copy(pivot);
+    camera.lookAt(pivot);
     orbitControls.update();
-    frameRef.current = { center };
+    frameRef.current = { center: pivot.clone().divideScalar(scale) };
   }, [scene, vrm, orbitControls, camera, onModelHeight]);
 
   // 头像高度：整体缩放模型（脚底仍在原点）

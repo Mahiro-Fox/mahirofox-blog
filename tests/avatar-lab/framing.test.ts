@@ -5,6 +5,7 @@ import {
   FRAME_FILL_Y,
   frameDistance,
   measureVisibleBounds,
+  orbitPivot,
 } from '@/lib/avatar-lab/framing';
 
 const FOV = 32;
@@ -50,6 +51,31 @@ describe('frameDistance', () => {
     const wide = frameDistance({ width: 0.8, height: 1.5, fovDeg: FOV, aspect: 3 });
     const normal = frameDistance({ width: 0.8, height: 1.5, fovDeg: FOV, aspect: 1.2 });
     expect(wide).toBe(normal);
+  });
+});
+
+describe('orbitPivot', () => {
+  it('水平轴心取身体中轴（hips 的 x/z），竖向取包围盒中心', () => {
+    // 长后发把包围盒中心拉到 z=-0.11，身体中轴在 z=0
+    const box = new THREE.Box3(
+      new THREE.Vector3(-0.4, 0, -0.4),
+      new THREE.Vector3(0.4, 1, 0.16)
+    );
+    const pivot = orbitPivot(box, { x: 0.002, z: 0.011 });
+    expect(pivot.x).toBeCloseTo(0.002, 5);
+    expect(pivot.z).toBeCloseTo(0.011, 5);
+    expect(pivot.y).toBeCloseTo(0.5, 5);
+  });
+
+  it('拿不到身体中轴时退回包围盒中心', () => {
+    const box = new THREE.Box3(
+      new THREE.Vector3(-0.4, 0, -0.4),
+      new THREE.Vector3(0.4, 1, 0.2)
+    );
+    const pivot = orbitPivot(box, null);
+    expect(pivot.x).toBeCloseTo(0, 5);
+    expect(pivot.y).toBeCloseTo(0.5, 5);
+    expect(pivot.z).toBeCloseTo(-0.1, 5);
   });
 });
 
