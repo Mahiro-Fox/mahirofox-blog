@@ -1044,8 +1044,10 @@ M5 的常用区与分组是 koharu 私有名字：`QUICK_SWITCHES = [HAT_ENABLE,
 - **LipSync**（`lipsync`）：VRChat 的口型**不经过 Animator**，客户端直接写 `vrc.v_*` blendshape。
   v8 导出 `VRCAvatarDescriptor.lipSync` 与 `VisemeBlendShapes`（反射读，不依赖 SDK 编译期符号），
   运行时在「合成提交之后、约束之前」按 `Viseme` 序号写 influence（选中 1、其余 0，`sil` 兜底）。
-- **弹簧骨顺序**：`vrm.update()` 必须排在 `animator.update()` **之后**，一帧只跑一次；
-  之前一帧调两次，尾巴 / 头发 / 裙子被 spring bone 覆盖回静止位（`AnimalTail` 拉满也不动）。
+- **弹簧骨顺序**：`vrm.update()` 排在 `animator.update()` **之前**，一帧只跑一次：
+  `Tail` / `Tail001..` 这类骨头既在弹簧链里又被动画写（eku 的 `Animal Tail` 层），弹簧后跑会把动画姿势
+  整个算回静止位，表现成「状态机切到 Up 了、尾巴纹丝不动」；放前面就是「先物理、再动画覆盖」，
+  头发 / 裙摆这些没有动画的照样有物理。重复调 `vrm.update()` 会把物理推进两次，同样把尾巴/头发顶回静止位。
 - **`Finger` 是模型内容**：控制器里声明了、没有任何转移 / blend tree / Motion Time 读它，
   Unity 里同样不动。参数行加 `∅` 标记 + tooltip（`isUnusedParam` 只看「读」）：
   转移条件、blend tree 参数、Motion Time；被 `setParams` 写入的不算，协议参数永不标 ∅。
@@ -1108,6 +1110,24 @@ M5 的常用区与分组是 koharu 私有名字：`QUICK_SWITCHES = [HAT_ENABLE,
   `1.12m`）；拖高度到 0.5 → `1.50m` / scale 1.3393；重置高度 → `1.12m` / scale 1；重置模型 → `Ear` 回 0、
   scale 1、37 层重挂且轮盘仍停在基础选项页；Animal Parts / Takt 各 3 等分（120°）；顶部返回逐级退页、根页返回关闭；
   Esc 关闭；控制台 0 错误。单测 229 passed / 1 skipped。
+
+### M5.5 Kipfel 适配（bundle v9 菜单 + 假弹簧根骨）
+
+- **导出的 JSON 字段名是 `menu`，不是 `expressionsMenu`**：`expressionsMenu` 是 Unity 侧
+  `VRCAvatarDescriptor` 的字段名，导出器把它反射读出来后写进 bundle v9 的 `menu = { root, pages[], params[] }`
+  （见 §4 版本表 / M5.3）。Kipfel 导出文件里有 `menu`：5 页（`m0` 根页 `Kipfel_ExMenu` 3 项 + `Outfit` / `Pet` /
+  `Motion` / `Outfit` 子页）、24 个控件、14 个菜单参数；网页轮盘根页 5 等分（返回 / 基础选项 / Outfit / Pet / Motion），
+  Outfit 子页 4 等分，点 `Glasses` 写 `Outfit_Glasses = 1`。
+- **`Hair_Back` 在 AFK 时漂移**：kipfel VRM 的弹簧链 `PB_HairBack_Root/0` 根骨 `Hair_Back` 是
+  `stiffness = 0`、`gravityPower = 0`、`dragForce = 1`（VRC PhysBone 固定根骨的转换结果）。它没有任何回复力，
+  尾端永远留在初始化时的世界坐标；AFK 让骨架躺到地面后，它只能指向那个旧坐标，把 `Hair_Back.001` 下面
+  7 条后发链整片掀起来。
+  修复（`src/lib/avatar-lab/spring-rig.ts`，`lab-canvas.tsx` 挂载时调用）：`stiffness <= 0 且 gravityPower <= 0`
+  的关节判定为「刚性锚点」——`joint.reset()` 回绑定姿势局部旋转后从 `springBoneManager` 摘掉，
+  之后跟随父骨骼刚性运动；子链照常模拟。eku / koharu 没有这类关节，不受影响。
+- 验收（容器 + headless Chrome，Kipfel）：弹簧关节 98 → 97（`Hair_Back` 已摘）；AFK 0→16 s 全程
+  `Hair_Back` 相对绑定姿势 0°，后发自然铺在身前；`Outfit_Glasses` 1；koharu 39 层 / 414 槽 / 约束 35/35 / 0 错误。
+  单测 231 passed / 1 skipped（新增 `spring-rig.test.ts`）。
 
 ---
 
@@ -1185,6 +1205,7 @@ docker compose up -d --build next-frontend   # http://127.0.0.1:3000/experience/
       根页内置「基础选项」，头像高度 / 重置模型 / 重置高度 / 释放姿势占位（M5.4）
 - [x] 鼠标圆圈跟随 + 扇区悬停高亮 + 点击触发（M5.4）
 - [x] 调试面板默认收起，齿轮 / Alt+D 打开并持久化（`mahiro:avatar-lab:debug`）（M5.3）
+- [x] 假弹簧根骨（stiffness 0 且无重力，kipfel `Hair_Back`）按刚性锚点跟随父骨骼，AFK 不发散（M5.5）
 - [ ] 中端独显 60 fps，集显 ≥ 30 fps（当前 60 fps / 276 槽 / 39 层）
 
 ---

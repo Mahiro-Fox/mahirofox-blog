@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { Component, useEffect, useMemo, useRef } from 'react';
 import type { ReactNode } from 'react';
+import { dropRigidSpringRoots } from '@/lib/avatar-lab/spring-rig';
 import { createAnimator, type Animator } from '@/lib/unity-animator/animator';
 import { applyActiveDefaults, createBinder } from '@/lib/unity-animator/binder';
 import { createBindingTable } from '@/lib/unity-animator/bindings';
@@ -168,6 +169,13 @@ function Scene({
     // 会把 binder 写进去的动画整个盖掉（表现为「applied 在涨、姿势不动」）。
     if (vrm?.humanoid) vrm.humanoid.autoUpdateHumanBones = humanoidUpdate;
   }, [vrm, humanoidUpdate]);
+
+  useEffect(() => {
+    // 假弹簧根骨（stiffness 0 且无重力，如 kipfel 的 Hair_Back）：按刚性锚点跟随父骨骼，
+    // 不参与模拟；否则骨架整体躺下时尾端留在旧的世界坐标，后发整片被掀起来。
+    if (!vrm?.springBoneManager) return;
+    dropRigidSpringRoots(vrm.springBoneManager);
+  }, [vrm]);
 
   // 量一次模型原始身高（米）：给「头像高度」滑杆做默认显示与缩放基准。
   // VRChat 的 Avatar Height 是视点高度（眼睛所在高度），所以优先取眼睛骨骼的世界 y；
