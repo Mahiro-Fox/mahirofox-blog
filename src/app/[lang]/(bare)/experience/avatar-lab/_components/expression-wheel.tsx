@@ -13,6 +13,11 @@
  * 名字与层级来自 `bundle.menu`（作者画的），内置动作文案来自 locale；
  * 图标按约定不导出，用文字 + emoji。参数写入统一交给壳层的 `onWrite`，
  * 所以和右侧参数面板永远同一个真相。
+ *
+ * 外壳两种形态：
+ * - `docked`：贴在画布右下角、入口按钮正上方展开，无遮罩、扇区半透明，不挡模型；
+ *   点轮盘外 / Esc 关闭，适合够宽够高的画布；
+ * - `modal`：窄屏兜底，居中弹窗 + 遮罩（原行为）。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -106,6 +111,8 @@ export function ExpressionWheel({
   onResetAvatar,
   onResetHeight,
   onClose,
+  mode = 'modal',
+  size,
 }: {
   bundle: AvatarBundle;
   index: MenuIndex;
@@ -120,7 +127,12 @@ export function ExpressionWheel({
   onResetAvatar: () => void;
   onResetHeight: () => void;
   onClose: () => void;
+  /** 外壳形态：角落贴附（画布内绝对定位）或居中弹窗 */
+  mode?: 'modal' | 'docked';
+  /** docked 形态下的轮盘边长（px），由壳层按画布尺寸算好传进来 */
+  size?: number;
 }) {
+  const docked = mode === 'docked';
   const t = useT();
   const rootId = index.root?.id ?? index.menu.root;
   const [stack, setStack] = useState<string[]>([rootId]);
@@ -400,6 +412,12 @@ export function ExpressionWheel({
 
   const pageTitle = quickPage ? quickLabel : (page?.name ?? '');
 
+  // docked 形态渲染得更小（约 420px vs 660px）：字号按比例放大，标签相应截短，
+  // 否则字会缩到 ~10px、或者长标签压到相邻扇区上
+  const fontScale = docked ? 1.2 : 1;
+  const labelMax = docked ? 8 : 12;
+  const fs = (base: number) => base * fontScale;
+
   /** 每个扇区显示什么（glyph 可以是 emoji，也可以是 1.12m 这种数值） */
   const describe = (slot: WheelSlot) => {
     switch (slot.kind) {
@@ -447,35 +465,25 @@ export function ExpressionWheel({
     }
   };
 
-  return (
+  const content = (
     <div
-      className="bg-background/75 fixed inset-0 z-50 grid place-items-center backdrop-blur-sm"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('avatar-lab.wheel.title')}
+      className={`flex flex-col gap-1 ${docked ? 'items-end' : 'items-center'}`}
     >
-      <button
-        type="button"
-        aria-label={t('avatar-lab.wheel.close')}
-        onClick={onClose}
-        className="border-border bg-background/80 hover:bg-muted absolute top-4 right-4 rounded-md border px-2 py-1 text-[11px]"
-      >
-        ✕
-      </button>
-
-      <div className="flex flex-col items-center gap-1">
-        <div className="text-muted-foreground flex items-center gap-1 text-[11px]">
-          {crumbs.map((name, i) => (
-            <span key={`${name}-${i}`} className="flex items-center gap-1">
-              {i > 0 && <span className="opacity-50">/</span>}
-              <span className={i === crumbs.length - 1 ? 'text-foreground' : ''}>
-                {name}
-              </span>
+      <div className="text-muted-foreground flex items-center gap-1 text-[11px]">
+        {crumbs.map((name, i) => (
+          <span key={`${name}-${i}`} className="flex items-center gap-1">
+            {i > 0 && <span className="opacity-50">/</span>}
+            <span className={i === crumbs.length - 1 ? 'text-foreground' : ''}>
+              {name}
             </span>
-          ))}
-        </div>
+          </span>
+        ))}
+      </div>
 
-        <div className="relative w-[min(80vh,660px)]">
+      <div
+        className={docked ? 'relative' : 'relative w-[min(80vh,660px)]'}
+        style={docked ? { width: size } : undefined}
+      >
           <svg
             ref={svgRef}
             viewBox={`0 0 ${SIZE} ${SIZE}`}
@@ -523,9 +531,17 @@ export function ExpressionWheel({
                   {info.tooltip && <title>{info.tooltip}</title>}
                   <path
                     d={sectorPath(from, to)}
-                    className={`stroke-border ${active ? 'fill-accent' : 'fill-muted'} ${
-                      dragOnly ? 'cursor-crosshair' : 'cursor-pointer'
-                    } ${info.muted ? 'opacity-60' : ''}`}
+                    className={`stroke-border ${
+                      docked
+                        ? active
+                          ? 'fill-accent/90'
+                          : 'fill-background/80'
+                        : active
+                          ? 'fill-accent'
+                          : 'fill-muted'
+                    } ${dragOnly ? 'cursor-crosshair' : 'cursor-pointer'} ${
+                      info.muted ? 'opacity-60' : ''
+                    }`}
                     strokeWidth={1}
                     onPointerDown={(event) =>
                       handlePointerDown(slotIndex, slot, event)
@@ -552,7 +568,7 @@ export function ExpressionWheel({
                     y={ty - 8}
                     textAnchor="middle"
                     className="fill-current pointer-events-none"
-                    style={{ fontSize: info.glyphSize }}
+                    style={{ fontSize: fs(info.glyphSize) }}
                   >
                     {info.glyph}
                   </text>
@@ -561,9 +577,9 @@ export function ExpressionWheel({
                     y={ty + 18}
                     textAnchor="middle"
                     className={`pointer-events-none fill-current ${info.muted ? 'opacity-60' : ''}`}
-                    style={{ fontSize: 12 }}
+                    style={{ fontSize: fs(12) }}
                   >
-                    {clip(info.label)}
+                    {clip(info.label, labelMax)}
                   </text>
                 </g>
               );
@@ -573,7 +589,9 @@ export function ExpressionWheel({
               cx={CX}
               cy={CX}
               r={INNER - 8}
-              className="fill-background stroke-border pointer-events-none"
+              className={`${
+                docked ? 'fill-background/85' : 'fill-background'
+              } stroke-border pointer-events-none`}
               strokeWidth={1}
             />
             <text
@@ -581,16 +599,16 @@ export function ExpressionWheel({
               y={CX - 4}
               textAnchor="middle"
               className="fill-current pointer-events-none"
-              style={{ fontSize: 13 }}
+              style={{ fontSize: fs(13) }}
             >
-              {clip(pageTitle, 12)}
+              {clip(pageTitle, docked ? 10 : 12)}
             </text>
             <text
               x={CX}
               y={CX + 16}
               textAnchor="middle"
               className="fill-muted-foreground pointer-events-none"
-              style={{ fontSize: 10 }}
+              style={{ fontSize: docked ? 13.5 : 10 }}
             >
               {t('avatar-lab.wheel.hint')}
             </text>
@@ -611,16 +629,62 @@ export function ExpressionWheel({
         </div>
 
         {notice && (
-          <p className="text-amber-600 text-[11px]" role="status">
+          <p
+            className={`text-amber-600 text-[11px] ${docked ? 'bg-background/85 rounded-md px-2 py-0.5' : ''}`}
+            role="status"
+          >
             {notice}
           </p>
         )}
         {layout.overflow > 0 && (
-          <p className="text-muted-foreground text-[10px]">
+          <p
+            className={`text-muted-foreground text-[10px] ${docked ? 'bg-background/85 rounded-md px-2 py-0.5' : ''}`}
+          >
             {t('avatar-lab.wheel.overflow', { count: layout.overflow })}
           </p>
         )}
       </div>
+  );
+
+  if (docked) {
+    // 贴画布右下角、入口按钮正上方：透明点击层点外面即关，不挡画布也不旋转视角
+    return (
+      <div className="absolute inset-0 z-20">
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={t('avatar-lab.wheel.close')}
+          onClick={onClose}
+          className="absolute inset-0 cursor-default"
+        />
+        {/* right-14 / 按钮同样内缩：让开站点右下角悬浮的聊天按钮（fixed right-6 bottom-6 z-50） */}
+        <div
+          role="dialog"
+          aria-label={t('avatar-lab.wheel.title')}
+          className="absolute right-14 bottom-12 flex flex-col items-end gap-1"
+        >
+          {content}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="bg-background/75 fixed inset-0 z-50 grid place-items-center backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('avatar-lab.wheel.title')}
+    >
+      <button
+        type="button"
+        aria-label={t('avatar-lab.wheel.close')}
+        onClick={onClose}
+        className="border-border bg-background/80 hover:bg-muted absolute top-4 right-4 rounded-md border px-2 py-1 text-[11px]"
+      >
+        ✕
+      </button>
+      {content}
     </div>
   );
 }

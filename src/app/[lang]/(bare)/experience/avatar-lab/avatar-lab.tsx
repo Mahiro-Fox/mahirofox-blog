@@ -161,6 +161,9 @@ export function AvatarLab() {
   // 调试面板（参数表 / 状态检查器 / 帧统计）默认收起：不懂 Unity 的人看这些只有噪音
   const [debug, setDebug] = useState(false);
   const [wheelOpen, setWheelOpen] = useState(false);
+  // 画布容器尺寸：够宽够高时轮盘贴右下角按钮展开，窄屏回退居中弹窗
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const [canvasBox, setCanvasBox] = useState({ w: 0, h: 0 });
   // 未实现的行为 / 曲线计数，动画器挂上时读一次（静态）
   const [ignored, setIgnored] = useState<Record<string, number>>({});
   const [ready, setReady] = useState(false);
@@ -198,6 +201,23 @@ export function AvatarLab() {
   useEffect(() => {
     setMobile(isMobileDevice());
   }, []);
+
+  // 画布尺寸用 ResizeObserver 跟：分栏拖动 / 开关调试面板都会改变它
+  useEffect(() => {
+    if (mobile !== false) return;
+    const el = canvasRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      const w = Math.round(rect.width);
+      const h = Math.round(rect.height);
+      setCanvasBox((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [mobile]);
 
   // 调试面板默认收起，只认上次的选择（首屏不读，避免 hydration 不一致）
   useEffect(() => {
@@ -639,6 +659,12 @@ export function AvatarLab() {
     if (files.length > 0) void handleFiles(files);
   };
 
+  const wheelDocked = canvasBox.w >= 760 && canvasBox.h >= 420;
+  // 轮盘边长：留出 crumbs、入口按钮与一点空隙
+  const wheelSize = Math.round(
+    Math.max(300, Math.min(420, canvasBox.w - 24, canvasBox.h - 104))
+  );
+
   if (mobile === null) {
     return <div className="h-svh" aria-busy="true" />;
   }
@@ -673,7 +699,10 @@ export function AvatarLab() {
         minRightWidth={340}
         minLeftWidth={420}
         left={
-          <div className="border-border bg-muted/20 relative h-[60vh] overflow-hidden rounded-xl border xl:h-[calc(100dvh-5.5rem)]">
+          <div
+            ref={canvasRef}
+            className="border-border bg-muted/20 relative h-[60vh] overflow-hidden rounded-xl border xl:h-[calc(100dvh-5.5rem)]"
+          >
             {bundle ? (
               <WebGLGuard
                 fallback={
@@ -786,12 +815,29 @@ export function AvatarLab() {
             {menu && (
               <button
                 type="button"
-                onClick={() => setWheelOpen(true)}
-                className="border-border bg-background/85 hover:bg-muted absolute right-2 bottom-2 flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs shadow-sm backdrop-blur-[2px]"
+                onClick={() => setWheelOpen((open) => !open)}
+                className="border-border bg-background/85 hover:bg-muted absolute right-14 bottom-2 z-30 flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs shadow-sm backdrop-blur-[2px]"
               >
                 <span aria-hidden>◉</span>
                 {t('avatar-lab.wheel.open')}
               </button>
+            )}
+
+            {wheelOpen && menu && bundle && wheelDocked && (
+              <ExpressionWheel
+                mode="docked"
+                size={wheelSize}
+                bundle={bundle}
+                index={menu}
+                values={active}
+                height={height}
+                baseHeight={baseHeight}
+                onWrite={writeMenuParams}
+                onHeightChange={handleHeightChange}
+                onResetAvatar={resetAvatar}
+                onResetHeight={resetHeight}
+                onClose={() => setWheelOpen(false)}
+              />
             )}
 
             {debug && stats && (
@@ -1107,8 +1153,9 @@ export function AvatarLab() {
         }
       />
 
-      {wheelOpen && menu && bundle && (
+      {wheelOpen && menu && bundle && !wheelDocked && (
         <ExpressionWheel
+          mode="modal"
           bundle={bundle}
           index={menu}
           values={active}

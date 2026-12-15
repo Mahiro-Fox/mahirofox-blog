@@ -1129,6 +1129,21 @@ M5 的常用区与分组是 koharu 私有名字：`QUICK_SWITCHES = [HAT_ENABLE,
   `Hair_Back` 相对绑定姿势 0°，后发自然铺在身前；`Outfit_Glasses` 1；koharu 39 层 / 414 槽 / 约束 35/35 / 0 错误。
   单测 231 passed / 1 skipped（新增 `spring-rig.test.ts`）。
 
+### M5.6 轮盘贴角（docked）+ 窄屏回退
+
+- 轮盘默认不再全屏遮罩：挂在画布容器内、入口按钮正上方展开（`right-14 bottom-12`，
+  `ResizeObserver` 量画布，边长 `min(420, w-24, h-104)`）；扇区改半透明（`fill-background/80`，
+  悬停 `fill-accent/90`），中心孔 `/85`；字号放大 1.2 倍、标签截 8 字、页名截 10 字；
+  点轮盘外 / 再点入口按钮切换 / Esc 关闭，不吞画布拖动。
+- 画布宽 < 760 或高 < 420 时回退原来的居中弹窗（`aria-modal` + 遮罩）。
+- 入口按钮与轮盘右边界内缩 56px（`right-14`）：站点右下角有 `fixed right-6 bottom-6 z-50`
+  的聊天/反馈悬浮按钮，贴角会压住轮盘右下扇区与入口按钮。
+- 验收（容器 + headless Chrome，kipfel 1440×900）：画布 1400×717，轮盘 420px，
+  右下角与按钮上沿间距 10px、右距 57px，画布中心未被覆盖；`aria-modal` 为空；
+  悬停高亮 + 跟随圆圈；点画布空白 / 再点按钮 / Esc 都能关；基础选项高度拖到 `1.50m`
+  （scale 1.5/0.66）、重置高度回 `0.66m` / scale 1、重置模型仍在基础选项；
+  760×560 时回退居中弹窗（`aria-modal=true`）；控制台 0 错误；koharu smoke 无回归。
+
 ---
 
 - 验收：§1 五条全过 + 性能红线。
@@ -1206,6 +1221,7 @@ docker compose up -d --build next-frontend   # http://127.0.0.1:3000/experience/
 - [x] 鼠标圆圈跟随 + 扇区悬停高亮 + 点击触发（M5.4）
 - [x] 调试面板默认收起，齿轮 / Alt+D 打开并持久化（`mahiro:avatar-lab:debug`）（M5.3）
 - [x] 假弹簧根骨（stiffness 0 且无重力，kipfel `Hair_Back`）按刚性锚点跟随父骨骼，AFK 不发散（M5.5）
+- [x] 轮盘贴画布右下角（入口按钮上方），无遮罩、不挡模型，窄屏回退居中弹窗（M5.6）
 - [ ] 中端独显 60 fps，集显 ≥ 30 fps（当前 60 fps / 276 槽 / 39 层）
 
 ---
