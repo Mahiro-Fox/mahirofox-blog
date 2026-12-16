@@ -5,7 +5,7 @@ import {
   sanitizeQuickPins,
   writeQuickPins,
   type PinStorage,
-} from '@/lib/avatar-lab/quick-pins';
+} from '@/lib/model/quick-pins';
 import type { BundleParam } from '@/lib/unity-animator/types';
 
 const param = (
@@ -74,7 +74,15 @@ describe('sanitizeQuickPins', () => {
   it('丢掉不存在的名字、trigger、重复项，并按参数表顺序排', () => {
     expect(
       sanitizeQuickPins(
-        ['BLUSH_TOTAL', 'GONE', 'HAT_ENABLE', 'AUDIO', 'COUNT', 'HAT_ENABLE', 7],
+        [
+          'BLUSH_TOTAL',
+          'GONE',
+          'HAT_ENABLE',
+          'AUDIO',
+          'COUNT',
+          'HAT_ENABLE',
+          7,
+        ],
         params
       )
     ).toEqual(['HAT_ENABLE', 'COUNT', 'BLUSH_TOTAL']);

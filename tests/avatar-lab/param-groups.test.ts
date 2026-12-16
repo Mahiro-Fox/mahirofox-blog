@@ -4,7 +4,7 @@ import {
   filterParams,
   groupParams,
   tokenizeParamName,
-} from '@/lib/avatar-lab/param-groups';
+} from '@/lib/model/param-groups';
 import type { BundleParam } from '@/lib/unity-animator/types';
 
 const param = (
@@ -26,7 +26,11 @@ describe('tokenizeParamName', () => {
       'select',
       'l',
     ]);
-    expect(tokenizeParamName('HairFlatBangs')).toEqual(['hair', 'flat', 'bangs']);
+    expect(tokenizeParamName('HairFlatBangs')).toEqual([
+      'hair',
+      'flat',
+      'bangs',
+    ]);
     expect(tokenizeParamName('eye.control')).toEqual(['eye', 'control']);
   });
 });
@@ -97,9 +101,9 @@ describe('groupParams', () => {
     const params = [param('HAT_ENABLE'), param('SHOE_ENABLE'), param('CAP')];
     const ids = byId(groupParams(params, new Set(['HAT_ENABLE', 'CAP'])));
     expect(ids['type:switch']).toEqual(['SHOE_ENABLE']);
-    expect(byId(groupParams([param('HAT_ENABLE')], new Set(['HAT_ENABLE'])))).toEqual(
-      {}
-    );
+    expect(
+      byId(groupParams([param('HAT_ENABLE')], new Set(['HAT_ENABLE'])))
+    ).toEqual({});
   });
 
   it('组顺序：内置 → 词元（大的在前）→ 类型兜底；组内开关在前再 int、float', () => {

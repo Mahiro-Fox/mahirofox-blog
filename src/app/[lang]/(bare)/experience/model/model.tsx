@@ -12,23 +12,19 @@ import {
   sha1Hex,
   writeCachedBundle,
   writeParamSnapshot,
-} from '@/lib/avatar-lab/idb';
-import {
-  indexMenu,
-  menuDefaults,
-  type ParamWrite,
-} from '@/lib/avatar-lab/menu';
+} from '@/lib/model/idb';
+import { indexMenu, menuDefaults, type ParamWrite } from '@/lib/model/menu';
 import {
   analyzeParamUsage,
   isUnusedParam,
   suggestQuickParams,
   VRC_RUNTIME_DEFAULTS,
-} from '@/lib/avatar-lab/param-roles';
+} from '@/lib/model/param-roles';
 import {
   readQuickPins,
   sanitizeQuickPins,
   writeQuickPins,
-} from '@/lib/avatar-lab/quick-pins';
+} from '@/lib/model/quick-pins';
 import { isMobileDevice } from '@/lib/shared/device';
 import type { Animator } from '@/lib/unity-animator/animator';
 import {
@@ -80,7 +76,7 @@ function resolveBundlePath(): { url: string; avatar: string } {
   return { url: `/avatar/${id}/bundle.json`, avatar: id };
 }
 
-const DEBUG_KEY = 'mahiro:avatar-lab:debug';
+const DEBUG_KEY = 'mahiro:model:debug';
 
 /** 调试面板开关记在本地：关心它的人只想开一次 */
 function persistDebug(on: boolean) {
@@ -140,7 +136,7 @@ type LoadError = {
   message: string;
 };
 
-export function AvatarLab() {
+export function Model() {
   const t = useT();
   const [bundle, setBundle] = useState<AvatarBundle | null>(null);
   const [bundleSha1, setBundleSha1] = useState<string | null>(null);
@@ -623,7 +619,7 @@ export function AvatarLab() {
       if (!jsonFile) {
         setError({
           kind: 'bundle',
-          message: t('avatar-lab.assets.need_bundle'),
+          message: t('model.assets.need_bundle'),
         });
         return;
       }
@@ -638,7 +634,7 @@ export function AvatarLab() {
         await installBundle(parsed, sha1, false, signal, {
           name: vrmFile ? `${jsonFile.name} + ${vrmFile.name}` : jsonFile.name,
           file: vrmFile,
-          warning: vrmFile ? null : t('avatar-lab.assets.missing_vrm'),
+          warning: vrmFile ? null : t('model.assets.missing_vrm'),
         });
       } catch (err) {
         if (signal.aborted) return;
@@ -707,11 +703,9 @@ export function AvatarLab() {
     return (
       <div className="mt-16 grid h-[calc(100dvh-4rem)] place-items-center p-6">
         <div className="border-border max-w-sm space-y-2 rounded-xl border p-5 text-center">
-          <h1 className="text-sm font-medium">
-            {t('avatar-lab.error.mobile')}
-          </h1>
+          <h1 className="text-sm font-medium">{t('model.error.mobile')}</h1>
           <p className="text-muted-foreground text-xs leading-relaxed">
-            {t('avatar-lab.error.mobile_hint')}
+            {t('model.error.mobile_hint')}
           </p>
         </div>
       </div>
@@ -728,7 +722,7 @@ export function AvatarLab() {
     >
       <SplitPane
         className="xl:h-[calc(100dvh-5.5rem)]"
-        storageKey="mahiro:avatar-lab:split"
+        storageKey="mahiro:model:split"
         defaultRightWidth={380}
         minRightWidth={340}
         minLeftWidth={420}
@@ -743,10 +737,10 @@ export function AvatarLab() {
                   <div className="grid h-full place-items-center p-6 text-center">
                     <div className="space-y-1">
                       <p className="text-sm font-medium">
-                        {t('avatar-lab.error.webgl')}
+                        {t('model.error.webgl')}
                       </p>
                       <p className="text-muted-foreground text-xs">
-                        {t('avatar-lab.error.webgl_hint')}
+                        {t('model.error.webgl_hint')}
                       </p>
                     </div>
                   </div>
@@ -772,8 +766,8 @@ export function AvatarLab() {
               <div className="flex h-full flex-col items-center justify-center gap-1 p-6 text-center text-sm">
                 <span className="text-muted-foreground">
                   {loading
-                    ? t('avatar-lab.loading.bundle')
-                    : t('avatar-lab.error.bundle')}
+                    ? t('model.loading.bundle')
+                    : t('model.error.bundle')}
                 </span>
                 {!loading && error && (
                   <span className="text-destructive max-w-md text-[11px] leading-relaxed">
@@ -786,7 +780,7 @@ export function AvatarLab() {
                     onClick={() => void loadDefault()}
                     className="border-border hover:bg-muted mt-1 rounded-md border px-2 py-1 text-[11px]"
                   >
-                    {t('avatar-lab.error.retry')}
+                    {t('model.error.retry')}
                   </button>
                 )}
               </div>
@@ -795,9 +789,9 @@ export function AvatarLab() {
             {bundle && !ready && !error && (
               <div className="bg-background/70 absolute inset-0 grid place-items-center backdrop-blur-[1px]">
                 <div className="text-center">
-                  <p className="text-xs">{t('avatar-lab.loading.model')}</p>
+                  <p className="text-xs">{t('model.loading.model')}</p>
                   <p className="text-muted-foreground mt-1 text-[10px]">
-                    {t('avatar-lab.loading.hint')}
+                    {t('model.loading.hint')}
                   </p>
                 </div>
               </div>
@@ -806,9 +800,7 @@ export function AvatarLab() {
             {error?.kind === 'model' && (
               <div className="bg-background/85 absolute inset-0 grid place-items-center p-6">
                 <div className="max-w-sm space-y-2 text-center">
-                  <p className="text-sm font-medium">
-                    {t('avatar-lab.error.load')}
-                  </p>
+                  <p className="text-sm font-medium">{t('model.error.load')}</p>
                   <p className="text-muted-foreground text-[11px] leading-relaxed break-words">
                     {error.message}
                   </p>
@@ -817,7 +809,7 @@ export function AvatarLab() {
                     onClick={handleRetry}
                     className="border-border hover:bg-muted rounded-md border px-2 py-1 text-[11px]"
                   >
-                    {t('avatar-lab.error.retry')}
+                    {t('model.error.retry')}
                   </button>
                 </div>
               </div>
@@ -827,11 +819,9 @@ export function AvatarLab() {
             <div className="absolute top-2 right-2 flex items-center gap-1">
               <button
                 type="button"
-                aria-label={t(
-                  debug ? 'avatar-lab.debug.hide' : 'avatar-lab.debug.show'
-                )}
+                aria-label={t(debug ? 'model.debug.hide' : 'model.debug.show')}
                 title={`${t(
-                  debug ? 'avatar-lab.debug.hide' : 'avatar-lab.debug.show'
+                  debug ? 'model.debug.hide' : 'model.debug.show'
                 )} · Alt+D`}
                 onClick={() => {
                   const next = !debug;
@@ -855,7 +845,7 @@ export function AvatarLab() {
                 className="border-border bg-background/85 hover:bg-muted absolute right-14 bottom-2 z-30 flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs shadow-sm backdrop-blur-[2px]"
               >
                 <span aria-hidden>◉</span>
-                {t('avatar-lab.wheel.open')}
+                {t('model.wheel.open')}
               </button>
             )}
 
@@ -880,19 +870,17 @@ export function AvatarLab() {
               <div className="border-border bg-background/85 pointer-events-none absolute bottom-2 left-2 space-y-0.5 rounded-lg border px-2.5 py-1.5 font-mono text-[10px] leading-relaxed">
                 <div>
                   {mode === 'stack'
-                    ? t('avatar-lab.stats.ticked', { count: stats.ticked })
-                    : t('avatar-lab.stats.time', {
+                    ? t('model.stats.ticked', { count: stats.ticked })
+                    : t('model.stats.time', {
                         time: stats.time.toFixed(2),
                       })}
                   {' · '}
-                  {t('avatar-lab.stats.written', { count: stats.composited })}
+                  {t('model.stats.written', { count: stats.composited })}
                 </div>
                 <div className={stats.fps < 45 ? 'text-amber-500' : ''}>
-                  {t('avatar-lab.stats.fps', { fps: stats.fps.toFixed(0) })}
+                  {t('model.stats.fps', { fps: stats.fps.toFixed(0) })}
                 </div>
-                <div>
-                  {t('avatar-lab.stats.applied', { count: stats.applied })}
-                </div>
+                <div>{t('model.stats.applied', { count: stats.applied })}</div>
                 {stats.constraints && (
                   <div
                     className={
@@ -901,7 +889,7 @@ export function AvatarLab() {
                         : ''
                     }
                   >
-                    {t('avatar-lab.debug.constraints', {
+                    {t('model.debug.constraints', {
                       applied: stats.constraints.applied,
                       total: stats.constraints.total,
                       passes: stats.constraints.passes,
@@ -909,19 +897,19 @@ export function AvatarLab() {
                   </div>
                 )}
                 <div className={stats.missingNode > 0 ? 'text-amber-500' : ''}>
-                  {t('avatar-lab.stats.missing_node', {
+                  {t('model.stats.missing_node', {
                     count: stats.missingNode,
                   })}
                 </div>
                 <div className={stats.missingMorph > 0 ? 'text-amber-500' : ''}>
-                  {t('avatar-lab.stats.missing_morph', {
+                  {t('model.stats.missing_morph', {
                     count: stats.missingMorph,
                   })}
                 </div>
                 <div
                   className={stats.missingMaterial > 0 ? 'text-amber-500' : ''}
                 >
-                  {t('avatar-lab.stats.missing_material', {
+                  {t('model.stats.missing_material', {
                     count: stats.missingMaterial,
                   })}
                 </div>
@@ -931,7 +919,7 @@ export function AvatarLab() {
             {dropActive && (
               <div className="bg-background/70 pointer-events-none absolute inset-0 z-10 grid place-items-center">
                 <p className="border-foreground/30 bg-background rounded-lg border-2 border-dashed px-6 py-4 text-sm">
-                  {t('avatar-lab.assets.drop')}
+                  {t('model.assets.drop')}
                 </p>
               </div>
             )}
@@ -941,19 +929,19 @@ export function AvatarLab() {
           debug ? (
             <aside className="border-border h-auto space-y-3 overflow-y-auto rounded-xl border p-3 pb-20 xl:h-[calc(100dvh-5.5rem)]">
               <div>
-                <h1 className="text-sm font-medium">{t('avatar-lab.title')}</h1>
+                <h1 className="text-sm font-medium">{t('model.title')}</h1>
                 <p className="text-muted-foreground mt-1 text-[11px] leading-relaxed">
                   {t(
                     mode === 'stack'
-                      ? 'avatar-lab.subtitle.stack'
-                      : 'avatar-lab.subtitle.clip'
+                      ? 'model.subtitle.stack'
+                      : 'model.subtitle.clip'
                   )}
                 </p>
               </div>
 
               {!bundle && (
                 <p className="text-destructive text-[11px] leading-relaxed">
-                  {error?.message ?? t('avatar-lab.loading.bundle')}
+                  {error?.message ?? t('model.loading.bundle')}
                 </p>
               )}
 
@@ -962,7 +950,7 @@ export function AvatarLab() {
                   <div className="flex gap-1">
                     <button
                       type="button"
-                      title={t('avatar-lab.mode.stack_hint')}
+                      title={t('model.mode.stack_hint')}
                       onClick={() => setMode('stack')}
                       className={`flex-1 rounded-md border px-2 py-1 text-xs ${
                         mode === 'stack'
@@ -970,11 +958,11 @@ export function AvatarLab() {
                           : 'border-border hover:bg-muted'
                       }`}
                     >
-                      {t('avatar-lab.mode.stack')}
+                      {t('model.mode.stack')}
                     </button>
                     <button
                       type="button"
-                      title={t('avatar-lab.mode.clip_hint')}
+                      title={t('model.mode.clip_hint')}
                       onClick={() => setMode('clip')}
                       className={`flex-1 rounded-md border px-2 py-1 text-xs ${
                         mode === 'clip'
@@ -982,7 +970,7 @@ export function AvatarLab() {
                           : 'border-border hover:bg-muted'
                       }`}
                     >
-                      {t('avatar-lab.mode.clip')}
+                      {t('model.mode.clip')}
                     </button>
                   </div>
 
@@ -998,7 +986,7 @@ export function AvatarLab() {
                     <>
                       <section data-lab="quick">
                         <div className="text-muted-foreground mb-1 text-[11px]">
-                          {t('avatar-lab.quick')}
+                          {t('model.quick')}
                         </div>
                         <QuickPanel
                           usage={usage}
@@ -1014,8 +1002,7 @@ export function AvatarLab() {
                       {(gesture.left || gesture.right) && (
                         <section data-lab="gesture">
                           <div className="text-muted-foreground mb-1 text-[11px]">
-                            {t('avatar-lab.gesture')} ·{' '}
-                            {t('avatar-lab.gesture.hint')}
+                            {t('model.gesture')} · {t('model.gesture.hint')}
                           </div>
                           <GesturePad
                             left={active.GestureLeft ?? 0}
@@ -1072,12 +1059,12 @@ export function AvatarLab() {
                       <input
                         value={clipQuery}
                         onChange={(event) => setClipQuery(event.target.value)}
-                        placeholder={t('avatar-lab.clip.search')}
-                        aria-label={t('avatar-lab.clip.search')}
+                        placeholder={t('model.clip.search')}
+                        aria-label={t('model.clip.search')}
                         className="border-border focus:border-foreground/40 w-full rounded-md border bg-transparent px-2 py-1.5 text-xs outline-none"
                       />
                       <select
-                        aria-label={t('avatar-lab.clip.search')}
+                        aria-label={t('model.clip.search')}
                         value={clipKey ?? ''}
                         onChange={(event) => {
                           setClipKey(event.target.value);
@@ -1097,23 +1084,19 @@ export function AvatarLab() {
                           onClick={() => setPlaying((value) => !value)}
                           className="border-border hover:bg-muted rounded-md border px-2 py-1 text-xs"
                         >
-                          {t(
-                            playing
-                              ? 'avatar-lab.clip.play'
-                              : 'avatar-lab.clip.pause'
-                          )}
+                          {t(playing ? 'model.clip.play' : 'model.clip.pause')}
                         </button>
                         <button
                           type="button"
                           onClick={() => handleSeek(0)}
                           className="border-border hover:bg-muted rounded-md border px-2 py-1 text-xs"
                         >
-                          {t('avatar-lab.clip.restart')}
+                          {t('model.clip.restart')}
                         </button>
                       </div>
                       <input
                         type="range"
-                        aria-label={t('avatar-lab.clip.duration', {
+                        aria-label={t('model.clip.duration', {
                           duration: currentClip?.duration.toFixed(2) ?? '—',
                         })}
                         min={0}
@@ -1126,7 +1109,7 @@ export function AvatarLab() {
                         className="w-full"
                       />
                       <p className="text-muted-foreground text-[11px]">
-                        {t('avatar-lab.clip.duration', {
+                        {t('model.clip.duration', {
                           duration: currentClip
                             ? currentClip.duration.toFixed(2)
                             : '—',
@@ -1134,8 +1117,8 @@ export function AvatarLab() {
                         ·{' '}
                         {t(
                           currentClip?.loop
-                            ? 'avatar-lab.clip.loop'
-                            : 'avatar-lab.clip.once'
+                            ? 'model.clip.loop'
+                            : 'model.clip.once'
                         )}
                       </p>
                     </div>
@@ -1149,16 +1132,16 @@ export function AvatarLab() {
                   checked={humanoidUpdate}
                   onChange={(event) => setHumanoidUpdate(event.target.checked)}
                 />
-                {t('avatar-lab.option.humanoid_update')}
+                {t('model.option.humanoid_update')}
               </label>
 
               {dangling.length > 0 && (
                 <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-2 text-[11px] text-amber-600">
                   <div>
-                    {t('avatar-lab.error.dangling', { count: dangling.length })}
+                    {t('model.error.dangling', { count: dangling.length })}
                   </div>
                   <div className="mt-0.5 text-[10px] break-words">
-                    {t('avatar-lab.error.dangling_hint', {
+                    {t('model.error.dangling_hint', {
                       list: dangling.slice(0, 10).join('；'),
                     })}
                   </div>

@@ -51,7 +51,7 @@ export function StateInspector({
     <div className="space-y-2">
       <div className="space-y-1">
         <div className="text-muted-foreground text-[11px]">
-          {t('avatar-lab.playables')}
+          {t('model.playables')}
         </div>
         {playables.map((item) => (
           <div key={item.id} className="flex items-center gap-1.5">
@@ -61,8 +61,8 @@ export function StateInspector({
             <span className="text-muted-foreground w-8 shrink-0 text-[10px]">
               {t(
                 item.blend === 'additive'
-                  ? 'avatar-lab.playables.additive'
-                  : 'avatar-lab.playables.override'
+                  ? 'model.playables.additive'
+                  : 'model.playables.override'
               )}
             </span>
             <input
@@ -89,8 +89,8 @@ export function StateInspector({
 
       <div className="flex items-center justify-between gap-2">
         <span className="text-muted-foreground text-[11px]">
-          {t('avatar-lab.layers')} ·{' '}
-          {t('avatar-lab.layers.summary', {
+          {t('model.layers')} ·{' '}
+          {t('model.layers.summary', {
             contributing,
             total: layers.length,
           })}
@@ -101,21 +101,21 @@ export function StateInspector({
             checked={onlyContributing}
             onChange={(event) => setOnlyContributing(event.target.checked)}
           />
-          {t('avatar-lab.layers.only_contributing')}
+          {t('model.layers.only_contributing')}
         </label>
       </div>
 
       {solo && (
         <div className="flex items-center gap-1 text-[10px]">
           <span className="text-amber-600">
-            {t('avatar-lab.debug.solo')}: {solo.playable}/{solo.name}
+            {t('model.debug.solo')}: {solo.playable}/{solo.name}
           </span>
           <button
             type="button"
             className="underline"
             onClick={() => onSolo(solo.name, solo.playable)}
           >
-            {t('avatar-lab.layers.solo_clear')}
+            {t('model.layers.solo_clear')}
           </button>
         </div>
       )}
@@ -156,7 +156,7 @@ export function StateInspector({
                     {layer.mask >= 0 && (
                       <span
                         className="shrink-0 text-amber-500"
-                        title={t('avatar-lab.layers.mask')}
+                        title={t('model.layers.mask')}
                       >
                         M
                       </span>
@@ -175,31 +175,29 @@ export function StateInspector({
         })}
         {layers.length === 0 && (
           <p className="text-[11px] text-amber-600">
-            {t('avatar-lab.layers.empty')}
+            {t('model.layers.empty')}
           </p>
         )}
       </div>
 
       {debug && (
         <div className="border-border space-y-1 rounded-lg border p-2 text-[10px]">
-          <div className="text-muted-foreground">
-            {t('avatar-lab.debug.title')}
-          </div>
+          <div className="text-muted-foreground">{t('model.debug.title')}</div>
           <div className="flex flex-wrap gap-x-3 gap-y-0.5 font-mono">
             <span className="text-muted-foreground">
-              {t('avatar-lab.debug.missing')}:
+              {t('model.debug.missing')}:
             </span>
             <span
               className={missing && missing.node > 0 ? 'text-amber-500' : ''}
             >
-              {t('avatar-lab.stats.missing_node', {
+              {t('model.stats.missing_node', {
                 count: missing?.node ?? 0,
               })}
             </span>
             <span
               className={missing && missing.morph > 0 ? 'text-amber-500' : ''}
             >
-              {t('avatar-lab.stats.missing_morph', {
+              {t('model.stats.missing_morph', {
                 count: missing?.morph ?? 0,
               })}
             </span>
@@ -208,7 +206,7 @@ export function StateInspector({
                 missing && missing.material > 0 ? 'text-amber-500' : ''
               }
             >
-              {t('avatar-lab.stats.missing_material', {
+              {t('model.stats.missing_material', {
                 count: missing?.material ?? 0,
               })}
             </span>
@@ -218,7 +216,7 @@ export function StateInspector({
               constraints.missing.length > 0 ||
               constraints.unsupported.length > 0) && (
               <div className="font-mono">
-                {t('avatar-lab.debug.constraints', {
+                {t('model.debug.constraints', {
                   applied: constraints.applied,
                   total: constraints.total,
                   passes: constraints.passes,
@@ -228,7 +226,7 @@ export function StateInspector({
                     className={constraints.unconverged ? 'text-amber-500' : ''}
                   >
                     {' · '}
-                    {t('avatar-lab.debug.constraint_cycles', {
+                    {t('model.debug.constraint_cycles', {
                       cycles: constraints.cycles,
                       unconverged: constraints.unconverged,
                     })}
@@ -237,14 +235,14 @@ export function StateInspector({
                 {constraints.missing.length > 0 && (
                   <span className="text-amber-500">
                     {' '}
-                    · {t('avatar-lab.debug.constraint_missing')}{' '}
+                    · {t('model.debug.constraint_missing')}{' '}
                     {constraints.missing.slice(0, 3).join(', ')}
                   </span>
                 )}
                 {constraints.unsupported.length > 0 && (
                   <span className="text-muted-foreground">
                     {' '}
-                    · {t('avatar-lab.debug.constraint_unsupported')}{' '}
+                    · {t('model.debug.constraint_unsupported')}{' '}
                     {constraints.unsupported.join(', ')}
                   </span>
                 )}
@@ -252,10 +250,10 @@ export function StateInspector({
             )}
           <div className="font-mono">
             <span className="text-muted-foreground">
-              {t('avatar-lab.debug.ignored')}:
+              {t('model.debug.ignored')}:
             </span>{' '}
             {ignoredEntries.length === 0
-              ? t('avatar-lab.debug.none')
+              ? t('model.debug.none')
               : ignoredEntries
                   .map(([key, count]) => `${key}×${count}`)
                   .join(' ')}

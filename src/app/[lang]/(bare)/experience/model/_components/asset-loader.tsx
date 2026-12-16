@@ -32,13 +32,13 @@ export function AssetLoader({
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2">
         <span className="text-muted-foreground text-[11px]">
-          {t('avatar-lab.assets.title')}
+          {t('model.assets.title')}
         </span>
         <span className="text-muted-foreground shrink-0 font-mono text-[10px]">
           {source === 'local'
-            ? `${t('avatar-lab.assets.local')}${fileName ? ` · ${fileName}` : ''}`
-            : t('avatar-lab.assets.default')}
-          {cached ? ` · ${t('avatar-lab.assets.cached')}` : ''}
+            ? `${t('model.assets.local')}${fileName ? ` · ${fileName}` : ''}`
+            : t('model.assets.default')}
+          {cached ? ` · ${t('model.assets.cached')}` : ''}
         </span>
       </div>
 
@@ -48,7 +48,7 @@ export function AssetLoader({
           onClick={() => inputRef.current?.click()}
           className="border-border hover:bg-muted flex-1 rounded-md border px-2 py-1 text-[11px]"
         >
-          {t('avatar-lab.assets.pick')}
+          {t('model.assets.pick')}
         </button>
         {source === 'local' && (
           <button
@@ -56,7 +56,7 @@ export function AssetLoader({
             onClick={onReset}
             className="border-border hover:bg-muted shrink-0 rounded-md border px-2 py-1 text-[11px]"
           >
-            {t('avatar-lab.assets.reset')}
+            {t('model.assets.reset')}
           </button>
         )}
       </div>
@@ -76,11 +76,11 @@ export function AssetLoader({
       />
 
       <p className="text-muted-foreground text-[10px] leading-relaxed">
-        {t('avatar-lab.assets.hint')}
+        {t('model.assets.hint')}
       </p>
       {compat && (
         <p className="text-[10px] leading-relaxed text-amber-600">
-          {t('avatar-lab.assets.compat', {
+          {t('model.assets.compat', {
             version: compat.version,
             current: compat.current,
           })}

@@ -1,8 +1,8 @@
 'use client';
 
 import { Edit, FolderCog, Loader2, RefreshCw, Trash2 } from 'lucide-react';
-import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
+import { useCallback, useState } from 'react';
 import {
   adminDeleteViewerModel,
   adminGetViewerModels,
@@ -16,7 +16,7 @@ import {
 import { DeleteConfirmDialog } from '@/components/admin/delete-confirm-dialog';
 import { Badge } from '@/components/shadcn-ui/badge';
 import { Button } from '@/components/shadcn-ui/button';
-import type { ViewerModelAdmin } from '@/lib/experience/viewer-model-types';
+import type { ViewerModelAdmin } from '@/lib/model/viewer-model-types';
 import { ModelFormDialog } from './model-form-dialog';
 import { PresetResourceDialog } from './preset-resource-dialog';
 
@@ -153,7 +153,9 @@ export default function ViewerModelsClient({
                       <span className="text-muted-foreground text-xs">
                         {model.enabled ? '启用' : '停用'}
                       </span>
-                      <Badge variant={model.bundleUrl ? 'default' : 'secondary'}>
+                      <Badge
+                        variant={model.bundleUrl ? 'default' : 'secondary'}
+                      >
                         {model.bundleUrl ? '已配 Bundle' : '仅 VRM'}
                       </Badge>
                     </div>
@@ -242,7 +244,9 @@ export default function ViewerModelsClient({
             )
           );
           setResourceModel((prev) =>
-            prev && prev.id === slug ? { ...prev, assetsVersion: version } : prev
+            prev && prev.id === slug
+              ? { ...prev, assetsVersion: version }
+              : prev
           );
         }}
       />
@@ -254,7 +258,10 @@ export default function ViewerModelsClient({
         }}
         title="删除模型"
         description={
-          <>确定删除模型 “{deleteTarget?.name}” 吗？此操作不会删除 R2 上的模型与动画文件。</>
+          <>
+            确定删除模型 “{deleteTarget?.name}” 吗？此操作不会删除 R2
+            上的模型与动画文件。
+          </>
         }
         onConfirm={() => void handleDelete()}
         isDeleting={deleting}

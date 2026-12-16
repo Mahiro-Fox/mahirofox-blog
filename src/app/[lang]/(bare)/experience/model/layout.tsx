@@ -9,12 +9,12 @@ export const generateMetadata = async ({
   const dictionary = await getDictionary(lang, 'experience/model');
   return {
     title: dictionary['model.title'],
-    description: dictionary['model.description'],
+    description: dictionary['model.subtitle.stack'],
     keywords: dictionary['model.keywords'],
   };
 };
 
-export default function ModelViewerLayout({
+export default function ModelLayout({
   children,
 }: {
   children: React.ReactNode;

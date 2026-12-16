@@ -1,8 +1,8 @@
 'use client';
 
 import { Trash2, Upload } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { useCallback, useEffect, useState } from 'react';
 import {
   adminBumpViewerAssetsVersion,
   adminDeleteViewerExpressionPreset,
@@ -19,7 +19,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/shadcn-ui/dialog';
-import type { ViewerModelAdmin } from '@/lib/experience/viewer-model-types';
+import type { ViewerModelAdmin } from '@/lib/model/viewer-model-types';
 
 interface PresetResourceDialogProps {
   model: ViewerModelAdmin | null;
@@ -130,7 +130,8 @@ export function PresetResourceDialog({
 
           {!prefix ? (
             <p className="text-muted-foreground py-4 text-sm">
-              请先在「编辑模型」的兼容配置里填写表情预设目录（以 / 结尾），保存后再上传 .anim。
+              请先在「编辑模型」的兼容配置里填写表情预设目录（以 /
+              结尾），保存后再上传 .anim。
             </p>
           ) : (
             <div className="space-y-3">

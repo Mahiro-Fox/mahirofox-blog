@@ -1,34 +1,58 @@
-import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
 import {
   FRAME_FILL_X,
   FRAME_FILL_Y,
   frameDistance,
   measureVisibleBounds,
   orbitPivot,
-} from '@/lib/avatar-lab/framing';
+} from '@/lib/model/framing';
 
 const FOV = 32;
 const ASPECT = 1400 / 717;
 
 describe('frameDistance', () => {
   it('竖向约束：模型高度翻倍，距离翻倍，占比恒定', () => {
-    const a = frameDistance({ width: 0.8, height: 1.5, fovDeg: FOV, aspect: ASPECT });
-    const b = frameDistance({ width: 0.8, height: 3.0, fovDeg: FOV, aspect: ASPECT });
+    const a = frameDistance({
+      width: 0.8,
+      height: 1.5,
+      fovDeg: FOV,
+      aspect: ASPECT,
+    });
+    const b = frameDistance({
+      width: 0.8,
+      height: 3.0,
+      fovDeg: FOV,
+      aspect: ASPECT,
+    });
     expect(b / a).toBeCloseTo(2, 6);
 
     const halfTan = Math.tan((FOV * Math.PI) / 360);
     // 该距离下模型投影高度 = 2·d·tan(fov/2)，应正好是画面高度的 FRAME_FILL_Y
-    const projected = (height: number, d: number) =>
-      (height / (2 * d * halfTan));
+    const projected = (height: number, d: number) => height / (2 * d * halfTan);
     expect(projected(1.5, a)).toBeCloseTo(FRAME_FILL_Y, 6);
     expect(projected(3.0, b)).toBeCloseTo(FRAME_FILL_Y, 6);
   });
 
   it('小模型拉近、大模型推远（不同身高占比一致）', () => {
-    const kipfel = frameDistance({ width: 0.7, height: 1.2, fovDeg: FOV, aspect: ASPECT });
-    const eku = frameDistance({ width: 0.9, height: 1.6, fovDeg: FOV, aspect: ASPECT });
-    const big = frameDistance({ width: 1.2, height: 2.4, fovDeg: FOV, aspect: ASPECT });
+    const kipfel = frameDistance({
+      width: 0.7,
+      height: 1.2,
+      fovDeg: FOV,
+      aspect: ASPECT,
+    });
+    const eku = frameDistance({
+      width: 0.9,
+      height: 1.6,
+      fovDeg: FOV,
+      aspect: ASPECT,
+    });
+    const big = frameDistance({
+      width: 1.2,
+      height: 2.4,
+      fovDeg: FOV,
+      aspect: ASPECT,
+    });
     expect(kipfel).toBeLessThan(eku);
     expect(eku).toBeLessThan(big);
     // 相同的占比公式下，距离与高度成正比
@@ -48,8 +72,18 @@ describe('frameDistance', () => {
   });
 
   it('宽画布时竖向约束主导，不因画布变宽而拉近', () => {
-    const wide = frameDistance({ width: 0.8, height: 1.5, fovDeg: FOV, aspect: 3 });
-    const normal = frameDistance({ width: 0.8, height: 1.5, fovDeg: FOV, aspect: 1.2 });
+    const wide = frameDistance({
+      width: 0.8,
+      height: 1.5,
+      fovDeg: FOV,
+      aspect: 3,
+    });
+    const normal = frameDistance({
+      width: 0.8,
+      height: 1.5,
+      fovDeg: FOV,
+      aspect: 1.2,
+    });
     expect(wide).toBe(normal);
   });
 });

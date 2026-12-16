@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   attachAnimatedSprings,
   prepareSpringMotion,
-} from '@/lib/avatar-lab/animated-springs';
+} from '@/lib/model/animated-springs';
 import { sampleCurve } from '@/lib/unity-animator/curve';
 import { clip, makeBundle } from '../unity-animator/fixtures';
 

@@ -6,8 +6,8 @@ import {
   defaultOpenGroups,
   filterParams,
   groupParams,
-} from '@/lib/avatar-lab/param-groups';
-import type { ParamRange, ParamUsage } from '@/lib/avatar-lab/param-roles';
+} from '@/lib/model/param-groups';
+import type { ParamRange, ParamUsage } from '@/lib/model/param-roles';
 import type { BundleParam } from '@/lib/unity-animator/types';
 
 /** 常用区里一个参数的固定开关（☆ / ★） */
@@ -22,10 +22,8 @@ function PinButton({ pin }: { pin: PinToggle }) {
     <button
       type="button"
       aria-pressed={pin.pinned}
-      aria-label={t(
-        pin.pinned ? 'avatar-lab.quick.unpin' : 'avatar-lab.quick.pin'
-      )}
-      title={t(pin.pinned ? 'avatar-lab.quick.unpin' : 'avatar-lab.quick.pin')}
+      aria-label={t(pin.pinned ? 'model.quick.unpin' : 'model.quick.pin')}
+      title={t(pin.pinned ? 'model.quick.unpin' : 'model.quick.pin')}
       onClick={(event) => {
         event.stopPropagation();
         pin.onToggle(!pin.pinned);
@@ -49,7 +47,7 @@ function UnusedMark() {
   const t = useT();
   return (
     <span
-      title={t('avatar-lab.params.unused')}
+      title={t('model.params.unused')}
       className="text-muted-foreground/40 shrink-0 cursor-help text-[9px] leading-none"
     >
       ∅
@@ -97,8 +95,8 @@ export function ParamRow({
             className={`shrink-0 ${on ? 'text-emerald-500' : 'text-muted-foreground'}`}
           >
             {param.type === 'trigger'
-              ? t(on ? 'avatar-lab.trigger.fired' : 'avatar-lab.trigger.fire')
-              : t(on ? 'avatar-lab.bool.on' : 'avatar-lab.bool.off')}
+              ? t(on ? 'model.trigger.fired' : 'model.trigger.fire')
+              : t(on ? 'model.bool.on' : 'model.bool.off')}
           </span>
         </button>
         {pin && <PinButton pin={pin} />}
@@ -195,7 +193,7 @@ export function QuickPanel({
     <div className="space-y-1.5">
       {empty ? (
         <p className="text-muted-foreground text-[10px] leading-relaxed">
-          {t('avatar-lab.quick.empty')}
+          {t('model.quick.empty')}
         </p>
       ) : (
         <>
@@ -219,8 +217,8 @@ export function QuickPanel({
                     </button>
                     <button
                       type="button"
-                      aria-label={t('avatar-lab.quick.unpin')}
-                      title={t('avatar-lab.quick.unpin')}
+                      aria-label={t('model.quick.unpin')}
+                      title={t('model.quick.unpin')}
                       onClick={() => onUnpin(param.name)}
                       className="text-muted-foreground/50 hover:text-foreground shrink-0 px-1 text-[10px] leading-none"
                     >
@@ -259,8 +257,8 @@ export function QuickPanel({
           <p className="text-muted-foreground/70 text-[10px]">
             {t(
               source === 'pinned'
-                ? 'avatar-lab.quick.pinned'
-                : 'avatar-lab.quick.inferred'
+                ? 'model.quick.pinned'
+                : 'model.quick.inferred'
             )}
           </p>
         </>
@@ -318,8 +316,8 @@ export function ParamPanel({
       <input
         value={query}
         onChange={(event) => setQuery(event.target.value)}
-        placeholder={t('avatar-lab.params.search_placeholder')}
-        aria-label={t('avatar-lab.params.search')}
+        placeholder={t('model.params.search_placeholder')}
+        aria-label={t('model.params.search')}
         className="border-border focus:border-foreground/40 w-full rounded-md border bg-transparent px-2 py-1 text-[11px] outline-none"
       />
 
@@ -344,7 +342,7 @@ export function ParamPanel({
 
       {searching && total === 0 && filtered.excluded.length === 0 && (
         <p className="text-muted-foreground text-[11px]">
-          {t('avatar-lab.params.empty')}
+          {t('model.params.empty')}
         </p>
       )}
 

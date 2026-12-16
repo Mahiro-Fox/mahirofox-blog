@@ -8,7 +8,7 @@ import type { BundleParam } from '@/lib/unity-animator/types';
  * key 用头像名而不是 bundle sha1：重新导出后 sha1 会变，用户的自选不该丢。
  */
 
-const KEY_PREFIX = 'mahiro:avatar-lab:quick:';
+const KEY_PREFIX = 'mahiro:model:quick:';
 
 export interface PinStorage {
   getItem(key: string): string | null;
@@ -72,7 +72,11 @@ export function sanitizeQuickPins(
     if (typeof name !== 'string' || seen.has(name)) continue;
     const param = index.get(name);
     if (!param) continue;
-    if (param.type === 'bool' || param.type === 'int' || param.type === 'float') {
+    if (
+      param.type === 'bool' ||
+      param.type === 'int' ||
+      param.type === 'float'
+    ) {
       seen.add(name);
       out.push(name);
     }

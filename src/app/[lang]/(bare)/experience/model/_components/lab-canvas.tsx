@@ -11,11 +11,8 @@ import {
   measureVisibleBounds,
   orbitPivot,
   VIEW_DIRECTION,
-} from '@/lib/avatar-lab/framing';
-import {
-  loadLabInstance,
-  type LabInstance,
-} from '@/lib/avatar-lab/vrm-instance';
+} from '@/lib/model/framing';
+import { loadLabInstance, type LabInstance } from '@/lib/model/vrm-instance';
 import type { Animator } from '@/lib/unity-animator/animator';
 import type { ConstraintStats } from '@/lib/unity-animator/constraints';
 import type { AvatarBundle } from '@/lib/unity-animator/types';
@@ -347,7 +344,7 @@ class CanvasBoundary extends Component<
   }
 
   componentDidCatch(error: unknown) {
-    console.warn('[avatar-lab] canvas failed:', error);
+    console.warn('[model] canvas failed:', error);
     this.props.onError?.(
       error instanceof Error ? error.message : String(error)
     );

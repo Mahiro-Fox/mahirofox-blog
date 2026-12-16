@@ -18,7 +18,7 @@ import {
   unitToHeight,
   wheelLayout,
   wheelSlotAt,
-} from '@/lib/avatar-lab/menu';
+} from '@/lib/model/menu';
 import { parseBundle } from '@/lib/unity-animator/bundle';
 import type {
   AvatarBundle,
@@ -28,10 +28,7 @@ import type {
 
 const eku: AvatarBundle = parseBundle(
   JSON.parse(
-    readFileSync(
-      join(process.cwd(), 'public/avatar/eku/bundle.json'),
-      'utf8'
-    )
+    readFileSync(join(process.cwd(), 'public/avatar/eku/bundle.json'), 'utf8')
   )
 );
 
@@ -63,7 +60,8 @@ describe('功能轮盘：eku 的真实菜单', () => {
     expect(count('SubMenu')).toBe(14);
     expect(count('RadialPuppet')).toBe(2);
     expect(
-      controls.filter((control) => control.type === 'RadialPuppet')
+      controls
+        .filter((control) => control.type === 'RadialPuppet')
         .map((control) => control.subParams?.[0])
     ).toEqual(['BreastSize', 'Thigh']);
   });
@@ -113,18 +111,29 @@ describe('功能轮盘：控件语义', () => {
   });
 
   it('按钮写死值：表情页的 Unlock 把 FC 写回 0', () => {
-    const unlock: MenuControl = { name: 'Unlock', type: 'Button', param: 'FC', value: 0 };
+    const unlock: MenuControl = {
+      name: 'Unlock',
+      type: 'Button',
+      param: 'FC',
+      value: 0,
+    };
     expect(controlWrites(unlock, 7, 'int')).toEqual([{ name: 'FC', value: 0 }]);
   });
 
   it('trigger 参数的按钮写 1', () => {
     expect(
-      controlWrites({ name: 'Poke', type: 'Button', param: 'Poke', value: 1 }, 0, 'trigger')
+      controlWrites(
+        { name: 'Poke', type: 'Button', param: 'Poke', value: 1 },
+        0,
+        'trigger'
+      )
     ).toEqual([{ name: 'Poke', value: 1 }]);
   });
 
   it('子菜单不写参数', () => {
-    expect(controlWrites({ name: 'Body', type: 'SubMenu', page: 'm1' }, 0, 'float')).toEqual([]);
+    expect(
+      controlWrites({ name: 'Body', type: 'SubMenu', page: 'm1' }, 0, 'float')
+    ).toEqual([]);
   });
 
   it('径向滑杆写 subParams[0]，并夹到 0–1', () => {

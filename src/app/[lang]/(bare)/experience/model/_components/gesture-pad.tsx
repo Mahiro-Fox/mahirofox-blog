@@ -33,13 +33,13 @@ export function GesturePad({
   if (available.left)
     rows.push({
       param: 'GestureLeft',
-      label: t('avatar-lab.gesture.left'),
+      label: t('model.gesture.left'),
       value: left,
     });
   if (available.right)
     rows.push({
       param: 'GestureRight',
-      label: t('avatar-lab.gesture.right'),
+      label: t('model.gesture.right'),
       value: right,
     });
 
@@ -52,7 +52,7 @@ export function GesturePad({
           </span>
           <div className="grid flex-1 grid-cols-4 gap-1">
             {GESTURE_VALUES.map((gesture) => {
-              const name = t(`avatar-lab.gesture.${gesture}`);
+              const name = t(`model.gesture.${gesture}`);
               const active = Math.round(row.value) === gesture;
               return (
                 <button
@@ -77,11 +77,11 @@ export function GesturePad({
       {available.voice && (
         <div className="flex items-center gap-2 pt-0.5">
           <span className="text-muted-foreground w-8 shrink-0 text-[10px]">
-            {t('avatar-lab.voice')}
+            {t('model.voice')}
           </span>
           <input
             type="range"
-            aria-label={t('avatar-lab.voice')}
+            aria-label={t('model.voice')}
             min={0}
             max={1}
             step={0.01}

@@ -8,8 +8,8 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { useEffect, useState } from 'react';
 import {
   adminCreateViewerModel,
   adminUpdateViewerModel,
@@ -35,7 +35,7 @@ import {
   type ViewerModelInput,
   type ViewerModelUpdate,
   type ViewerPart,
-} from '@/lib/experience/viewer-model-types';
+} from '@/lib/model/viewer-model-types';
 import { parseBundle } from '@/lib/unity-animator/bundle';
 
 const SLUG_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
@@ -405,8 +405,8 @@ export function ModelFormDialog({
         <DialogHeader>
           <DialogTitle>{model ? '编辑模型' : '添加模型'}</DialogTitle>
           <DialogDescription>
-            slug 创建后不可修改；主资源配置 VRM 地址与 Animator Bundle，旧
-            VRMA / 部件 / 预设收在兼容配置中。
+            slug 创建后不可修改；主资源配置 VRM 地址与 Animator Bundle，旧 VRMA
+            / 部件 / 预设收在兼容配置中。
           </DialogDescription>
         </DialogHeader>
 
@@ -536,9 +536,9 @@ export function ModelFormDialog({
                   </Button>
                 </div>
                 <p className="text-muted-foreground text-xs">
-                  选择文件后复用 parseBundle 校验 v6–10；上传时把
-                  avatar.vrm 对齐上方 VRM 地址，其余字段原样保留，成功后自动回填
-                  Bundle 地址。
+                  选择文件后复用 parseBundle 校验 v6–10；上传时把 avatar.vrm
+                  对齐上方 VRM 地址，其余字段原样保留，成功后自动回填 Bundle
+                  地址。
                 </p>
                 {bundleError && (
                   <p className="text-destructive text-xs">{bundleError}</p>

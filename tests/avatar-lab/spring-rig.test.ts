@@ -3,7 +3,7 @@ import {
   dropRigidSpringRoots,
   isRigidSpringRoot,
   type SpringJointLike,
-} from '@/lib/avatar-lab/spring-rig';
+} from '@/lib/model/spring-rig';
 
 type FakeJoint = SpringJointLike & {
   resets: number;

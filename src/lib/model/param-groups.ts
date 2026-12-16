@@ -1,4 +1,4 @@
-import { builtinGroupOf, type BuiltinGroup } from '@/lib/avatar-lab/param-roles';
+import { builtinGroupOf, type BuiltinGroup } from '@/lib/model/param-roles';
 import type { BundleParam } from '@/lib/unity-animator/types';
 
 /**
@@ -24,9 +24,9 @@ export interface ParamGroup {
 const BUILTIN_ORDER: BuiltinGroup[] = ['gesture', 'voice', 'status'];
 
 const BUILTIN_LABEL: Record<BuiltinGroup, string> = {
-  gesture: 'avatar-lab.params.group.gesture',
-  voice: 'avatar-lab.params.group.voice',
-  status: 'avatar-lab.params.group.runtime',
+  gesture: 'model.params.group.gesture',
+  voice: 'model.params.group.voice',
+  status: 'model.params.group.runtime',
 };
 
 /** 至少这么多个参数共享同一词元，才值得单独成组 */
@@ -35,13 +35,17 @@ const CLUSTER_MIN = 3;
 const TYPE_GROUPS = [
   {
     id: 'type:switch',
-    labelKey: 'avatar-lab.params.group.switch',
+    labelKey: 'model.params.group.switch',
     types: ['bool', 'trigger'] as const,
   },
-  { id: 'type:int', labelKey: 'avatar-lab.params.group.int', types: ['int'] as const },
+  {
+    id: 'type:int',
+    labelKey: 'model.params.group.int',
+    types: ['int'] as const,
+  },
   {
     id: 'type:float',
-    labelKey: 'avatar-lab.params.group.float',
+    labelKey: 'model.params.group.float',
     types: ['float'] as const,
   },
 ];

@@ -9,13 +9,13 @@
  * 隐私模式 / 配额满时所有操作都静默降级，页面照常走网络。
  */
 
-const DB_NAME = 'mahiro-avatar-lab';
+const DB_NAME = 'mahiro-model';
 const DB_VERSION = 1;
 const STORE = 'kv';
 
-const BUNDLE_PREFIX = 'mahiro:avatar-lab:bundle:';
+const BUNDLE_PREFIX = 'mahiro:model:bundle:';
 const BUNDLE_LATEST = `${BUNDLE_PREFIX}latest`;
-const PARAMS_KEY = 'mahiro:avatar-lab:params';
+const PARAMS_KEY = 'mahiro:model:params';
 
 export interface CachedBundle {
   sha1: string;

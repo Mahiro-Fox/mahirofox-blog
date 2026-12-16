@@ -7,7 +7,7 @@ import {
   isUnusedParam,
   suggestQuickParams,
   VRC_RUNTIME_DEFAULTS,
-} from '@/lib/avatar-lab/param-roles';
+} from '@/lib/model/param-roles';
 import { parseBundle } from '@/lib/unity-animator/bundle';
 import type { AvatarBundle, TreeChild } from '@/lib/unity-animator/types';
 

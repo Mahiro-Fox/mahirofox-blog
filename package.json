@@ -19,7 +19,6 @@
     "test": "vitest run",
     "movies": "tsx scripts/movies.ts",
     "avatar:diagnose": "tsx scripts/avatar-diagnose.ts",
-    "facial-presets": "tsx scripts/facial-presets.ts",
     "ncm:verify": "tsx scripts/ncm-verify.ts"
   },
   "packageManager": "pnpm@10.14.0",

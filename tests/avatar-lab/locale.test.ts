@@ -3,30 +3,30 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
- * 文案表守卫：cn / en 必须同键、非空，且都用 `avatar-lab.` 前缀。
- * 组件里 `t('avatar-lab.xxx')` 拼错时，这个测试是唯一能在 CI 抓到的环节。
+ * 文案表守卫：cn / en 必须同键、非空，且都用 `model.` 前缀。
+ * 组件里 `t('model.xxx')` 拼错时，这个测试是唯一能在 CI 抓到的环节。
  */
 const locale = JSON.parse(
   readFileSync(
     path.resolve(
       import.meta.dirname,
-      '../../public/language/experience/avatar-lab/locale.json'
+      '../../public/language/experience/model/locale.json'
     ),
     'utf8'
   )
 ) as Record<string, Record<string, string>>;
 
-describe('avatar-lab locale', () => {
+describe('model locale', () => {
   it('cn / en 键集合一致', () => {
     const cn = Object.keys(locale.cn).sort();
     const en = Object.keys(locale.en).sort();
     expect(en).toEqual(cn);
   });
 
-  it('没有空文案，且全部使用 avatar-lab. 前缀', () => {
+  it('没有空文案，且全部使用 model. 前缀', () => {
     for (const lang of ['cn', 'en']) {
       for (const [key, value] of Object.entries(locale[lang])) {
-        expect(key.startsWith('avatar-lab.'), `${lang}: ${key}`).toBe(true);
+        expect(key.startsWith('model.'), `${lang}: ${key}`).toBe(true);
         expect(value.trim().length, `${lang}: ${key}`).toBeGreaterThan(0);
       }
     }

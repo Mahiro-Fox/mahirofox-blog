@@ -9,8 +9,8 @@ import {
   type GLTF,
 } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { loadLabInstance } from '@/lib/avatar-lab/vrm-instance';
-import { createVrmScheduler } from '@/lib/avatar-lab/vrm-scheduler';
+import { loadLabInstance } from '@/lib/model/vrm-instance';
+import { createVrmScheduler } from '@/lib/model/vrm-scheduler';
 import { clip, makeBundle } from '../unity-animator/fixtures';
 
 afterEach(() => {

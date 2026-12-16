@@ -1,17 +1,17 @@
 'use server';
 
 import { randomUUID } from 'crypto';
-import { revalidatePath } from 'next/cache';
 import { MAX_FILE_SIZE } from '@/constant';
+import { revalidatePath } from 'next/cache';
 import { deleteR2Object, listR2Objects } from '@/lib/cloudflare/r2';
+import { goFetch, withGoAuth } from '@/lib/integrations/go-api';
 import {
   MAX_VIEWER_BUNDLE_SIZE,
   type ViewerModel,
   type ViewerModelAdmin,
   type ViewerModelInput,
   type ViewerModelUpdate,
-} from '@/lib/experience/viewer-model-types';
-import { goFetch, withGoAuth } from '@/lib/integrations/go-api';
+} from '@/lib/model/viewer-model-types';
 import { putUploadFile, uploadFileExists } from '@/lib/storage/uploads';
 import { parseBundle } from '@/lib/unity-animator/bundle';
 import {
@@ -246,7 +246,10 @@ export async function adminUploadViewerAnimation(
         });
         return {
           success: true,
-          data: { name: stripExtension(fileName), url: `/uploads/${dir}/${fileName}` },
+          data: {
+            name: stripExtension(fileName),
+            url: `/uploads/${dir}/${fileName}`,
+          },
         };
       } catch (error) {
         logger.error('上传 VRMA 动画失败', error);
@@ -318,9 +321,7 @@ export async function adminUploadViewerBundle(
           fileName,
           version: validated.version,
           clips: Object.keys(validated.clips).length,
-          params: Array.isArray(validated.params)
-            ? validated.params.length
-            : 0,
+          params: Array.isArray(validated.params) ? validated.params.length : 0,
           userId: user.id,
         });
         return { success: true, data: { url, name: fileName } };
@@ -369,7 +370,9 @@ export async function adminUploadViewerExpressionPreset(
     'models:upload',
     async (user) => {
       try {
-        const dir = normalizePresetsPrefix(String(formData.get('prefix') ?? ''));
+        const dir = normalizePresetsPrefix(
+          String(formData.get('prefix') ?? '')
+        );
         const file = assertFile(formData.get('file'), '.anim');
         const fileName = sanitizeFileName(file.name);
         const buffer = Buffer.from(await file.arrayBuffer());
@@ -385,7 +388,11 @@ export async function adminUploadViewerExpressionPreset(
         });
         return {
           success: true,
-          data: { name: fileName, key: `${dir}${fileName}`, size: buffer.length },
+          data: {
+            name: fileName,
+            key: `${dir}${fileName}`,
+            size: buffer.length,
+          },
         };
       } catch (error) {
         logger.error('上传表情预设失败', error);

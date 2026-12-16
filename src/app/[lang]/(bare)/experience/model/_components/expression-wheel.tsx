@@ -19,7 +19,6 @@
  *   点轮盘外 / Esc 关闭，适合够宽够高的画布；
  * - `modal`：窄屏兜底，居中弹窗 + 遮罩（原行为）。
  */
-
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { useT } from '@/i18n/dictionary-provider';
@@ -37,7 +36,7 @@ import {
   wheelSlotAt,
   type MenuIndex,
   type ParamWrite,
-} from '@/lib/avatar-lab/menu';
+} from '@/lib/model/menu';
 import type { AvatarBundle, MenuControl } from '@/lib/unity-animator/types';
 
 const SIZE = 520;
@@ -97,7 +96,9 @@ function fillPath(from: number, to: number, unit: number): string {
 
 function clip(text: string, max = 12): string {
   const chars = [...text.trim()];
-  return chars.length > max ? `${chars.slice(0, max).join('')}…` : chars.join('');
+  return chars.length > max
+    ? `${chars.slice(0, max).join('')}…`
+    : chars.join('');
 }
 
 export function ExpressionWheel({
@@ -155,7 +156,7 @@ export function ExpressionWheel({
   const pageId = stack[stack.length - 1];
   const quickPage = pageId === QUICK_PAGE_ID;
   const page = quickPage ? null : (index.pages.get(pageId) ?? index.root);
-  const quickLabel = t('avatar-lab.wheel.quickActions');
+  const quickLabel = t('model.wheel.quickActions');
 
   const options = useMemo<WheelSlot[]>(() => {
     if (quickPage)
@@ -247,7 +248,7 @@ export function ExpressionWheel({
           onResetHeight();
           return;
         case 'releasePoses':
-          showNotice(t('avatar-lab.wheel.releasePosesHint'));
+          showNotice(t('model.wheel.releasePosesHint'));
           return;
       }
     },
@@ -293,7 +294,7 @@ export function ExpressionWheel({
       const y = ((event.clientY - rect.top) / rect.height) * SIZE;
       const from = -90 - step / 2 + slot * step;
       const degrees = (Math.atan2(y - CX, x - CX) * 180) / Math.PI;
-      const delta = ((degrees - from) % 360 + 360) % 360;
+      const delta = (((degrees - from) % 360) + 360) % 360;
       return Math.min(1, Math.max(0, delta / step));
     },
     [step]
@@ -327,7 +328,10 @@ export function ExpressionWheel({
       }
       return;
     }
-    if (control?.type === 'TwoAxisPuppet' || control?.type === 'FourAxisPuppet') {
+    if (
+      control?.type === 'TwoAxisPuppet' ||
+      control?.type === 'FourAxisPuppet'
+    ) {
       event.preventDefault();
       dragRef.current = {
         control,
@@ -422,7 +426,7 @@ export function ExpressionWheel({
   const describe = (slot: WheelSlot) => {
     switch (slot.kind) {
       case 'back':
-        return { glyph: '↩', glyphSize: 26, label: t('avatar-lab.wheel.back') };
+        return { glyph: '↩', glyphSize: 26, label: t('model.wheel.back') };
       case 'quick':
         return { glyph: '⚡', glyphSize: 24, label: quickLabel };
       case 'height': {
@@ -430,27 +434,27 @@ export function ExpressionWheel({
         return {
           glyph: shown == null ? '—' : `${shown.toFixed(2)}m`,
           glyphSize: 15,
-          label: t('avatar-lab.wheel.avatarHeight'),
+          label: t('model.wheel.avatarHeight'),
         };
       }
       case 'resetAvatar':
         return {
           glyph: '🔄',
           glyphSize: 22,
-          label: t('avatar-lab.wheel.resetAvatar'),
+          label: t('model.wheel.resetAvatar'),
         };
       case 'resetHeight':
         return {
           glyph: '📐',
           glyphSize: 22,
-          label: t('avatar-lab.wheel.resetHeight'),
+          label: t('model.wheel.resetHeight'),
         };
       case 'releasePoses':
         return {
           glyph: '🧘',
           glyphSize: 22,
-          label: t('avatar-lab.wheel.releasePoses'),
-          tooltip: t('avatar-lab.wheel.releasePosesHint'),
+          label: t('model.wheel.releasePoses'),
+          tooltip: t('model.wheel.releasePosesHint'),
           muted: true,
         };
       case 'control': {
@@ -484,166 +488,171 @@ export function ExpressionWheel({
         className={docked ? 'relative' : 'relative w-[min(80vh,660px)]'}
         style={docked ? { width: size } : undefined}
       >
-          <svg
-            ref={svgRef}
-            viewBox={`0 0 ${SIZE} ${SIZE}`}
-            className="text-foreground w-full select-none"
-            onPointerMove={handleSvgPointerMove}
-            onPointerLeave={() => {
-              setCursor(null);
-              setHoverSlot(null);
-            }}
-          >
-            {slots.map((slot, slotIndex) => {
-              const from = -90 - step / 2 + slotIndex * step;
-              const to = from + step;
-              const mid = -90 + slotIndex * step;
-              const info = describe(slot);
-              const active = hoverSlot === slotIndex || dragSlot === slotIndex;
-              const control = slot.kind === 'control' ? slot.control : null;
-              const on =
-                control != null && isControlOn(control, current(control.param));
-              const radial =
-                control?.type === 'RadialPuppet'
-                  ? (preview[control.name] ??
-                    radialFill(current(control.subParams?.[0])))
-                  : slot.kind === 'height'
-                    ? heightToUnit(
-                        heightPreview ??
-                          height ??
-                          baseHeight ??
-                          HEIGHT_FALLBACK_METERS
-                      )
-                    : null;
-              const key =
-                slot.kind === 'control'
-                  ? `c-${slot.control.name}-${slotIndex}`
-                  : `${slot.kind}-${slotIndex}`;
-              const [tx, ty] = polar((OUTER + INNER) / 2, mid);
-              const dragOnly =
-                slot.kind === 'height' ||
-                control?.type === 'RadialPuppet' ||
-                control?.type === 'TwoAxisPuppet' ||
-                control?.type === 'FourAxisPuppet';
+        <svg
+          ref={svgRef}
+          viewBox={`0 0 ${SIZE} ${SIZE}`}
+          className="text-foreground w-full select-none"
+          onPointerMove={handleSvgPointerMove}
+          onPointerLeave={() => {
+            setCursor(null);
+            setHoverSlot(null);
+          }}
+        >
+          {slots.map((slot, slotIndex) => {
+            const from = -90 - step / 2 + slotIndex * step;
+            const to = from + step;
+            const mid = -90 + slotIndex * step;
+            const info = describe(slot);
+            const active = hoverSlot === slotIndex || dragSlot === slotIndex;
+            const control = slot.kind === 'control' ? slot.control : null;
+            const on =
+              control != null && isControlOn(control, current(control.param));
+            const radial =
+              control?.type === 'RadialPuppet'
+                ? (preview[control.name] ??
+                  radialFill(current(control.subParams?.[0])))
+                : slot.kind === 'height'
+                  ? heightToUnit(
+                      heightPreview ??
+                        height ??
+                        baseHeight ??
+                        HEIGHT_FALLBACK_METERS
+                    )
+                  : null;
+            const key =
+              slot.kind === 'control'
+                ? `c-${slot.control.name}-${slotIndex}`
+                : `${slot.kind}-${slotIndex}`;
+            const [tx, ty] = polar((OUTER + INNER) / 2, mid);
+            const dragOnly =
+              slot.kind === 'height' ||
+              control?.type === 'RadialPuppet' ||
+              control?.type === 'TwoAxisPuppet' ||
+              control?.type === 'FourAxisPuppet';
 
-              return (
-                <g key={key}>
-                  {info.tooltip && <title>{info.tooltip}</title>}
-                  <path
-                    d={sectorPath(from, to)}
-                    className={`stroke-border ${
-                      docked
-                        ? active
-                          ? 'fill-accent/90'
-                          : 'fill-background/80'
-                        : active
-                          ? 'fill-accent'
-                          : 'fill-muted'
-                    } ${dragOnly ? 'cursor-crosshair' : 'cursor-pointer'} ${
-                      info.muted ? 'opacity-60' : ''
-                    }`}
-                    strokeWidth={1}
-                    onPointerDown={(event) =>
-                      handlePointerDown(slotIndex, slot, event)
-                    }
-                    onClick={() => {
-                      if (!dragOnly) activate(slot);
-                    }}
-                  />
-                  {radial !== null && radial > 0 && (
-                    <path
-                      d={fillPath(from, to, radial)}
-                      className="fill-primary/30 pointer-events-none"
-                    />
-                  )}
-                  {on && (
-                    <path
-                      d={sectorPath(from + 0.5, to - 0.5)}
-                      className="fill-primary/20 stroke-primary pointer-events-none"
-                      strokeWidth={2}
-                    />
-                  )}
-                  <text
-                    x={tx}
-                    y={ty - 8}
-                    textAnchor="middle"
-                    className="fill-current pointer-events-none"
-                    style={{ fontSize: fs(info.glyphSize) }}
-                  >
-                    {info.glyph}
-                  </text>
-                  <text
-                    x={tx}
-                    y={ty + 18}
-                    textAnchor="middle"
-                    className={`pointer-events-none fill-current ${info.muted ? 'opacity-60' : ''}`}
-                    style={{ fontSize: fs(12) }}
-                  >
-                    {clip(info.label, labelMax)}
-                  </text>
-                </g>
-              );
-            })}
-
-            <circle
-              cx={CX}
-              cy={CX}
-              r={INNER - 8}
-              className={`${
-                docked ? 'fill-background/85' : 'fill-background'
-              } stroke-border pointer-events-none`}
-              strokeWidth={1}
-            />
-            <text
-              x={CX}
-              y={CX - 4}
-              textAnchor="middle"
-              className="fill-current pointer-events-none"
-              style={{ fontSize: fs(13) }}
-            >
-              {clip(pageTitle, docked ? 10 : 12)}
-            </text>
-            <text
-              x={CX}
-              y={CX + 16}
-              textAnchor="middle"
-              className="fill-muted-foreground pointer-events-none"
-              style={{ fontSize: docked ? 13.5 : 10 }}
-            >
-              {t('avatar-lab.wheel.hint')}
-            </text>
-
-            {cursor && (
-              <g className="pointer-events-none">
-                <circle
-                  cx={cursor.x}
-                  cy={cursor.y}
-                  r={11}
-                  className="fill-background/30 stroke-primary"
-                  strokeWidth={1.5}
+            return (
+              <g key={key}>
+                {info.tooltip && <title>{info.tooltip}</title>}
+                <path
+                  d={sectorPath(from, to)}
+                  className={`stroke-border ${
+                    docked
+                      ? active
+                        ? 'fill-accent/90'
+                        : 'fill-background/80'
+                      : active
+                        ? 'fill-accent'
+                        : 'fill-muted'
+                  } ${dragOnly ? 'cursor-crosshair' : 'cursor-pointer'} ${
+                    info.muted ? 'opacity-60' : ''
+                  }`}
+                  strokeWidth={1}
+                  onPointerDown={(event) =>
+                    handlePointerDown(slotIndex, slot, event)
+                  }
+                  onClick={() => {
+                    if (!dragOnly) activate(slot);
+                  }}
                 />
-                <circle cx={cursor.x} cy={cursor.y} r={2} className="fill-primary" />
+                {radial !== null && radial > 0 && (
+                  <path
+                    d={fillPath(from, to, radial)}
+                    className="fill-primary/30 pointer-events-none"
+                  />
+                )}
+                {on && (
+                  <path
+                    d={sectorPath(from + 0.5, to - 0.5)}
+                    className="fill-primary/20 stroke-primary pointer-events-none"
+                    strokeWidth={2}
+                  />
+                )}
+                <text
+                  x={tx}
+                  y={ty - 8}
+                  textAnchor="middle"
+                  className="pointer-events-none fill-current"
+                  style={{ fontSize: fs(info.glyphSize) }}
+                >
+                  {info.glyph}
+                </text>
+                <text
+                  x={tx}
+                  y={ty + 18}
+                  textAnchor="middle"
+                  className={`pointer-events-none fill-current ${info.muted ? 'opacity-60' : ''}`}
+                  style={{ fontSize: fs(12) }}
+                >
+                  {clip(info.label, labelMax)}
+                </text>
               </g>
-            )}
-          </svg>
-        </div>
+            );
+          })}
 
-        {notice && (
-          <p
-            className={`text-amber-600 text-[11px] ${docked ? 'bg-background/85 rounded-md px-2 py-0.5' : ''}`}
-            role="status"
+          <circle
+            cx={CX}
+            cy={CX}
+            r={INNER - 8}
+            className={`${
+              docked ? 'fill-background/85' : 'fill-background'
+            } stroke-border pointer-events-none`}
+            strokeWidth={1}
+          />
+          <text
+            x={CX}
+            y={CX - 4}
+            textAnchor="middle"
+            className="pointer-events-none fill-current"
+            style={{ fontSize: fs(13) }}
           >
-            {notice}
-          </p>
-        )}
-        {layout.overflow > 0 && (
-          <p
-            className={`text-muted-foreground text-[10px] ${docked ? 'bg-background/85 rounded-md px-2 py-0.5' : ''}`}
+            {clip(pageTitle, docked ? 10 : 12)}
+          </text>
+          <text
+            x={CX}
+            y={CX + 16}
+            textAnchor="middle"
+            className="fill-muted-foreground pointer-events-none"
+            style={{ fontSize: docked ? 13.5 : 10 }}
           >
-            {t('avatar-lab.wheel.overflow', { count: layout.overflow })}
-          </p>
-        )}
+            {t('model.wheel.hint')}
+          </text>
+
+          {cursor && (
+            <g className="pointer-events-none">
+              <circle
+                cx={cursor.x}
+                cy={cursor.y}
+                r={11}
+                className="fill-background/30 stroke-primary"
+                strokeWidth={1.5}
+              />
+              <circle
+                cx={cursor.x}
+                cy={cursor.y}
+                r={2}
+                className="fill-primary"
+              />
+            </g>
+          )}
+        </svg>
       </div>
+
+      {notice && (
+        <p
+          className={`text-[11px] text-amber-600 ${docked ? 'bg-background/85 rounded-md px-2 py-0.5' : ''}`}
+          role="status"
+        >
+          {notice}
+        </p>
+      )}
+      {layout.overflow > 0 && (
+        <p
+          className={`text-muted-foreground text-[10px] ${docked ? 'bg-background/85 rounded-md px-2 py-0.5' : ''}`}
+        >
+          {t('model.wheel.overflow', { count: layout.overflow })}
+        </p>
+      )}
+    </div>
   );
 
   if (docked) {
@@ -653,14 +662,14 @@ export function ExpressionWheel({
         <button
           type="button"
           tabIndex={-1}
-          aria-label={t('avatar-lab.wheel.close')}
+          aria-label={t('model.wheel.close')}
           onClick={onClose}
           className="absolute inset-0 cursor-default"
         />
         {/* right-14 / 按钮同样内缩：让开站点右下角悬浮的聊天按钮（fixed right-6 bottom-6 z-50） */}
         <div
           role="dialog"
-          aria-label={t('avatar-lab.wheel.title')}
+          aria-label={t('model.wheel.title')}
           className="absolute right-14 bottom-12 flex flex-col items-end gap-1"
         >
           {content}
@@ -674,11 +683,11 @@ export function ExpressionWheel({
       className="bg-background/75 fixed inset-0 z-50 grid place-items-center backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label={t('avatar-lab.wheel.title')}
+      aria-label={t('model.wheel.title')}
     >
       <button
         type="button"
-        aria-label={t('avatar-lab.wheel.close')}
+        aria-label={t('model.wheel.close')}
         onClick={onClose}
         className="border-border bg-background/80 hover:bg-muted absolute top-4 right-4 rounded-md border px-2 py-1 text-[11px]"
       >
