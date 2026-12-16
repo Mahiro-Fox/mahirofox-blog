@@ -3,6 +3,9 @@ import { adminGetViewerModels } from '@/actions/admin/viewer-model-actions';
 import { requirePermission } from '@/lib/auth/permissions';
 import ViewerModelsClient from './viewer-models-client';
 
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
 export default async function ViewerModelsAdminPage() {
   const permissionCheck = await requirePermission('models:read');
   if (!permissionCheck.allowed) {

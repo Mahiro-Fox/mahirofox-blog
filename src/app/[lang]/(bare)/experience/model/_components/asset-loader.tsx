@@ -10,6 +10,7 @@ import { useT } from '@/i18n/dictionary-provider';
 export function AssetLoader({
   source,
   fileName,
+  modelName,
   cached,
   warning,
   compat,
@@ -18,6 +19,7 @@ export function AssetLoader({
 }: {
   source: 'default' | 'local';
   fileName: string | null;
+  modelName?: string | null;
   cached: boolean;
   warning: string | null;
   /** bundle 版本低于运行时（旧导出仍可用，只是缺新字段） */
@@ -37,7 +39,7 @@ export function AssetLoader({
         <span className="text-muted-foreground shrink-0 font-mono text-[10px]">
           {source === 'local'
             ? `${t('model.assets.local')}${fileName ? ` · ${fileName}` : ''}`
-            : t('model.assets.default')}
+            : (modelName || t('model.assets.default'))}
           {cached ? ` · ${t('model.assets.cached')}` : ''}
         </span>
       </div>

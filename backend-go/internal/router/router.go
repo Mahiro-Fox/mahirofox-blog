@@ -126,7 +126,6 @@ func RegisterRoutes(r *gin.Engine, db *gorm.DB, cfg *config.Config, redisClient 
 		viewerModelsAdmin.POST("", middleware.RequirePermission(store, "models:create"), handler.CreateViewerModelHandler(store))
 		viewerModelsAdmin.PUT("/:id", middleware.RequirePermission(store, "models:update"), handler.UpdateViewerModelHandler(store))
 		viewerModelsAdmin.DELETE("/:id", middleware.RequirePermission(store, "models:delete"), handler.DeleteViewerModelHandler(store))
-		viewerModelsAdmin.POST("/:id/assets-version", middleware.RequirePermission(store, "models:update"), handler.IncrementViewerModelAssetsVersionHandler(store))
 	}
 
 	// music 路由（公开读 + 管理端写分离）

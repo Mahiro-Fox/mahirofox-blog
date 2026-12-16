@@ -1,6 +1,6 @@
 'use client';
 
-import { Edit, FolderCog, Loader2, RefreshCw, Trash2 } from 'lucide-react';
+import { Edit, Loader2, RefreshCw, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useCallback, useState } from 'react';
 import {
@@ -18,7 +18,6 @@ import { Badge } from '@/components/shadcn-ui/badge';
 import { Button } from '@/components/shadcn-ui/button';
 import type { ViewerModelAdmin } from '@/lib/model/viewer-model-types';
 import { ModelFormDialog } from './model-form-dialog';
-import { PresetResourceDialog } from './preset-resource-dialog';
 
 interface ViewerModelsClientProps {
   initialModels: ViewerModelAdmin[];
@@ -39,9 +38,6 @@ export default function ViewerModelsClient({
   );
   const [deleting, setDeleting] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
-  const [resourceModel, setResourceModel] = useState<ViewerModelAdmin | null>(
-    null
-  );
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -156,7 +152,7 @@ export default function ViewerModelsClient({
                       <Badge
                         variant={model.bundleUrl ? 'default' : 'secondary'}
                       >
-                        {model.bundleUrl ? '已配 Bundle' : '仅 VRM'}
+                        {model.bundleUrl ? '已配 Bundle' : '缺少 Bundle'}
                       </Badge>
                     </div>
                     <p className="text-muted-foreground mt-1 truncate text-xs">
@@ -168,9 +164,7 @@ export default function ViewerModelsClient({
                       </p>
                     )}
                     <p className="text-muted-foreground mt-1 text-xs">
-                      动画 {model.animations?.length ?? 0} · 部件{' '}
-                      {model.parts?.length ?? 0} · 预设版本 v
-                      {model.assetsVersion}
+                      排序 {model.sortOrder} · 资源版本 v{model.assetsVersion}
                     </p>
                   </div>
                   <Button
@@ -200,15 +194,6 @@ export default function ViewerModelsClient({
                   <Button
                     type="button"
                     size="sm"
-                    variant="outline"
-                    onClick={() => setResourceModel(model)}
-                  >
-                    <FolderCog className="mr-1 h-4 w-4" />
-                    预设资源
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
                     variant="ghost"
                     onClick={() => setDeleteTarget(model)}
                   >
@@ -231,26 +216,6 @@ export default function ViewerModelsClient({
         onSaved={reload}
       />
 
-      <PresetResourceDialog
-        model={resourceModel}
-        open={Boolean(resourceModel)}
-        onOpenChange={(open) => {
-          if (!open) setResourceModel(null);
-        }}
-        onVersionChange={(slug, version) => {
-          setModels((prev) =>
-            prev.map((item) =>
-              item.id === slug ? { ...item, assetsVersion: version } : item
-            )
-          );
-          setResourceModel((prev) =>
-            prev && prev.id === slug
-              ? { ...prev, assetsVersion: version }
-              : prev
-          );
-        }}
-      />
-
       <DeleteConfirmDialog
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => {
@@ -260,7 +225,7 @@ export default function ViewerModelsClient({
         description={
           <>
             确定删除模型 “{deleteTarget?.name}” 吗？此操作不会删除 R2
-            上的模型与动画文件。
+            上的模型文件。
           </>
         }
         onConfirm={() => void handleDelete()}

@@ -1,11 +1,22 @@
 'use client';
 
+import { Boxes, Loader2, RefreshCw } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent as ReactDragEvent } from 'react';
+import { getPublicViewerModels } from '@/actions/admin/viewer-model-actions';
+import { Button } from '@/components/shadcn-ui/button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/shadcn-ui/select';
 import { SplitPane } from '@/components/shared/split-pane';
 import { WebGLGuard } from '@/components/shared/webgl-guard';
 import { useT } from '@/i18n/dictionary-provider';
+import { withAssetVersion } from '@/lib/model/asset-url';
 import {
   readCachedBundle,
   readParamSnapshot,
@@ -25,6 +36,7 @@ import {
   sanitizeQuickPins,
   writeQuickPins,
 } from '@/lib/model/quick-pins';
+import type { ViewerModel } from '@/lib/model/viewer-model-types';
 import { isMobileDevice } from '@/lib/shared/device';
 import type { Animator } from '@/lib/unity-animator/animator';
 import {
@@ -57,24 +69,6 @@ const LabCanvas = dynamic(
     ),
   }
 );
-
-const DEFAULT_AVATAR = 'koharu';
-
-/**
- * 资产入口：默认 `public/avatar/<id>/bundle.json`。
- * 换模型测试走查询参数（`?avatar=eku`），不需要改代码——参数面板、常用区全部按
- * bundle 内容推断，不认任何模型私有的名字。
- */
-function resolveBundlePath(): { url: string; avatar: string } {
-  const fallback = {
-    url: `/avatar/${DEFAULT_AVATAR}/bundle.json`,
-    avatar: DEFAULT_AVATAR,
-  };
-  if (typeof window === 'undefined') return fallback;
-  const id = new URLSearchParams(window.location.search).get('avatar');
-  if (!id || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id)) return fallback;
-  return { url: `/avatar/${id}/bundle.json`, avatar: id };
-}
 
 const DEBUG_KEY = 'mahiro:model:debug';
 
@@ -177,6 +171,11 @@ export function Model() {
   const [loading, setLoading] = useState(true);
   // 常用区自选：null = 用按用法推断的结果；数组 = 用户自己定的（空数组也算）
   const [quickPins, setQuickPins] = useState<string[] | null>(null);
+  const [models, setModels] = useState<ViewerModel[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(true);
+  const [modelsError, setModelsError] = useState<string | null>(null);
+  const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
+  const modelsRequest = useRef(0);
 
   // 播放时间放在可变对象里：每帧读写不触发 React 重渲染
   const controls = useRef<LabControls>({ playing: true, time: 0 });
@@ -268,6 +267,7 @@ export function Model() {
       signal: AbortSignal,
       local?: { name: string; file?: File; warning: string | null }
     ) => {
+      if (signal.aborted) return;
       const initial = await initialValues(next, sha1);
       if (signal.aborted) return;
 
@@ -305,65 +305,181 @@ export function Model() {
     [restartCanvas]
   );
 
-  /**
-   * 默认资产：先吃 IndexedDB 缓存（立即可用），再向后端 revalidate。
-   * 网络失败但有缓存时保留缓存内容，不把页面变成错误页。
-   */
-  const loadDefault = useCallback(async () => {
-    const signal = startLoad();
-    setLoading(true);
-    setError(null);
-    let usedCache = false;
-    const { url } = resolveBundlePath();
+  const activeModel = useMemo(() => {
+    if (models.length === 0) return null;
+    return models.find((model) => model.id === selectedModelId) ?? models[0];
+  }, [models, selectedModelId]);
 
-    const cachedEntry = await readCachedBundle(url);
-    if (signal.aborted) return;
-    if (cachedEntry) {
-      try {
-        const parsed = parseBundle(JSON.parse(cachedEntry.text));
-        if (signal.aborted) return;
-        await installBundle(parsed, cachedEntry.sha1, true, signal);
-        usedCache = true;
-      } catch {
-        // 缓存坏了就当没有，继续走网络
-      }
-    }
-
+  const loadModels = useCallback(async () => {
+    const requestId = ++modelsRequest.current;
+    setModelsLoading(true);
+    setModelsError(null);
     try {
-      const res = await fetch(url, { cache: 'no-cache', signal });
-      if (!res.ok) throw new Error(`bundle 请求失败：${res.status}`);
-      const text = await res.text();
-      const sha1 = await sha1Hex(text);
-      if (signal.aborted) return;
-      if (usedCache && sha1 && cachedEntry?.sha1 === sha1) {
-        // 内容没变；缓存已经装上，只刷新时间戳
-        void writeCachedBundle({ sha1, text, url, savedAt: Date.now() });
-      } else {
-        const parsed = parseBundle(JSON.parse(text));
-        if (signal.aborted) return;
-        await installBundle(parsed, sha1, false, signal);
-        if (sha1)
-          void writeCachedBundle({ sha1, text, url, savedAt: Date.now() });
+      const list = await getPublicViewerModels();
+      if (requestId !== modelsRequest.current) return;
+      if (!list) {
+        setModels([]);
+        setSelectedModelId(null);
+        setModelsError(t('model.models.error'));
+        setLoading(false);
+        return;
       }
-    } catch (err) {
-      if (signal.aborted) return;
-      if (!usedCache) {
+      const available = list.filter(
+        (model) =>
+          model && model.id && model.url?.trim() && model.bundleUrl?.trim()
+      );
+      setModels(available);
+      setLoading(available.length > 0);
+      setSelectedModelId((prev) =>
+        prev && available.some((model) => model.id === prev)
+          ? prev
+          : (available[0]?.id ?? null)
+      );
+    } catch {
+      if (requestId !== modelsRequest.current) return;
+      setModels([]);
+      setSelectedModelId(null);
+      setModelsError(t('model.models.error'));
+      setLoading(false);
+    } finally {
+      if (requestId === modelsRequest.current) setModelsLoading(false);
+    }
+  }, [t]);
+
+  /**
+   * 远程资产：先吃 IndexedDB 缓存（立即可用），再向后端 revalidate。
+   * bundleUrl 与 VRM url 都带 version 参数且后台 VRM 覆盖 bundle 内 avatar.vrm，
+   * 缓存命中与网络刷新两条路径都按当前模型重新对齐。
+   */
+  const loadRemoteModel = useCallback(
+    async (model: ViewerModel) => {
+      const signal = startLoad();
+      setLoading(true);
+      setError(null);
+      setAssetWarning(null);
+      setCached(false);
+      setSource('default');
+      setFileName(null);
+      setWheelOpen(false);
+      setBundle(null);
+      setBundleSha1(null);
+      setClipKey(null);
+      setQuickPins(null);
+      setWeights(null);
+      setSolo(null);
+      setBaseHeight(null);
+      setHeight(null);
+      valuesRef.current = {};
+      setValues({});
+      restartCanvas();
+
+      const bundleUrl = model.bundleUrl?.trim();
+      if (!bundleUrl) {
+        if (signal.aborted) return;
+        setLoading(false);
         setError({
           kind: 'bundle',
-          message: err instanceof Error ? err.message : String(err),
+          message: t('model.models.missing_bundle'),
         });
-      } else {
-        setAssetWarning(err instanceof Error ? err.message : String(err));
+        return;
       }
-    } finally {
-      if (!signal.aborted) setLoading(false);
-    }
-  }, [installBundle, startLoad]);
+
+      const version = model.assetsVersion ?? 0;
+      const vrmUrl = withAssetVersion(model.url, version);
+      const fetchUrl = withAssetVersion(bundleUrl, version);
+      let usedCache = false;
+
+      const cachedEntry = await readCachedBundle(fetchUrl);
+      if (signal.aborted) return;
+      if (cachedEntry) {
+        try {
+          const parsed = parseBundle(JSON.parse(cachedEntry.text));
+          // 后台 VRM 地址始终覆盖 bundle.json 里的 avatar.vrm
+          parsed.avatar.vrm = vrmUrl;
+          if (signal.aborted) return;
+          await installBundle(parsed, cachedEntry.sha1, true, signal);
+          if (signal.aborted) return;
+          usedCache = true;
+        } catch {
+          // 缓存坏了就当没有，继续走网络
+        }
+      }
+
+      try {
+        const res = await fetch(fetchUrl, { cache: 'no-cache', signal });
+        if (!res.ok) throw new Error(`bundle 请求失败：${res.status}`);
+        const text = await res.text();
+        const sha1 = await sha1Hex(text);
+        if (signal.aborted) return;
+        if (usedCache && sha1 && cachedEntry?.sha1 === sha1) {
+          // 内容没变；缓存里已按当前 VRM 装上，只刷新时间戳
+          void writeCachedBundle({
+            sha1,
+            text,
+            url: fetchUrl,
+            savedAt: Date.now(),
+          });
+        } else {
+          const parsed = parseBundle(JSON.parse(text));
+          parsed.avatar.vrm = vrmUrl;
+          if (signal.aborted) return;
+          await installBundle(parsed, sha1, false, signal);
+          if (signal.aborted) return;
+          if (sha1)
+            void writeCachedBundle({
+              sha1,
+              text,
+              url: fetchUrl,
+              savedAt: Date.now(),
+            });
+        }
+      } catch (err) {
+        if (signal.aborted) return;
+        if (!usedCache) {
+          setError({
+            kind: 'bundle',
+            message: err instanceof Error ? err.message : String(err),
+          });
+        } else {
+          setAssetWarning(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (!signal.aborted) setLoading(false);
+      }
+    },
+    [installBundle, restartCanvas, startLoad, t]
+  );
+
+  const handleSelectModel = useCallback(
+    (id: string) => {
+      if (id === selectedModelId) return;
+      pendingLoad.current?.abort();
+      setWheelOpen(false);
+      setBundle(null);
+      setBundleSha1(null);
+      setClipKey(null);
+      setQuickPins(null);
+      valuesRef.current = {};
+      setValues({});
+      setError(null);
+      setLoading(true);
+      setSource('default');
+      setFileName(null);
+      setAssetWarning(null);
+      restartCanvas();
+      setSelectedModelId(id);
+    },
+    [restartCanvas, selectedModelId]
+  );
 
   useEffect(() => {
-    if (mobile !== false) return;
-    void loadDefault();
-  }, [mobile, loadDefault]);
+    void loadModels();
+  }, [loadModels]);
+
+  useEffect(() => {
+    if (mobile !== false || !activeModel) return;
+    void loadRemoteModel(activeModel);
+  }, [mobile, activeModel, loadRemoteModel]);
 
   // 参数快照：改动停下 1.2s 后落库，刷新页面恢复
   useEffect(() => {
@@ -649,10 +765,15 @@ export function Model() {
     [installBundle, startLoad, t]
   );
 
+  const handleReloadAssets = useCallback(() => {
+    if (activeModel) void loadRemoteModel(activeModel);
+    else void loadModels();
+  }, [activeModel, loadModels, loadRemoteModel]);
+
   const handleReset = useCallback(() => {
     setWheelOpen(false);
-    void loadDefault();
-  }, [loadDefault]);
+    handleReloadAssets();
+  }, [handleReloadAssets]);
 
   const handleRetry = useCallback(() => {
     setError(null);
@@ -731,6 +852,92 @@ export function Model() {
             ref={canvasRef}
             className="border-border bg-muted/20 relative h-[60vh] overflow-hidden rounded-xl border xl:h-[calc(100dvh-5.5rem)]"
           >
+            <div className="absolute top-2 left-2 z-20 w-[min(18rem,calc(100%-4rem))]">
+              <div className="bg-background/85 border-border rounded-lg border p-2 shadow-sm backdrop-blur-[2px]">
+                <div className="text-muted-foreground mb-1 flex items-center gap-1.5 text-[10px]">
+                  <Boxes className="size-3.5" aria-hidden />
+                  <span>{t('model.models.label')}</span>
+                </div>
+                {modelsLoading ? (
+                  <div className="text-muted-foreground flex items-center gap-1.5 text-xs">
+                    <Loader2 className="size-3.5 animate-spin" />
+                    <span>{t('model.models.loading')}</span>
+                  </div>
+                ) : modelsError ? (
+                  <div className="space-y-1.5">
+                    <p className="text-destructive text-xs">{modelsError}</p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2 text-xs"
+                      onClick={() => void loadModels()}
+                    >
+                      <RefreshCw className="mr-1 size-3.5" />
+                      {t('model.models.retry')}
+                    </Button>
+                  </div>
+                ) : models.length === 0 ? (
+                  <div className="space-y-1.5">
+                    <p className="text-muted-foreground text-xs">
+                      {t('model.models.empty')}
+                    </p>
+                    <p className="text-muted-foreground text-[10px] leading-relaxed">
+                      {t('model.models.empty_hint')}
+                    </p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2 text-xs"
+                      onClick={() => void loadModels()}
+                    >
+                      <RefreshCw className="mr-1 size-3.5" />
+                      {t('model.models.retry')}
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <Select
+                        value={activeModel?.id ?? ''}
+                        onValueChange={handleSelectModel}
+                      >
+                        <SelectTrigger
+                          size="sm"
+                          aria-label={t('model.models.label')}
+                          className="bg-background/80 min-w-0 flex-1"
+                        >
+                          <SelectValue
+                            placeholder={t('model.models.placeholder')}
+                          />
+                        </SelectTrigger>
+                        <SelectContent position="popper" align="start">
+                          {models.map((model) => (
+                            <SelectItem key={model.id} value={model.id}>
+                              {model.name || model.id}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      {source === 'local' ? (
+                        <span className="border-border bg-muted text-muted-foreground shrink-0 rounded-md border px-1.5 py-0.5 text-[10px]">
+                          {t('model.models.local_active')}
+                        </span>
+                      ) : loading ? (
+                        <Loader2 className="text-muted-foreground size-3.5 shrink-0 animate-spin" />
+                      ) : null}
+                    </div>
+                    {activeModel && (
+                      <p className="text-muted-foreground truncate font-mono text-[10px]">
+                        {activeModel.id} · v{activeModel.assetsVersion ?? 0}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
             {bundle ? (
               <WebGLGuard
                 fallback={
@@ -765,19 +972,25 @@ export function Model() {
             ) : (
               <div className="flex h-full flex-col items-center justify-center gap-1 p-6 text-center text-sm">
                 <span className="text-muted-foreground">
-                  {loading
-                    ? t('model.loading.bundle')
-                    : t('model.error.bundle')}
+                  {modelsLoading
+                    ? t('model.models.loading')
+                    : modelsError
+                      ? modelsError
+                      : models.length === 0
+                        ? t('model.models.empty')
+                        : loading
+                          ? t('model.loading.bundle')
+                          : t('model.error.bundle')}
                 </span>
-                {!loading && error && (
+                {!loading && !modelsLoading && error && (
                   <span className="text-destructive max-w-md text-[11px] leading-relaxed">
                     {error.message}
                   </span>
                 )}
-                {!loading && (
+                {!loading && !modelsLoading && (
                   <button
                     type="button"
-                    onClick={() => void loadDefault()}
+                    onClick={handleReloadAssets}
                     className="border-border hover:bg-muted mt-1 rounded-md border px-2 py-1 text-[11px]"
                   >
                     {t('model.error.retry')}
@@ -1158,6 +1371,7 @@ export function Model() {
                 <AssetLoader
                   source={source}
                   fileName={fileName}
+                  modelName={activeModel?.name ?? null}
                   cached={cached}
                   warning={assetWarning}
                   compat={

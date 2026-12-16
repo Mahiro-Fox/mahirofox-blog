@@ -32,6 +32,12 @@ func CreateViewerModel(ctx context.Context, store repository.Store, input model.
 	if strings.TrimSpace(input.URL) == "" {
 		return nil, errors.New("模型地址不能为空")
 	}
+	if strings.TrimSpace(input.BundleURL) == "" {
+		return nil, errors.New("Bundle 地址不能为空")
+	}
+	if err := validateAssetsVersion(input.AssetsVersion); err != nil {
+		return nil, err
+	}
 
 	if _, err := store.GetViewerModel(ctx, slug); err == nil {
 		return nil, errors.New("该 slug 已存在，请换一个")
@@ -57,6 +63,12 @@ func UpdateViewerModel(ctx context.Context, store repository.Store, slug string,
 	if input.URL != nil && strings.TrimSpace(*input.URL) == "" {
 		return nil, errors.New("模型地址不能为空")
 	}
+	if input.BundleURL != nil && strings.TrimSpace(*input.BundleURL) == "" {
+		return nil, errors.New("Bundle 地址不能为空")
+	}
+	if err := validateAssetsVersion(input.AssetsVersion); err != nil {
+		return nil, err
+	}
 
 	patch := buildViewerModelPatch(input)
 	if viewerModelPatchIsEmpty(patch) {
@@ -76,9 +88,11 @@ func DeleteViewerModel(ctx context.Context, store repository.Store, slug string)
 	return store.DeleteViewerModel(ctx, slug)
 }
 
-// IncrementViewerModelAssetsVersion 预设文件变更后自增版本号
-func IncrementViewerModelAssetsVersion(ctx context.Context, store repository.Store, slug string) (int, error) {
-	return store.IncrementViewerModelAssetsVersion(ctx, slug)
+func validateAssetsVersion(version *int) error {
+	if version != nil && *version < 0 {
+		return errors.New("资源版本必须是非负整数")
+	}
+	return nil
 }
 
 // validateSlug 只允许字母、数字、连字符、下划线，避免被当成路径拼接
@@ -109,24 +123,22 @@ func buildViewerModelFromInput(slug string, input model.ViewerModelInput) model.
 	if input.SortOrder != nil {
 		sortOrder = *input.SortOrder
 	}
+	assetsVersion := 0
+	if input.AssetsVersion != nil {
+		assetsVersion = *input.AssetsVersion
+	}
 	now := time.Now()
 	return model.ViewerModel{
-		Slug:              slug,
-		Name:              strings.TrimSpace(input.Name),
-		URL:               strings.TrimSpace(input.URL),
-		BundleURL:         strings.TrimSpace(input.BundleURL),
-		ThumbnailURL:      strings.TrimSpace(input.ThumbnailURL),
-		RotationY:         input.RotationY,
-		PivotNode:         strings.TrimSpace(input.PivotNode),
-		InteractiveChains: model.ViewerChains(nonNilStrings(input.InteractiveChains)),
-		Parts:             model.ViewerParts(nonNilParts(input.Parts)),
-		Animations:        model.ViewerAnimations(nonNilAnimations(input.Animations)),
-		PresetsURL:        strings.TrimSpace(input.ExpressionPresetsURL),
-		PresetsPrefix:     strings.TrimSpace(input.ExpressionPresetsPrefix),
-		Enabled:           enabled,
-		SortOrder:         sortOrder,
-		CreatedAt:         now,
-		UpdatedAt:         now,
+		Slug:          slug,
+		Name:          strings.TrimSpace(input.Name),
+		URL:           strings.TrimSpace(input.URL),
+		BundleURL:     strings.TrimSpace(input.BundleURL),
+		ThumbnailURL:  strings.TrimSpace(input.ThumbnailURL),
+		Enabled:       enabled,
+		SortOrder:     sortOrder,
+		AssetsVersion: assetsVersion,
+		CreatedAt:     now,
+		UpdatedAt:     now,
 	}
 }
 
@@ -149,71 +161,20 @@ func buildViewerModelPatch(input model.ViewerModelUpdate) *model.ViewerModelPatc
 		v := strings.TrimSpace(*input.ThumbnailURL)
 		patch.ThumbnailURL = &v
 	}
-	if input.RotationY.Set {
-		if input.RotationY.Value == nil {
-			patch.ClearRotationY = true
-		} else {
-			patch.RotationY = input.RotationY.Value
-		}
-	}
-	if input.PivotNode != nil {
-		v := strings.TrimSpace(*input.PivotNode)
-		patch.PivotNode = &v
-	}
-	if input.InteractiveChains != nil {
-		v := model.ViewerChains(nonNilStrings(input.InteractiveChains))
-		patch.InteractiveChains = &v
-	}
-	if input.Parts != nil {
-		v := model.ViewerParts(nonNilParts(input.Parts))
-		patch.Parts = &v
-	}
-	if input.Animations != nil {
-		v := model.ViewerAnimations(nonNilAnimations(input.Animations))
-		patch.Animations = &v
-	}
-	if input.ExpressionPresetsURL != nil {
-		v := strings.TrimSpace(*input.ExpressionPresetsURL)
-		patch.PresetsURL = &v
-	}
-	if input.ExpressionPresetsPrefix != nil {
-		v := strings.TrimSpace(*input.ExpressionPresetsPrefix)
-		patch.PresetsPrefix = &v
-	}
 	if input.Enabled != nil {
 		patch.Enabled = input.Enabled
 	}
 	if input.SortOrder != nil {
 		patch.SortOrder = input.SortOrder
 	}
+	if input.AssetsVersion != nil {
+		patch.AssetsVersion = input.AssetsVersion
+	}
 	return patch
 }
 
 func viewerModelPatchIsEmpty(p *model.ViewerModelPatch) bool {
 	return p.Name == nil && p.URL == nil && p.BundleURL == nil &&
-		p.ThumbnailURL == nil && p.RotationY == nil && !p.ClearRotationY &&
-		p.PivotNode == nil && p.InteractiveChains == nil &&
-		p.Parts == nil && p.Animations == nil && p.PresetsURL == nil &&
-		p.PresetsPrefix == nil && p.Enabled == nil && p.SortOrder == nil
-}
-
-func nonNilStrings(values []string) []string {
-	if values == nil {
-		return []string{}
-	}
-	return values
-}
-
-func nonNilParts(values []model.ViewerPart) []model.ViewerPart {
-	if values == nil {
-		return []model.ViewerPart{}
-	}
-	return values
-}
-
-func nonNilAnimations(values []model.ViewerAnimation) []model.ViewerAnimation {
-	if values == nil {
-		return []model.ViewerAnimation{}
-	}
-	return values
+		p.ThumbnailURL == nil && p.Enabled == nil && p.SortOrder == nil &&
+		p.AssetsVersion == nil
 }

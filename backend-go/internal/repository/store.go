@@ -32,8 +32,6 @@ type ViewerModelStore interface {
 	CreateViewerModel(ctx context.Context, m *model.ViewerModel) error
 	UpdateViewerModel(ctx context.Context, slug string, patch *model.ViewerModelPatch) error
 	DeleteViewerModel(ctx context.Context, slug string) error
-	// IncrementViewerModelAssetsVersion 预设文件变更后自增版本号，返回新值
-	IncrementViewerModelAssetsVersion(ctx context.Context, slug string) (int, error)
 }
 
 // MomentStore 碎碎念

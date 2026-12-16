@@ -46,7 +46,7 @@ func (s *GormStore) CreateViewerModel(ctx context.Context, m *model.ViewerModel)
 	return nil
 }
 
-// UpdateViewerModel 按 slug 部分更新（nil 指针字段不更新；支持显式清空 rotation_y）
+// UpdateViewerModel 按 slug 部分更新（nil 指针字段不更新）
 func (s *GormStore) UpdateViewerModel(ctx context.Context, slug string, patch *model.ViewerModelPatch) error {
 	updates := map[string]any{}
 	if patch.Name != nil {
@@ -61,35 +61,14 @@ func (s *GormStore) UpdateViewerModel(ctx context.Context, slug string, patch *m
 	if patch.ThumbnailURL != nil {
 		updates["thumbnail_url"] = *patch.ThumbnailURL
 	}
-	if patch.RotationY != nil {
-		updates["rotation_y"] = *patch.RotationY
-	}
-	if patch.ClearRotationY {
-		updates["rotation_y"] = nil
-	}
-	if patch.PivotNode != nil {
-		updates["pivot_node"] = *patch.PivotNode
-	}
-	if patch.InteractiveChains != nil {
-		updates["interactive_chains"] = *patch.InteractiveChains
-	}
-	if patch.Parts != nil {
-		updates["parts"] = *patch.Parts
-	}
-	if patch.Animations != nil {
-		updates["animations"] = *patch.Animations
-	}
-	if patch.PresetsURL != nil {
-		updates["presets_url"] = *patch.PresetsURL
-	}
-	if patch.PresetsPrefix != nil {
-		updates["presets_prefix"] = *patch.PresetsPrefix
-	}
 	if patch.Enabled != nil {
 		updates["enabled"] = *patch.Enabled
 	}
 	if patch.SortOrder != nil {
 		updates["sort_order"] = *patch.SortOrder
+	}
+	if patch.AssetsVersion != nil {
+		updates["assets_version"] = *patch.AssetsVersion
 	}
 	if patch.UpdatedAt != nil {
 		updates["updated_at"] = *patch.UpdatedAt
@@ -118,20 +97,4 @@ func (s *GormStore) DeleteViewerModel(ctx context.Context, slug string) error {
 		return ErrViewerModelNotFound
 	}
 	return nil
-}
-
-// IncrementViewerModelAssetsVersion 自增 assets_version 并返回新值
-func (s *GormStore) IncrementViewerModelAssetsVersion(ctx context.Context, slug string) (int, error) {
-	var version int
-	result := s.db.WithContext(ctx).Raw(
-		"UPDATE viewer_models SET assets_version = assets_version + 1, updated_at = now() WHERE slug = ? RETURNING assets_version",
-		slug,
-	).Scan(&version)
-	if result.Error != nil {
-		return 0, fmt.Errorf("increment viewer model assets version: %w", result.Error)
-	}
-	if result.RowsAffected == 0 {
-		return 0, ErrViewerModelNotFound
-	}
-	return version, nil
 }

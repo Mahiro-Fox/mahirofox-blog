@@ -114,23 +114,3 @@ func DeleteViewerModelHandler(store repository.Store) gin.HandlerFunc {
 		c.Status(http.StatusNoContent)
 	}
 }
-
-// IncrementViewerModelAssetsVersionHandler POST /api/admin/viewer-models/:id/assets-version
-// 预设文件上传/删除后由后台调用，自增版本号并返回新值。
-func IncrementViewerModelAssetsVersionHandler(store repository.Store) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		slug := c.Param("id")
-		version, err := service.IncrementViewerModelAssetsVersion(
-			c.Request.Context(), store, slug,
-		)
-		if err != nil {
-			if errors.Is(err, repository.ErrViewerModelNotFound) {
-				c.JSON(http.StatusNotFound, gin.H{"error": "模型不存在"})
-				return
-			}
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "更新资源版本失败"})
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"assetsVersion": version})
-	}
-}

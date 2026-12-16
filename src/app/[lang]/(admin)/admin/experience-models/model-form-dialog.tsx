@@ -1,19 +1,11 @@
 'use client';
 
-import {
-  ChevronDown,
-  FileJson,
-  Loader2,
-  Plus,
-  Trash2,
-  Upload,
-} from 'lucide-react';
+import { FileJson, Loader2, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { useEffect, useState } from 'react';
 import {
   adminCreateViewerModel,
   adminUpdateViewerModel,
-  adminUploadViewerAnimation,
   adminUploadViewerBundle,
 } from '@/actions/admin/viewer-model-actions';
 import { Button } from '@/components/shadcn-ui/button';
@@ -27,28 +19,14 @@ import {
   DialogTitle,
 } from '@/components/shadcn-ui/dialog';
 import { Input } from '@/components/shadcn-ui/input';
-import { Textarea } from '@/components/shadcn-ui/textarea';
 import {
   MAX_VIEWER_BUNDLE_SIZE,
-  type ViewerAnimation,
   type ViewerModelAdmin,
   type ViewerModelInput,
-  type ViewerModelUpdate,
-  type ViewerPart,
 } from '@/lib/model/viewer-model-types';
 import { parseBundle } from '@/lib/unity-animator/bundle';
 
 const SLUG_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
-
-interface AnimationDraft {
-  _key: string;
-  name: string;
-  url: string;
-  /** JSON 文本，留空表示不配置 */
-  expressions: string;
-  /** JSON 文本，留空表示不配置 */
-  boneRotations: string;
-}
 
 interface Draft {
   slug: string;
@@ -56,14 +34,7 @@ interface Draft {
   url: string;
   bundleUrl: string;
   thumbnailUrl: string;
-  rotationY: string;
-  pivotNode: string;
-  interactiveChains: string;
-  /** 部件 JSON 文本 */
-  parts: string;
-  animations: AnimationDraft[];
-  expressionPresetsUrl: string;
-  expressionPresetsPrefix: string;
+  assetsVersion: string;
   enabled: boolean;
   sortOrder: string;
 }
@@ -81,35 +52,9 @@ const emptyDraft = (): Draft => ({
   url: '',
   bundleUrl: '',
   thumbnailUrl: '',
-  rotationY: '',
-  pivotNode: 'Hips',
-  interactiveChains: '',
-  parts: '[]',
-  animations: [],
-  expressionPresetsUrl: '',
-  expressionPresetsPrefix: '',
+  assetsVersion: '0',
   enabled: true,
   sortOrder: '0',
-});
-
-const createAnimationDraft = (): AnimationDraft => ({
-  _key: crypto.randomUUID(),
-  name: '',
-  url: '',
-  expressions: '',
-  boneRotations: '',
-});
-
-const toAnimationDraft = (animation: ViewerAnimation): AnimationDraft => ({
-  _key: crypto.randomUUID(),
-  name: animation.name,
-  url: animation.url,
-  expressions: animation.expressions
-    ? JSON.stringify(animation.expressions, null, 2)
-    : '',
-  boneRotations: animation.boneRotations
-    ? JSON.stringify(animation.boneRotations, null, 2)
-    : '',
 });
 
 const toDraft = (model: ViewerModelAdmin): Draft => ({
@@ -118,100 +63,44 @@ const toDraft = (model: ViewerModelAdmin): Draft => ({
   url: model.url,
   bundleUrl: model.bundleUrl ?? '',
   thumbnailUrl: model.thumbnailUrl ?? '',
-  rotationY: model.rotationY === undefined ? '' : String(model.rotationY),
-  pivotNode: model.pivotNode ?? '',
-  interactiveChains: (model.interactiveChains ?? []).join(', '),
-  parts: JSON.stringify(model.parts ?? [], null, 2),
-  animations: (model.animations ?? []).map(toAnimationDraft),
-  expressionPresetsUrl: model.expressionPresetsUrl ?? '',
-  expressionPresetsPrefix: model.expressionPresetsPrefix ?? '',
+  assetsVersion: String(model.assetsVersion ?? 0),
   enabled: model.enabled,
   sortOrder: String(model.sortOrder ?? 0),
 });
 
-function hasLegacyConfig(model: ViewerModelAdmin): boolean {
-  return Boolean(
-    model.rotationY !== undefined ||
-      model.pivotNode ||
-      model.interactiveChains?.length ||
-      model.parts?.length ||
-      model.animations?.length ||
-      model.expressionPresetsUrl ||
-      model.expressionPresetsPrefix
-  );
-}
-
-/** 解析 JSON 文本字段；空文本返回 fallback */
-function parseJson<T>(label: string, text: string, fallback: T): T {
-  const trimmed = text.trim();
-  if (!trimmed) return fallback;
-  try {
-    return JSON.parse(trimmed) as T;
-  } catch {
-    throw new Error(`${label} 不是合法的 JSON`);
-  }
-}
-
-/** 把草稿里的动画行转成接口结构，空行直接丢弃 */
-function buildAnimations(rows: AnimationDraft[]): ViewerAnimation[] {
-  return rows
-    .filter((row) => row.name.trim() && row.url.trim())
-    .map((row) => {
-      const expressions = parseJson<Record<string, number> | undefined>(
-        '表情权重',
-        row.expressions,
-        undefined
-      );
-      const boneRotations = parseJson<
-        Record<string, [number, number, number]> | undefined
-      >('骨骼旋转', row.boneRotations, undefined);
-      return {
-        name: row.name.trim(),
-        url: row.url.trim(),
-        ...(expressions ? { expressions } : {}),
-        ...(boneRotations ? { boneRotations } : {}),
-      };
-    });
-}
-
 /**
  * 检测各字段并组装保存参数，校验失败抛出可读错误。
  * 字符串字段始终显式下发（空串也发），确保编辑时可以清空可选字段。
+ * url / bundleUrl 为必填，空值在此拦截。
  */
 function buildPayload(draft: Draft): ViewerModelInput {
   const slug = draft.slug.trim();
   const name = draft.name.trim();
   const url = draft.url.trim();
+  const bundleUrl = draft.bundleUrl.trim();
   if (!SLUG_PATTERN.test(slug)) {
     throw new Error('slug 只能包含字母、数字、连字符和下划线（1-64 位）');
   }
   if (!name) throw new Error('请填写模型名称');
   if (!url) throw new Error('请填写 VRM 模型地址');
+  if (!bundleUrl) throw new Error('请填写 Bundle 地址');
 
-  const rotationYText = draft.rotationY.trim();
-  const rotationY = rotationYText ? Number(rotationYText) : null;
-  if (rotationY !== null && !Number.isFinite(rotationY)) {
-    throw new Error('rotationY 必须是数字');
-  }
   const sortOrder = draft.sortOrder.trim() ? Number(draft.sortOrder) : 0;
   if (!Number.isFinite(sortOrder)) throw new Error('排序必须是数字');
+
+  const assetsVersionText = draft.assetsVersion.trim();
+  const assetsVersion = assetsVersionText ? Number(assetsVersionText) : 0;
+  if (!Number.isInteger(assetsVersion) || assetsVersion < 0) {
+    throw new Error('资源版本必须是非负整数');
+  }
 
   return {
     slug,
     name,
     url,
-    bundleUrl: draft.bundleUrl.trim(),
+    bundleUrl,
     thumbnailUrl: draft.thumbnailUrl.trim(),
-    rotationY,
-    pivotNode: draft.pivotNode.trim(),
-    interactiveChains: draft.interactiveChains
-      .split(/[,，]/)
-      .map((item) => item.trim())
-      .filter(Boolean),
-    parts: parseJson<ViewerPart[]>('部件配置', draft.parts, []),
-    animations: buildAnimations(draft.animations),
-    expressionPresetsUrl: draft.expressionPresetsUrl.trim(),
-    expressionPresetsPrefix: draft.expressionPresetsPrefix.trim(),
+    assetsVersion,
     enabled: draft.enabled,
     sortOrder,
   };
@@ -232,8 +121,6 @@ export function ModelFormDialog({
 }: ModelFormDialogProps) {
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [saving, setSaving] = useState(false);
-  const [showCompat, setShowCompat] = useState(false);
-  const [uploadingRow, setUploadingRow] = useState<string | null>(null);
   const [bundleFile, setBundleFile] = useState<File | null>(null);
   const [bundleInfo, setBundleInfo] = useState<BundleInfo | null>(null);
   const [bundleError, setBundleError] = useState<string | null>(null);
@@ -242,9 +129,7 @@ export function ModelFormDialog({
   useEffect(() => {
     if (!open) return;
     setDraft(model ? toDraft(model) : emptyDraft());
-    setShowCompat(model ? hasLegacyConfig(model) : false);
     setSaving(false);
-    setUploadingRow(null);
     setBundleFile(null);
     setBundleInfo(null);
     setBundleError(null);
@@ -253,14 +138,6 @@ export function ModelFormDialog({
 
   const updateDraft = (patch: Partial<Draft>) =>
     setDraft((prev) => ({ ...prev, ...patch }));
-
-  const updateAnimation = (index: number, patch: Partial<AnimationDraft>) =>
-    setDraft((prev) => ({
-      ...prev,
-      animations: prev.animations.map((row, i) =>
-        i === index ? { ...row, ...patch } : row
-      ),
-    }));
 
   const handleBundleFile = async (file: File) => {
     setBundleFile(null);
@@ -278,13 +155,14 @@ export function ModelFormDialog({
     }
     try {
       const text = await file.text();
+      let raw: unknown;
       try {
-        JSON.parse(text);
+        raw = JSON.parse(text);
       } catch {
         throw new Error('bundle 不是合法的 JSON');
       }
       // parseBundle 会补齐默认字段，校验用独立副本以保留原始字段
-      const parsed = parseBundle(JSON.parse(text));
+      const parsed = parseBundle(raw);
       setBundleFile(file);
       setBundleInfo({
         version: parsed.version,
@@ -330,33 +208,6 @@ export function ModelFormDialog({
     }
   };
 
-  const handleUploadAnimation = async (index: number, file: File) => {
-    const slug = draft.slug.trim();
-    if (!SLUG_PATTERN.test(slug)) {
-      toast.error('请先填写合法的 slug，再上传动画');
-      return;
-    }
-    const rowKey = draft.animations[index]?._key ?? file.name;
-    setUploadingRow(rowKey);
-    try {
-      const formData = new FormData();
-      formData.set('slug', slug);
-      formData.set('file', file);
-      const result = await adminUploadViewerAnimation(formData);
-      if (!result.success) {
-        toast.error(result.error);
-        return;
-      }
-      updateAnimation(index, {
-        url: result.data.url,
-        name: draft.animations[index]?.name.trim() || result.data.name,
-      });
-      toast.success('动画已上传');
-    } finally {
-      setUploadingRow(null);
-    }
-  };
-
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault();
     let payload: ViewerModelInput;
@@ -371,10 +222,7 @@ export function ModelFormDialog({
     try {
       if (model) {
         const { slug: _slug, ...updates } = payload;
-        const result = await adminUpdateViewerModel(
-          model.id,
-          updates as ViewerModelUpdate
-        );
+        const result = await adminUpdateViewerModel(model.id, updates);
         if (!result.success) {
           toast.error(result.error);
           return;
@@ -401,12 +249,11 @@ export function ModelFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl">
+      <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>{model ? '编辑模型' : '添加模型'}</DialogTitle>
           <DialogDescription>
-            slug 创建后不可修改；主资源配置 VRM 地址与 Animator Bundle，旧 VRMA
-            / 部件 / 预设收在兼容配置中。
+            slug 创建后不可修改；主资源配置 VRM 地址与 Animator Bundle，资源版本由后台手动维护。
           </DialogDescription>
         </DialogHeader>
 
@@ -474,6 +321,25 @@ export function ModelFormDialog({
                     placeholder="0"
                   />
                 </div>
+                <div>
+                  <label className="mb-1 block text-sm font-medium">
+                    资源版本
+                  </label>
+                  <Input
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={draft.assetsVersion}
+                    onChange={(e) =>
+                      updateDraft({ assetsVersion: e.target.value })
+                    }
+                    placeholder="0"
+                  />
+                  <p className="text-muted-foreground mt-1 text-xs">
+                    非负整数（含 0），前台加载远程 bundle
+                    与模型时会带上该版本参数。
+                  </p>
+                </div>
                 <label className="flex items-center gap-2 text-sm">
                   <Checkbox
                     checked={draft.enabled}
@@ -490,17 +356,18 @@ export function ModelFormDialog({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold">Animator Bundle 资源</h3>
                 <span className="text-muted-foreground text-xs">
-                  可选 · 约 2–6MB
+                  必填 · 约 2–6MB
                 </span>
               </div>
               <div>
                 <label className="mb-1 block text-sm font-medium">
-                  Bundle 地址
+                  Bundle 地址 *
                 </label>
                 <Input
                   value={draft.bundleUrl}
                   onChange={(e) => updateDraft({ bundleUrl: e.target.value })}
                   placeholder="/uploads/model/kipfel/bundle/bundle-xxx.json"
+                  required
                 />
               </div>
               <div className="space-y-2 rounded-md border border-dashed p-3">
@@ -550,224 +417,6 @@ export function ModelFormDialog({
                   </div>
                 )}
               </div>
-            </div>
-
-            <div className="rounded-lg border">
-              <button
-                type="button"
-                className="flex w-full items-center justify-between px-3 py-2 text-sm font-medium"
-                onClick={() => setShowCompat((prev) => !prev)}
-              >
-                <span>
-                  兼容配置（旧 VRMA / 部件 / 预设）
-                  {model && hasLegacyConfig(model) ? (
-                    <span className="text-muted-foreground ml-2 text-xs font-normal">
-                      已保留旧配置
-                    </span>
-                  ) : null}
-                </span>
-                <ChevronDown
-                  className={`h-4 w-4 transition-transform ${
-                    showCompat ? 'rotate-180' : ''
-                  }`}
-                />
-              </button>
-
-              {showCompat && (
-                <div className="space-y-4 border-t p-3">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1 block text-sm font-medium">
-                        rotationY
-                      </label>
-                      <Input
-                        value={draft.rotationY}
-                        onChange={(e) =>
-                          updateDraft({ rotationY: e.target.value })
-                        }
-                        placeholder="不填自动判断（留空保存会清空）"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-sm font-medium">
-                        圆心节点
-                      </label>
-                      <Input
-                        value={draft.pivotNode}
-                        onChange={(e) =>
-                          updateDraft({ pivotNode: e.target.value })
-                        }
-                        placeholder="Hips"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="mb-1 block text-sm font-medium">
-                        互动骨链前缀（逗号分隔）
-                      </label>
-                      <Input
-                        value={draft.interactiveChains}
-                        onChange={(e) =>
-                          updateDraft({ interactiveChains: e.target.value })
-                        }
-                        placeholder="Tail, Ear, Hair"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="mb-1 block text-sm font-medium">
-                        表情预设 JSON 地址
-                      </label>
-                      <Input
-                        value={draft.expressionPresetsUrl}
-                        onChange={(e) =>
-                          updateDraft({ expressionPresetsUrl: e.target.value })
-                        }
-                        placeholder="与下面的目录二选一"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="mb-1 block text-sm font-medium">
-                        表情预设目录（以 / 结尾）
-                      </label>
-                      <Input
-                        value={draft.expressionPresetsPrefix}
-                        onChange={(e) =>
-                          updateDraft({
-                            expressionPresetsPrefix: e.target.value,
-                          })
-                        }
-                        placeholder="uploads/model/kipfel/expression-presets/"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-sm font-medium">
-                      部件配置（JSON）
-                    </label>
-                    <Textarea
-                      value={draft.parts}
-                      onChange={(e) => updateDraft({ parts: e.target.value })}
-                      rows={4}
-                      className="font-mono text-xs"
-                      placeholder='[{"id":"Item_Bag","nodes":["Item_Bag"]}]'
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-medium">
-                        动画列表（旧 VRMA）
-                      </span>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          updateDraft({
-                            animations: [
-                              ...draft.animations,
-                              createAnimationDraft(),
-                            ],
-                          })
-                        }
-                      >
-                        <Plus className="mr-1 h-4 w-4" />
-                        添加动画
-                      </Button>
-                    </div>
-                    {draft.animations.length === 0 ? (
-                      <p className="text-muted-foreground text-xs">
-                        还没有动画，可添加后上传 .vrma。
-                      </p>
-                    ) : (
-                      draft.animations.map((animation, index) => (
-                        <div
-                          key={animation._key}
-                          className="space-y-2 rounded-md border p-3"
-                        >
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Input
-                              className="w-32"
-                              value={animation.name}
-                              onChange={(e) =>
-                                updateAnimation(index, {
-                                  name: e.target.value,
-                                })
-                              }
-                              placeholder="按钮名称"
-                            />
-                            <Input
-                              className="min-w-48 flex-1"
-                              value={animation.url}
-                              onChange={(e) =>
-                                updateAnimation(index, { url: e.target.value })
-                              }
-                              placeholder="动画地址"
-                            />
-                            <label className="text-muted-foreground inline-flex cursor-pointer items-center gap-1 text-xs">
-                              <Upload className="h-3.5 w-3.5" />
-                              {uploadingRow === animation._key
-                                ? '上传中…'
-                                : '.vrma'}
-                              <input
-                                type="file"
-                                accept=".vrma"
-                                className="hidden"
-                                disabled={uploadingRow === animation._key}
-                                onChange={(event) => {
-                                  const file = event.target.files?.[0];
-                                  event.target.value = '';
-                                  if (file) {
-                                    void handleUploadAnimation(index, file);
-                                  }
-                                }}
-                              />
-                            </label>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              onClick={() =>
-                                updateDraft({
-                                  animations: draft.animations.filter(
-                                    (_, i) => i !== index
-                                  ),
-                                })
-                              }
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </div>
-                          <div className="grid gap-2 sm:grid-cols-2">
-                            <Textarea
-                              value={animation.expressions}
-                              onChange={(e) =>
-                                updateAnimation(index, {
-                                  expressions: e.target.value,
-                                })
-                              }
-                              rows={2}
-                              className="font-mono text-xs"
-                              placeholder='表情权重 JSON，如 {"blink":1}'
-                            />
-                            <Textarea
-                              value={animation.boneRotations}
-                              onChange={(e) =>
-                                updateAnimation(index, {
-                                  boneRotations: e.target.value,
-                                })
-                              }
-                              rows={2}
-                              className="font-mono text-xs"
-                              placeholder='骨骼旋转 JSON，如 {"Hair_Back.001":[0,0,0]}'
-                            />
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
             </div>
           </fieldset>
 
