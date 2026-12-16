@@ -9,6 +9,7 @@ import type {
   BundleLayer,
   BundleParam,
 } from '@/lib/unity-animator/types';
+import { runVrcBehaviours } from '@/lib/unity-animator/vrc-behaviours';
 import { clip, layer, makeBundle, state } from './fixtures';
 
 const HAT_PARAMS: BundleParam[] = [
@@ -77,6 +78,7 @@ function setup(params: BundleParam[] = HAT_PARAMS, clips = HAT_CLIPS) {
   const bundle = makeBundle({ params, clips });
   const store = createParams(bundle);
   const host: LayerHost = {
+    onEnter: runVrcBehaviours,
     clip: (key) => clips[key] ?? null,
     getParam: (name) => store.get(name),
     setParam: (name, value) => store.set(name, value),
@@ -229,6 +231,150 @@ describe('状态机时间与 exit time', () => {
     const runtime = createLayerRuntime(layerWithExit(0));
     const out = runtime.update(0.5, host, 0.4);
     expect(out[0].weight).toBeCloseTo(0.4, 4);
+  });
+
+  it.each([1, 2.5])('一次跨越出口 %s 时按累计圈数转移', (exit) => {
+    const { store, host } = setup(HAT_PARAMS, clip1s);
+    store.set('GO', 1);
+    const runtime = createLayerRuntime(layerWithExit(exit));
+    runtime.update(exit - 0.01, host, 1);
+    expect(runtime.snapshot().stateName).toBe('A');
+    runtime.update(0.2, host, 1);
+    expect(runtime.snapshot().stateName).toBe('B');
+  });
+
+  it('错过循环内的条件窗口，下一圈跨过同一位置后才触发', () => {
+    const { store, host } = setup(HAT_PARAMS, clip1s);
+    const runtime = createLayerRuntime(layerWithExit(0.75));
+    runtime.update(0.8, host, 1);
+    store.set('GO', 1);
+    runtime.update(0.1, host, 1);
+    expect(runtime.snapshot().stateName).toBe('A');
+    runtime.update(0.9, host, 1);
+    expect(runtime.snapshot().stateName).toBe('B');
+  });
+
+  it('倒放从尾部开始，取模不产生负数，跨越整圈可以退出', () => {
+    const { store, host } = setup(HAT_PARAMS, clip1s);
+    const item = layerWithExit(2);
+    item.states['L/A'].speed = -1;
+    const runtime = createLayerRuntime(item);
+    store.set('GO', 1);
+    expect(runtime.update(0, host, 1)[0].time).toBe(1);
+    expect(runtime.update(1.25, host, 1)[0].time).toBeCloseTo(0.75);
+    expect(runtime.snapshot().normalized).toBeCloseTo(1.25);
+    runtime.update(0.75, host, 1);
+    expect(runtime.snapshot().stateName).toBe('B');
+  });
+
+  it('v10 按源片段时长换算过渡，目标从 offset 推进，淡入时跨过出口不会卡住', () => {
+    const { store, host } = setup(HAT_PARAMS, {
+      walk: clip('walk', { duration: 2 }),
+      next: clip('next'),
+    });
+    store.set('GO', 1);
+    const item = layerWithExit(0, 0.25);
+    Object.assign(item.states['L/A'].transitions[0], {
+      hasFixedDuration: false,
+      offset: 0.8,
+    });
+    item.states['L/B'].transitions.push({
+      to: 'L/A',
+      duration: 0,
+      hasExitTime: true,
+      exitTime: 1,
+      conditions: [],
+    });
+    const runtime = createLayerRuntime(item);
+    runtime.update(0.1, host, 1);
+    const mid = runtime.update(0.25, host, 1);
+    expect(mid[0].time).toBeCloseTo(0.35);
+    expect(mid[1].weight).toBeCloseTo(0.5);
+    expect(mid[1].time).toBeCloseTo(0.05);
+    runtime.update(0.25, host, 1);
+    expect(runtime.snapshot().stateName).toBe('A');
+  });
+
+  it('全嵌套树按活动叶子时长同步相位，切换参数不重算历史时间', () => {
+    const { host, store } = setup(
+      [{ name: 'mix', type: 'float', default: 0.5 }],
+      {
+        slow: clip('slow', { duration: 2 }),
+        fast: clip('fast', { duration: 1 }),
+      }
+    );
+    const item = layerWithExit(1);
+    item.states['L/A'].motion = {
+      kind: 'tree',
+      blendType: 'Simple1D',
+      param: 'mix',
+      children: [
+        {
+          threshold: 0,
+          pos: [0, 0],
+          speed: 2,
+          motion: {
+            kind: 'tree',
+            blendType: 'Simple1D',
+            param: 'mix',
+            children: [
+              {
+                threshold: 0,
+                pos: [0, 0],
+                speed: 0.5,
+                motion: { kind: 'clip', clip: 'slow' },
+              },
+              {
+                threshold: 1,
+                pos: [0, 0],
+                speed: 0.5,
+                motion: { kind: 'clip', clip: 'fast' },
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const runtime = createLayerRuntime(item);
+    const out = runtime.update(0.75, host, 1);
+    expect(out.map((s) => s.time)).toEqual([1, 0.5]);
+    store.set('mix', 1);
+    expect(runtime.update(0.1, host, 1)[0].time).toBeCloseTo(0.6);
+  });
+
+  it('零速叶子锁在自身偏移，状态速率为零时仍可调周期参数', () => {
+    const { host, store } = setup(
+      [{ name: 'phase', type: 'float', default: 0.25 }],
+      clip1s
+    );
+    const item = layerWithExit(1);
+    const a = item.states['L/A'];
+    a.speed = 0;
+    a.cycleOffsetParam = 'phase';
+    a.motion = {
+      kind: 'tree',
+      blendType: 'Simple1D',
+      param: 'phase',
+      children: [
+        {
+          threshold: 0,
+          pos: [0, 0],
+          speed: 0,
+          cycleOffset: 0.3,
+          motion: { kind: 'clip', clip: 'walk' },
+        },
+        {
+          threshold: 1,
+          pos: [0, 0],
+          speed: 1,
+          motion: { kind: 'clip', clip: 'next' },
+        },
+      ],
+    };
+    const runtime = createLayerRuntime(item);
+    expect(runtime.update(1, host, 1).map((s) => s.time)).toEqual([0.3, 0.25]);
+    store.set('phase', 0.75);
+    expect(runtime.update(2, host, 1).map((s) => s.time)).toEqual([0.3, 0.75]);
   });
 });
 
@@ -459,6 +605,56 @@ describe('子状态机（Input Converter 形态）', () => {
       }
     );
   }
+
+  it.each(['根机器', '子机器'])(
+    '%s Exit 重选手势时保留源转移的 0.1 秒混合',
+    (route) => {
+      const hand = gestureLayer();
+      const neutral = hand.states['Hand L/SET0/N'];
+      const fist = hand.states['Hand L/SET0/F'];
+      if (route === '根机器') {
+        hand.machines[hand.root].entries = hand.machines['Hand L/SET0'].entries;
+        neutral.machine = hand.root;
+        fist.machine = hand.root;
+      }
+      neutral.motion = { kind: 'clip', clip: 'idle' };
+      fist.motion = { kind: 'clip', clip: 'fist' };
+      fist.timeParam = 'GestureLeftWeight';
+      neutral.transitions[0].duration = 0.1;
+      fist.transitions[0].duration = 0.1;
+      const { store, host } = setup(
+        [
+          { name: 'G', type: 'int', default: 0 },
+          { name: 'SET', type: 'int', default: 0 },
+          { name: 'GestureLeftWeight', type: 'float', default: 1 },
+        ],
+        {
+          idle: clip('idle', { duration: 0 }),
+          fist: clip('fist', { duration: 1, loop: false }),
+        }
+      );
+      const runtime = createLayerRuntime(hand);
+      runtime.update(0, host, 1);
+      store.set('G', 1);
+      runtime.update(0, host, 1);
+      const halfway = runtime.update(0.05, host, 1);
+      expect(halfway.map((c) => [c.clip.name, c.weight])).toEqual([
+        ['idle', 0.5],
+        ['fist', 0.5],
+      ]);
+      expect(halfway[1].time).toBe(1);
+      runtime.update(0.05, host, 1);
+      store.set('G', 0);
+      runtime.update(0, host, 1);
+      expect(
+        runtime.update(0.05, host, 1).map((c) => [c.clip.name, c.weight])
+      ).toEqual([
+        ['fist', 0.5],
+        ['idle', 0.5],
+      ]);
+      expect(runtime.update(0.05, host, 1)[0].clip.name).toBe('idle');
+    }
+  );
 
   it('机器 exit-up 后重跑父机器入口转移（手势能来回切）', () => {
     const { store, host } = setup(

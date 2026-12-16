@@ -1,16 +1,19 @@
 'use server';
 
+import { randomUUID } from 'crypto';
 import { revalidatePath } from 'next/cache';
 import { MAX_FILE_SIZE } from '@/constant';
 import { deleteR2Object, listR2Objects } from '@/lib/cloudflare/r2';
-import type {
-  ViewerModel,
-  ViewerModelAdmin,
-  ViewerModelInput,
-  ViewerModelUpdate,
+import {
+  MAX_VIEWER_BUNDLE_SIZE,
+  type ViewerModel,
+  type ViewerModelAdmin,
+  type ViewerModelInput,
+  type ViewerModelUpdate,
 } from '@/lib/experience/viewer-model-types';
 import { goFetch, withGoAuth } from '@/lib/integrations/go-api';
-import { putUploadFile } from '@/lib/storage/uploads';
+import { putUploadFile, uploadFileExists } from '@/lib/storage/uploads';
+import { parseBundle } from '@/lib/unity-animator/bundle';
 import {
   withActionPermission,
   type ActionResponse,
@@ -227,8 +230,12 @@ export async function adminUploadViewerAnimation(
         const file = assertFile(formData.get('file'), '.vrma');
         const fileName = sanitizeFileName(file.name);
         const dir = `model/${slug}/animation`;
+        const key = `uploads/${dir}/${fileName}`;
+        if (await uploadFileExists(key)) {
+          throw new Error(`同名文件 ${fileName} 已存在，请重命名后上传`);
+        }
         await putUploadFile(
-          `uploads/${dir}/${fileName}`,
+          key,
           Buffer.from(await file.arrayBuffer()),
           'model/gltf-binary'
         );
@@ -243,6 +250,82 @@ export async function adminUploadViewerAnimation(
         };
       } catch (error) {
         logger.error('上传 VRMA 动画失败', error);
+        return { success: false, error: getErrorMessage(error, '上传失败') };
+      }
+    },
+    { rateLimitKey: 'viewer-models-upload' }
+  );
+}
+
+/**
+ * 上传 Animator Bundle：校验 v6–10，把 avatar.vrm 对齐填写的 VRM 地址后原样保留其他字段，
+ * 写入 uploads/model/<slug>/bundle/ 下的唯一文件名，避免覆盖旧资源。
+ */
+export async function adminUploadViewerBundle(
+  formData: FormData
+): Promise<ActionResponse<{ url: string; name: string }>> {
+  return withActionPermission(
+    'models:upload',
+    async (user) => {
+      try {
+        const slug = assertSlug(formData.get('slug'));
+        const modelUrlValue = formData.get('url');
+        const modelUrl =
+          typeof modelUrlValue === 'string' ? modelUrlValue.trim() : '';
+        if (!modelUrl) throw new Error('请先填写 VRM 模型地址');
+        if (modelUrl.length > 2048) throw new Error('模型地址过长');
+
+        const fileValue = formData.get('file');
+        if (!(fileValue instanceof File)) throw new Error('没有提供文件');
+        if (!fileValue.name.toLowerCase().endsWith('.json')) {
+          throw new Error('只允许上传 .json 格式的 bundle');
+        }
+        if (fileValue.size > MAX_VIEWER_BUNDLE_SIZE) {
+          throw new Error(
+            `bundle 文件不能超过 ${MAX_VIEWER_BUNDLE_SIZE / 1024 / 1024}MB`
+          );
+        }
+
+        const text = await fileValue.text();
+        let raw: unknown;
+        try {
+          raw = JSON.parse(text);
+        } catch {
+          throw new Error('bundle 不是合法的 JSON');
+        }
+        // parseBundle 会补齐默认字段，校验用独立副本以保留导出的原始字段
+        const validated = parseBundle(JSON.parse(text));
+        (raw as { avatar: { vrm: string } }).avatar.vrm = modelUrl;
+        const buffer = Buffer.from(JSON.stringify(raw), 'utf8');
+
+        let fileName = '';
+        let key = '';
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const candidate = `bundle-${Date.now()}-${randomUUID().slice(0, 8)}.json`;
+          const candidateKey = `uploads/model/${slug}/bundle/${candidate}`;
+          if (!(await uploadFileExists(candidateKey))) {
+            fileName = candidate;
+            key = candidateKey;
+            break;
+          }
+        }
+        if (!key) throw new Error('生成资源文件名失败，请重试');
+
+        await putUploadFile(key, buffer, 'application/json; charset=utf-8');
+        const url = `/uploads/model/${slug}/bundle/${fileName}`;
+        logger.info('上传 Animator Bundle 成功', {
+          slug,
+          fileName,
+          version: validated.version,
+          clips: Object.keys(validated.clips).length,
+          params: Array.isArray(validated.params)
+            ? validated.params.length
+            : 0,
+          userId: user.id,
+        });
+        return { success: true, data: { url, name: fileName } };
+      } catch (error) {
+        logger.error('上传 Animator Bundle 失败', error);
         return { success: false, error: getErrorMessage(error, '上传失败') };
       }
     },
@@ -290,11 +373,11 @@ export async function adminUploadViewerExpressionPreset(
         const file = assertFile(formData.get('file'), '.anim');
         const fileName = sanitizeFileName(file.name);
         const buffer = Buffer.from(await file.arrayBuffer());
-        await putUploadFile(
-          `${dir}${fileName}`,
-          buffer,
-          'text/plain; charset=utf-8'
-        );
+        const key = `${dir}${fileName}`;
+        if (await uploadFileExists(key)) {
+          throw new Error(`同名文件 ${fileName} 已存在，请重命名后上传`);
+        }
+        await putUploadFile(key, buffer, 'text/plain; charset=utf-8');
         logger.info('上传表情预设成功', {
           dir,
           fileName,
@@ -323,7 +406,12 @@ export async function adminDeleteViewerExpressionPreset(
     async (user) => {
       try {
         const dir = normalizePresetsPrefix(prefix);
-        if (!key.startsWith(dir) || !key.toLowerCase().endsWith('.anim')) {
+        if (
+          !key.startsWith(dir) ||
+          key.includes('..') ||
+          key.slice(dir.length).includes('/') ||
+          !key.toLowerCase().endsWith('.anim')
+        ) {
           return { success: false, error: '非法的文件路径' };
         }
         await deleteR2Object(key);

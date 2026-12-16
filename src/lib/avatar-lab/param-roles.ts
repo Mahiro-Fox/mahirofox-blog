@@ -73,14 +73,25 @@ export function builtinGroupOf(name: string): BuiltinGroup | null {
  * 只在参数存在时生效，模型没有这些参数就跳过。
  */
 export const VRC_RUNTIME_DEFAULTS: Record<string, number> = {
+  // 桌面手势盘没有模拟扳机，默认采样完整握拳。松开时保持权重，
+  // 让淡出的 Fist 仍从握拳姿势过渡，调试面板可单独调整两侧力度。
+  GestureLeftWeight: 1,
+  GestureRightWeight: 1,
   IsLocal: 1,
   Upright: 1,
   Grounded: 1,
   TrackingType: 0,
 };
 
-/** 单个参数在状态机里的用法统计；计数都是「去重后的对象数」 */
+export interface ParamRange {
+  min: number;
+  max: number;
+}
+
+/** 单个参数在状态机里的用法统计 */
 export interface ParamUsage {
+  /** 调试滑杆建议区间，不限制 Animator 写值。 */
+  range?: ParamRange;
   name: string;
   type: ParamType;
   /** 被 transition 条件读到的次数 */
@@ -96,6 +107,7 @@ export interface ParamUsage {
 }
 
 interface UsageDraft {
+  range?: ParamRange;
   name: string;
   type: ParamType;
   conditions: number;
@@ -122,13 +134,6 @@ function collectClipKeys(motion: Motion | null, visit: (clip: string) => void) {
     return;
   }
   for (const child of motion.children) collectClipKeys(child.motion, visit);
-}
-
-function collectTreeParams(motion: Motion | null, out: Set<string>) {
-  if (!motion || motion.kind !== 'tree') return;
-  out.add(motion.param);
-  if (motion.paramY) out.add(motion.paramY);
-  for (const child of motion.children) collectTreeParams(child.motion, out);
 }
 
 /** 机器子树里的 state id（含孙子机器），用于 `toMachine` 转移的目标展开 */
@@ -170,6 +175,49 @@ export function analyzeParamUsage(
     });
   }
 
+  // 同一参数可能出现在不同播放层、姿势和子树中，合并所有使用位置。
+  function include(name: string, value: number) {
+    const draft = drafts.get(name);
+    if (draft?.type !== 'float' || !Number.isFinite(value)) return;
+    const range = (draft.range ??= { min: value, max: value });
+    range.min = Math.min(range.min, value);
+    range.max = Math.max(range.max, value);
+  }
+
+  function collectTreeParams(motion: Motion | null, out: Set<string>) {
+    if (motion?.kind !== 'tree') return;
+    for (const child of motion.children) {
+      if (motion.blendType === 'Direct') {
+        if (child.directBlendParameter) {
+          out.add(child.directBlendParameter);
+          include(child.directBlendParameter, 0);
+          include(child.directBlendParameter, 1);
+        }
+      } else {
+        out.add(motion.param);
+        if (motion.blendType === 'Simple1D') {
+          include(motion.param, child.threshold);
+        } else {
+          include(motion.param, child.pos[0]);
+          if (motion.paramY) {
+            out.add(motion.paramY);
+            include(motion.paramY, child.pos[1]);
+          }
+        }
+      }
+      collectTreeParams(child.motion, out);
+    }
+  }
+
+  for (const page of bundle.menu?.pages ?? []) {
+    for (const control of page.controls) {
+      for (const name of control.subParams ?? []) {
+        include(name, control.type === 'TwoAxisPuppet' ? -1 : 0);
+        include(name, 1);
+      }
+    }
+  }
+
   for (const playable of bundle.playables) {
     for (const layer of playable.layers) {
       const facts = new Map<string, MotionFacts>();
@@ -203,6 +251,8 @@ export function analyzeParamUsage(
         const draft = drafts.get(state.timeParam);
         if (!draft) continue;
         draft.motionTime += 1;
+        include(state.timeParam, 0);
+        include(state.timeParam, 1);
         const { active, driven } = factsOf(stateId);
         for (const key of active) draft.active.add(key);
         for (const key of driven) draft.driven.add(key);
@@ -228,6 +278,17 @@ export function analyzeParamUsage(
           const draft = drafts.get(condition.param);
           if (!draft) continue;
           draft.conditions += 1;
+          // 严格比较要能拖过阈值，例如 VelocityY < -20。
+          if (condition.mode === 'less' || condition.mode === 'greater') {
+            const { threshold } = condition;
+            const limit =
+              threshold + (condition.mode === 'less' ? -0.01 : 0.01);
+            if (limit < 0 || limit > 1) {
+              include(draft.name, 0);
+              include(draft.name, 1);
+              include(draft.name, limit);
+            }
+          }
           names.push(draft.name);
         }
         if (names.length === 0) return;
@@ -261,8 +322,21 @@ export function analyzeParamUsage(
   }
 
   const usage = new Map<string, ParamUsage>();
-  for (const draft of drafts.values()) {
+  for (const param of bundle.params) {
+    const draft = drafts.get(param.name)!;
+    if (param.type === 'float') {
+      if (!draft.range || draft.range.min === draft.range.max) {
+        include(param.name, 0);
+        include(param.name, 1);
+      }
+      include(param.name, param.default);
+    }
+    const range = draft.range;
     usage.set(draft.name, {
+      range: range && {
+        min: Math.floor(range.min * 100 + 1e-8) / 100,
+        max: Math.ceil(range.max * 100 - 1e-8) / 100,
+      },
       name: draft.name,
       type: draft.type,
       conditions: draft.conditions,
@@ -354,9 +428,6 @@ export function suggestQuickParams(
 export function isUnusedParam(usage: ParamUsage): boolean {
   if (builtinGroupOf(usage.name)) return false;
   return (
-    usage.conditions === 0 &&
-    usage.blendTrees === 0 &&
-    usage.motionTime === 0
+    usage.conditions === 0 && usage.blendTrees === 0 && usage.motionTime === 0
   );
 }
-

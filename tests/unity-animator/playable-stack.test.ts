@@ -123,6 +123,128 @@ function morphOf(body: THREE.Mesh) {
   return body.morphTargetInfluences![0];
 }
 
+describe('M6.4 姿势合成', () => {
+  it('加法树的每个叶子各减首帧，主片段切换时增量连续', () => {
+    const add = soloLayer('additive', 'ramp', 1, 'additive');
+    add.states['additive/A'].motion = {
+      kind: 'tree',
+      blendType: 'Simple1D',
+      param: 'Mix',
+      children: ['ramp', 'v09'].map((key, i) => ({
+        threshold: i,
+        pos: [0, 0],
+        speed: 1,
+        motion: { kind: 'clip', clip: key },
+      })),
+    };
+    const { animator, body } = setup(
+      { base: soloLayer('base', 'v02'), additive: add },
+      [{ name: 'Mix', type: 'float', default: 0.5 }]
+    );
+    animator.update(0);
+    expect(morphOf(body)).toBeCloseTo(0.2);
+    animator.update(0.5);
+    for (const mix of [0.49, 0.5, 0.51]) {
+      animator.setParam('Mix', mix);
+      animator.update(0);
+      expect(morphOf(body)).toBeCloseTo(0.2 + 0.35 * (1 - mix), 5);
+    }
+  });
+
+  it('Direct 多个叶子同时满权重时仍受层权重控制，全部归零后释放槽位', () => {
+    const fx = soloLayer('fx', 'v02', 0.5);
+    fx.states['fx/A'].motion = {
+      kind: 'tree',
+      blendType: 'Direct',
+      param: 'Amount',
+      children: ['v02', 'v08'].map((key, i) => ({
+        threshold: i,
+        pos: [0, 0],
+        speed: 1,
+        directBlendParameter: 'Amount',
+        motion: { kind: 'clip', clip: key },
+      })),
+    };
+    const { animator, body } = setup({ fx }, [
+      { name: 'Amount', type: 'float', default: 1 },
+    ]);
+    animator.update(0);
+    expect(morphOf(body)).toBeCloseTo(0.25);
+    animator.setParam('Amount', 0);
+    animator.update(0);
+    expect(morphOf(body)).toBeCloseTo(0);
+  });
+
+  it('WD Off 空状态沿用独占历史，权重归零只还原一次，重新抬权不复活旧值', () => {
+    const fx = soloLayer('fx', 'v08');
+    fx.states['fx/A'].transitions = [
+      {
+        to: 'fx/B',
+        duration: 0,
+        exitTime: 0,
+        hasExitTime: false,
+        conditions: [{ param: 'GO', mode: 'if', threshold: 0 }],
+      },
+    ];
+    fx.states['fx/B'] = state('B', { machine: 'fx' });
+    const { animator, body } = setup({ fx }, [
+      { name: 'GO', type: 'bool', default: 0 },
+    ]);
+    animator.update(0);
+    animator.setParam('GO', 1);
+    animator.setPlayableWeight('fx', 0.5);
+    for (let i = 0; i < 3; i++) {
+      animator.update(0.1);
+      expect(morphOf(body)).toBeCloseTo(0.4);
+    }
+    animator.setPlayableWeight('fx', 0);
+    animator.update(0);
+    expect(morphOf(body)).toBeCloseTo(0);
+    body.morphTargetInfluences![0] = 0.3;
+    animator.update(0);
+    animator.setPlayableWeight('fx', 1);
+    animator.update(0);
+    expect(morphOf(body)).toBeCloseTo(0.3);
+    expect(animator.snapshot().composited).toBe(0);
+  });
+
+  it('连续中断冻结当帧姿势，换层权重后不重复乘权或推进已冻结的片段', () => {
+    const fx = soloLayer('fx', 'ramp');
+    for (const [id, key] of [
+      ['B', 'v09'],
+      ['C', 'v02'],
+      ['D', 'v08'],
+    ]) {
+      fx.states['fx/' + id] = state(id, {
+        machine: 'fx',
+        motion: { kind: 'clip', clip: key },
+      });
+    }
+    fx.machines!.fx.anyState = ['B', 'C', 'D'].map((id, i) => ({
+      to: 'fx/' + id,
+      duration: 1,
+      hasExitTime: false,
+      exitTime: 0,
+      conditions: [{ param: 'Pick', mode: 'equals', threshold: i + 1 }],
+    }));
+    const { animator, body } = setup({ fx }, [
+      { name: 'Pick', type: 'int', default: 1 },
+    ]);
+    animator.update(0);
+    animator.setParam('Pick', 2);
+    animator.update(0.5);
+    const first = (0.55 + 0.9) / 2;
+    expect(morphOf(body)).toBeCloseTo(first);
+    animator.setParam('Pick', 3);
+    animator.setPlayableWeight('fx', 0.5);
+    animator.update(0.5);
+    const second = (first + 0.2) / 2;
+    expect(morphOf(body)).toBeCloseTo(second * 0.5);
+    animator.update(0.5);
+    expect(morphOf(body)).toBeCloseTo((second + 0.8) * 0.25);
+  });
+});
+
 describe('五层堆栈', () => {
   it('按 Base → Gesture → FX 的顺序逐层覆盖，而不是平均', () => {
     const { animator, body } = setup({

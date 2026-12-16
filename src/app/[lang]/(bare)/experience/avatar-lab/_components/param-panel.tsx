@@ -7,6 +7,7 @@ import {
   filterParams,
   groupParams,
 } from '@/lib/avatar-lab/param-groups';
+import type { ParamRange, ParamUsage } from '@/lib/avatar-lab/param-roles';
 import type { BundleParam } from '@/lib/unity-animator/types';
 
 /** 常用区里一个参数的固定开关（☆ / ★） */
@@ -59,12 +60,14 @@ function UnusedMark() {
 /** 单个参数控件：bool / trigger 是按钮，int 加减，float 滑杆 */
 export function ParamRow({
   param,
+  range,
   value,
   onChange,
   pin,
   unused,
 }: {
   param: BundleParam;
+  range?: ParamRange;
   value: number;
   onChange: (value: number) => void;
   pin?: PinToggle;
@@ -81,7 +84,9 @@ export function ParamRow({
           onClick={() => onChange(param.type === 'trigger' ? 1 : on ? 0 : 1)}
           aria-pressed={on}
           className={`flex min-w-0 flex-1 items-center justify-between gap-1 rounded-md border px-2 py-1 text-[11px] ${
-            on ? 'border-foreground/40 bg-muted' : 'border-border hover:bg-muted'
+            on
+              ? 'border-foreground/40 bg-muted'
+              : 'border-border hover:bg-muted'
           }`}
         >
           <span className="flex min-w-0 items-center gap-1">
@@ -149,8 +154,9 @@ export function ParamRow({
       <input
         type="range"
         aria-label={param.name}
-        min={0}
-        max={1}
+        title={range && `${range.min} ～ ${range.max}`}
+        min={range?.min ?? 0}
+        max={range?.max ?? 1}
         step={0.01}
         value={value}
         onChange={(event) => onChange(Number(event.target.value))}
@@ -167,6 +173,7 @@ export function ParamRow({
  */
 export function QuickPanel({
   switches,
+  usage,
   tuners,
   values,
   source,
@@ -174,6 +181,7 @@ export function QuickPanel({
   onUnpin,
 }: {
   switches: BundleParam[];
+  usage: ReadonlyMap<string, ParamUsage> | null;
   tuners: BundleParam[];
   values: Record<string, number>;
   source: 'suggested' | 'pinned';
@@ -236,6 +244,7 @@ export function QuickPanel({
                 >
                   <ParamRow
                     param={param}
+                    range={usage?.get(param.name)?.range}
                     value={values[param.name] ?? 0}
                     onChange={(value) => onChange(param.name, value)}
                     pin={{
@@ -266,6 +275,7 @@ export function QuickPanel({
  */
 export function ParamPanel({
   params,
+  usage,
   values,
   onChange,
   excluded,
@@ -274,6 +284,7 @@ export function ParamPanel({
   onTogglePin,
 }: {
   params: BundleParam[];
+  usage: ReadonlyMap<string, ParamUsage> | null;
   values: Record<string, number>;
   onChange: (name: string, value: number) => void;
   excluded: ReadonlySet<string>;
@@ -318,6 +329,7 @@ export function ParamPanel({
             <ParamRow
               key={param.name}
               param={param}
+              range={usage?.get(param.name)?.range}
               value={values[param.name] ?? 0}
               onChange={(value) => onChange(param.name, value)}
               unused={unused.has(param.name)}
@@ -373,6 +385,7 @@ export function ParamPanel({
                   >
                     <ParamRow
                       param={param}
+                      range={usage?.get(param.name)?.range}
                       value={values[param.name] ?? 0}
                       onChange={(value) => onChange(param.name, value)}
                       unused={unused.has(param.name)}

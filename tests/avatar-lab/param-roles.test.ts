@@ -9,7 +9,7 @@ import {
   VRC_RUNTIME_DEFAULTS,
 } from '@/lib/avatar-lab/param-roles';
 import { parseBundle } from '@/lib/unity-animator/bundle';
-import type { AvatarBundle } from '@/lib/unity-animator/types';
+import type { AvatarBundle, TreeChild } from '@/lib/unity-animator/types';
 
 /**
  * 参数角色推断的守卫。这里**不允许**出现「某模型私有名字 → 某 UI 位置」的断言逻辑：
@@ -171,7 +171,9 @@ function syntheticBundle(): AvatarBundle {
         name: 'afk',
         duration: 0,
         loop: false,
-        curves: [{ path: 'afk_root', ch: 'active', mode: 'step', t: [0], v: [1] }],
+        curves: [
+          { path: 'afk_root', ch: 'active', mode: 'step', t: [0], v: [1] },
+        ],
       },
       c_blush: {
         name: 'blush',
@@ -235,6 +237,51 @@ describe('analyzeParamUsage', () => {
   it('bundle 里没有的名字不会凭空出现', () => {
     expect(usage.has('NOT_A_PARAM')).toBe(false);
   });
+
+  it('合并嵌套混合树的两轴，严格条件允许越过阈值', () => {
+    const bundle = syntheticBundle();
+    const layer = bundle.playables[0].layers[0];
+    const initial = layer.states[layer.entry];
+    for (const name of ['X', 'Z', 'Y'])
+      bundle.params.push({ name, type: 'float', default: 0 });
+    initial.motion = {
+      kind: 'tree',
+      blendType: 'Simple1D',
+      param: 'BLUSH_LEVEL',
+      children: [0, 1].map<TreeChild>((threshold) => ({
+        threshold,
+        pos: [0, 0],
+        speed: 1,
+        motion: {
+          kind: 'tree',
+          blendType: 'FreeformDirectional2D',
+          param: 'X',
+          paramY: 'Z',
+          children: [
+            {
+              threshold: 0,
+              speed: 1,
+              pos: threshold ? [3, 5.96] : [-3, -2.1],
+              motion: null,
+            },
+          ],
+        },
+      })),
+    };
+    initial.transitions.push({
+      to: layer.entry,
+      duration: 0,
+      hasExitTime: false,
+      exitTime: 0,
+      conditions: [{ param: 'Y', mode: 'less', threshold: -20 }],
+    });
+    const params = analyzeParamUsage(bundle);
+    expect(params.get('X')?.range).toEqual({ min: -3, max: 3 });
+    expect(params.get('Z')?.range).toEqual({ min: -2.1, max: 5.96 });
+    expect(params.get('Y')?.range?.min).toBeLessThan(-20);
+    expect(params.get('BLUSH_LEVEL')?.range).toEqual({ min: 0, max: 1 });
+    expect(params.get('VOICE_GAIN')?.range).toEqual({ min: 0, max: 1 });
+  });
 });
 
 describe('suggestQuickParams', () => {
@@ -282,7 +329,8 @@ describe('真实 bundle 回归（推断结果必须与模型命名习惯无关�
       expect.arrayContaining(['Sweater', 'Spats'])
     );
     const types = new Map(eku.params.map((param) => [param.name, param.type]));
-    for (const name of suggestion.switches) expect(types.get(name)).toBe('bool');
+    for (const name of suggestion.switches)
+      expect(types.get(name)).toBe('bool');
   });
 
   it('eku 重新导出后带上 v8+ 字段：Motion Time / lipsync / 约束 / 菜单', () => {
@@ -316,9 +364,13 @@ describe('真实 bundle 回归（推断结果必须与模型命名习惯无关�
 });
 
 describe('VRC_RUNTIME_DEFAULTS', () => {
-  it('只包含协议参数', () => {
+  it('桌面手势盘默认完整握拳，其余注入项仍为状态参数', () => {
+    expect(VRC_RUNTIME_DEFAULTS.GestureLeftWeight).toBe(1);
+    expect(VRC_RUNTIME_DEFAULTS.GestureRightWeight).toBe(1);
     for (const name of Object.keys(VRC_RUNTIME_DEFAULTS)) {
-      expect(builtinGroupOf(name), name).toBe('status');
+      const weight =
+        name === 'GestureLeftWeight' || name === 'GestureRightWeight';
+      expect(builtinGroupOf(name), name).toBe(weight ? 'gesture' : 'status');
     }
   });
 });

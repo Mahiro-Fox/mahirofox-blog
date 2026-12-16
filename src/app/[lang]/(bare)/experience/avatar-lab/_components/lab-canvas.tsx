@@ -1,13 +1,10 @@
 'use client';
 
 import { enableLilToon } from '@mochiya/three-liltoon';
-import { enableLilToonVRM } from '@mochiya/three-liltoon/vrm';
-import { VRMLoaderPlugin, type VRM } from '@pixiv/three-vrm';
 import { OrbitControls } from '@react-three/drei';
-import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { Component, useEffect, useMemo, useRef } from 'react';
+import { Component, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   frameDistance,
@@ -15,12 +12,13 @@ import {
   orbitPivot,
   VIEW_DIRECTION,
 } from '@/lib/avatar-lab/framing';
-import { dropRigidSpringRoots } from '@/lib/avatar-lab/spring-rig';
-import { createAnimator, type Animator } from '@/lib/unity-animator/animator';
-import { applyActiveDefaults, createBinder } from '@/lib/unity-animator/binder';
-import { createBindingTable } from '@/lib/unity-animator/bindings';
-import { buildNodeIndex } from '@/lib/unity-animator/bundle';
-import type { AvatarBundle, BundleClip } from '@/lib/unity-animator/types';
+import {
+  loadLabInstance,
+  type LabInstance,
+} from '@/lib/avatar-lab/vrm-instance';
+import type { Animator } from '@/lib/unity-animator/animator';
+import type { ConstraintStats } from '@/lib/unity-animator/constraints';
+import type { AvatarBundle } from '@/lib/unity-animator/types';
 
 /** M3：五个播放层（Base / Additive / Gesture / Action / FX）同时求值 */
 export interface LabLayerStat {
@@ -59,13 +57,7 @@ export interface LabStats {
   /** M0 单 clip 模式的播放时间 */
   time: number;
   /** v7 约束求值情况（Parent / Position / Rotation） */
-  constraints?: {
-    total: number;
-    applied: number;
-    passes: number;
-    missing: string[];
-    unsupported: string[];
-  };
+  constraints?: ConstraintStats;
   layers?: LabLayerStat[];
   playables?: LabPlayableStat[];
   params?: Record<string, number>;
@@ -79,27 +71,11 @@ export interface LabControls {
 
 export type LabMode = 'stack' | 'clip';
 
-const extendLoader = (loader: GLTFLoader) => {
-  loader.register((parser) => enableLilToonVRM(new VRMLoaderPlugin(parser)));
-  loader.setCrossOrigin('anonymous');
-};
-
-function Scene({
-  bundle,
-  url,
-  clip,
-  controls,
-  mode,
-  humanoidUpdate,
-  modelScale,
-  onStats,
-  onAnimator,
-  onModelHeight,
-  onReady,
-}: {
+interface SceneProps {
   bundle: AvatarBundle;
   url: string;
-  clip: BundleClip | null;
+  onLoadError?: (message: string) => void;
+  clipKey: string | null;
   controls: LabControls;
   mode: LabMode;
   humanoidUpdate: boolean;
@@ -110,8 +86,49 @@ function Scene({
   /** 模型原始身高（米），载入后量一次，给「头像高度」滑杆做默认值 */
   onModelHeight?: (height: number) => void;
   onReady?: () => void;
+}
+function Scene({ url, bundle, onLoadError, ...props }: SceneProps) {
+  const [instance, setInstance] = useState<LabInstance | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    let current: LabInstance | undefined;
+    void loadLabInstance(url, bundle, controller.signal)
+      .then((next) => {
+        if (controller.signal.aborted) {
+          next.dispose();
+          return;
+        }
+        current = next;
+        setInstance(next);
+      })
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted)
+          onLoadError?.(err instanceof Error ? err.message : String(err));
+      });
+    return () => {
+      controller.abort();
+      current?.dispose();
+    };
+  }, [url, bundle, onLoadError]);
+  return instance ? <LoadedScene {...props} instance={instance} /> : null;
+}
+
+function LoadedScene({
+  instance,
+  clipKey,
+  controls,
+  mode,
+  humanoidUpdate,
+  modelScale,
+  onStats,
+  onAnimator,
+  onModelHeight,
+  onReady,
+}: Omit<SceneProps, 'url' | 'bundle' | 'onLoadError'> & {
+  instance: LabInstance;
 }) {
-  const gl = useLoader(GLTFLoader, url, extendLoader);
+  const { scene, vrm, binder, animator, bundle } = instance;
+  const clip = clipKey ? (bundle.clips[clipKey] ?? null) : null;
   const gl3 = useThree((state) => state.gl);
   const camera = useThree((state) => state.camera);
   // OrbitControls 在 Canvas 里用 makeDefault 注册，这里拿到实例以便定初始机位时同步 target
@@ -119,29 +136,6 @@ function Scene({
     target: THREE.Vector3;
     update: () => void;
   } | null;
-  const scene = useMemo(() => (gl.scene as THREE.Group) ?? null, [gl]);
-  const vrm = (gl.userData.vrm as VRM | undefined) ?? null;
-
-  const table = useMemo(() => createBindingTable(bundle), [bundle]);
-  const binder = useMemo(() => {
-    if (!scene) return null;
-    // 先套 Unity 的默认 active（书默认隐藏），再建 binder：静止值要在改写之后抓
-    applyActiveDefaults(buildNodeIndex(scene), bundle.defaults.active);
-    return createBinder(buildNodeIndex(scene), table);
-  }, [scene, table, bundle]);
-  const animator = useMemo(
-    () =>
-      binder
-        ? createAnimator(bundle, binder, {
-            // VRChat 客户端的行为：没有动作在播时 Action 播放层权重归 0，
-            // 否则半路清 0 会卡在 Prepare standing 并整层盖掉 base。
-            // AFK 也走 Action 层（AFK Entering 把权重抬到 1），必须一起算作「动作在播」。
-            actionGateParams: ['VRCEmote', 'AFK'],
-          })
-        : null,
-    [binder, bundle]
-  );
-
   const reportRef = useRef({ time: -1, frames: 0 });
   /** 模型未缩放时的包围盒中心；初始机位只定一次，之后只跟着 modelScale 移动观察目标 */
   const frameRef = useRef<{ center: THREE.Vector3 } | null>(null);
@@ -150,45 +144,20 @@ function Scene({
     return enableLilToon(gl3);
   }, [gl3]);
 
-  useEffect(() => {
-    if (!animator) return;
+  useLayoutEffect(() => {
     onAnimator?.(animator);
     return () => onAnimator?.(null);
   }, [animator, onAnimator]);
 
-  // 调试台：把场景暴露到 window，方便在控制台 / 自动化里核对渲染状态
+  // 卸载时仅清理自己的引用，避免旧画布清掉刚加载的新实例。
   useEffect(() => {
-    if (!scene) return;
-    (window as Window & { __avatarLab?: unknown }).__avatarLab = {
-      scene,
-      vrm,
-      binder,
-      animator,
-      gl: gl3,
-      camera,
+    const owner = window as Window & { __avatarLab?: unknown };
+    const debug = { scene, vrm, binder, animator, gl: gl3, camera };
+    owner.__avatarLab = debug;
+    return () => {
+      if (owner.__avatarLab === debug) delete owner.__avatarLab;
     };
   }, [scene, vrm, binder, animator, gl3, camera]);
-
-  useEffect(() => {
-    // 蒙皮网格包围球固定在绑定姿势，蹲下/举手后会被视锥剔除
-    scene?.traverse((object) => {
-      if ((object as THREE.SkinnedMesh).isSkinnedMesh)
-        object.frustumCulled = false;
-    });
-  }, [scene]);
-
-  useEffect(() => {
-    // 运行时接管骨骼：three-vrm 默认每帧把 humanoid 内部姿势回写原始骨骼，
-    // 会把 binder 写进去的动画整个盖掉（表现为「applied 在涨、姿势不动」）。
-    if (vrm?.humanoid) vrm.humanoid.autoUpdateHumanBones = humanoidUpdate;
-  }, [vrm, humanoidUpdate]);
-
-  useEffect(() => {
-    // 假弹簧根骨（stiffness 0 且无重力，如 kipfel 的 Hair_Back）：按刚性锚点跟随父骨骼，
-    // 不参与模拟；否则骨架整体躺下时尾端留在旧的世界坐标，后发整片被掀起来。
-    if (!vrm?.springBoneManager) return;
-    dropRigidSpringRoots(vrm.springBoneManager);
-  }, [vrm]);
 
   // 量一次模型原始身高（米）并给镜头定初始机位：
   // - Avatar Height 用视点高度（眼睛骨骼世界 y），没有眼睛时退回包围盒；
@@ -215,7 +184,12 @@ function Scene({
     if (height == null && !box.isEmpty()) {
       height = box.max.y - box.min.y;
     }
-    if (height != null && Number.isFinite(height) && height > 0.2 && height < 10)
+    if (
+      height != null &&
+      Number.isFinite(height) &&
+      height > 0.2 &&
+      height < 10
+    )
       onModelHeight?.(Math.round(height * 100) / 100);
 
     if (!orbitControls || frameRef.current || box.isEmpty()) return;
@@ -294,71 +268,67 @@ function Scene({
   }, [scene, gl3, camera, onReady]);
 
   useFrame((_, rawDelta) => {
-    if (!binder) return;
     const delta = Math.min(rawDelta, 0.1);
 
-    // VRM 物理（弹簧骨）必须排在动画之前：`Tail` / `Tail001..` 这类骨头既在弹簧链里
-    // 又被动画写（eku 的 `Animal Tail` 层），弹簧后跑会把动画姿势整个算回去，
-    // 表现成「状态机切到 Up 了、尾巴纹丝不动」。放前面就是「先让物理算完，再用动画覆盖」，
-    // 头发 / 裙摆这些没有动画的照样有物理。
-    vrm?.update(delta);
+    const stack = mode === 'stack';
+    if (!stack && clip && controls.playing && clip.duration > 0) {
+      controls.time = (controls.time + delta) % clip.duration;
+    }
+    const stats = stack
+      ? instance.updateStack(delta, humanoidUpdate)
+      : instance.updateClip(delta, humanoidUpdate, clip, controls.time);
 
-    let report: Omit<LabStats, 'fps'> | null = null;
-
-    if (mode === 'stack') {
-      if (!animator) return;
-      const stats = animator.update(delta);
-      const snapshot = animator.snapshot();
-      report = {
-        applied: stats.applied,
-        missingNode: stats.missingNode,
-        missingMorph: stats.missingMorph,
-        missingMaterial: stats.missingMaterial,
-        composited: snapshot.composited,
-        ticked: snapshot.ticked,
-        time: 0,
-        constraints: snapshot.constraints,
-        layers: snapshot.layers.map((layer) => ({
-          index: layer.index,
-          name: layer.name,
-          playable: layer.playable,
-          weight: layer.weight,
-          state: layer.stateName,
-          normalized: layer.normalized,
-          progress: layer.transition ? layer.transition.progress : null,
-          mask: layer.mask,
-          contributing: layer.contributing,
-        })),
-        playables: snapshot.playables.map((item) => ({ ...item })),
-        params: snapshot.params,
-      };
-    } else if (clip) {
-      if (controls.playing && clip.duration > 0) {
-        controls.time = (controls.time + delta) % clip.duration;
-      }
-      const stats = binder.applyClipAt(clip, controls.time);
-      report = {
+    // 每帧推进动画，只有上报时才复制参数和各层状态。
+    const clock = reportRef.current;
+    const now = performance.now();
+    if (clock.time < 0) {
+      clock.time = now;
+      return;
+    }
+    clock.frames++;
+    const elapsed = now - clock.time;
+    if (elapsed < 400) return;
+    const fps = (clock.frames * 1000) / elapsed;
+    clock.time = now;
+    clock.frames = 0;
+    if (!stack) {
+      onStats({
         ...stats,
+        fps,
         composited: stats.applied,
         ticked: 0,
         time: controls.time,
-      };
+      });
+      return;
     }
-
-    const clock = reportRef.current;
-    clock.frames++;
-    const now = performance.now();
-    // 首帧只登记起点，不然第一份报告会算出 0 fps
-    if (clock.time < 0) clock.time = now;
-    if (report && now - clock.time > 400) {
-      const fps = (clock.frames * 1000) / (now - clock.time);
-      clock.time = now;
-      clock.frames = 0;
-      onStats({ ...report, fps });
-    }
+    const snapshot = animator.snapshot();
+    onStats({
+      fps,
+      applied: stats.applied,
+      missingNode: stats.missingNode,
+      missingMorph: stats.missingMorph,
+      missingMaterial: stats.missingMaterial,
+      composited: snapshot.composited,
+      ticked: snapshot.ticked,
+      time: 0,
+      constraints: snapshot.constraints,
+      layers: snapshot.layers.map((layer) => ({
+        index: layer.index,
+        name: layer.name,
+        playable: layer.playable,
+        weight: layer.weight,
+        state: layer.stateName,
+        normalized: layer.normalized,
+        progress: layer.transition ? layer.transition.progress : null,
+        mask: layer.mask,
+        contributing: layer.contributing,
+      })),
+      playables: snapshot.playables,
+      params: snapshot.params,
+    });
   });
 
-  return scene ? <primitive object={scene} /> : null;
+  return <primitive object={scene} dispose={null} />;
 }
 
 /**
@@ -417,8 +387,6 @@ export function LabCanvas({
   onReady?: () => void;
   onLoadError?: (message: string) => void;
 }) {
-  const clip = clipKey ? (bundle.clips[clipKey] ?? null) : null;
-
   return (
     <CanvasBoundary onError={onLoadError}>
       <Canvas
@@ -441,7 +409,8 @@ export function LabCanvas({
         <Scene
           bundle={bundle}
           url={url}
-          clip={clip}
+          onLoadError={onLoadError}
+          clipKey={clipKey}
           controls={controls}
           mode={mode}
           humanoidUpdate={humanoidUpdate}

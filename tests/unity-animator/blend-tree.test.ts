@@ -137,17 +137,86 @@ describe('BlendTree 2D（FreeformDirectional）', () => {
     expect(weights(fast)).toEqual({ run: 1 });
   });
 
-  it('没有实测样本的类型走兜底并标记 fallback', () => {
+  it('笛卡尔树按节点连线插值', () => {
     const cartesian = tree(
       'FreeformCartesian2D',
-      [child('a', { pos: [0, 0] })],
+      [child('a', { pos: [0, 0] }), child('b', { pos: [2, 0] })],
       {
         x: 'X',
         y: 'Y',
       }
     );
-    const out = sampleTree(cartesian, () => 0);
-    expect(out.fallback).toBe('FreeformCartesian2D');
-    expect(weights(out)).toEqual({ a: 1 });
+    const out = sampleTree(cartesian, () => 0.5);
+    expect(out.fallback).toBeUndefined();
+    expect(weights(out)).toEqual({ a: 0.75, b: 0.25 });
+  });
+
+  it('简单方向树沿相邻轴与中心插值', () => {
+    const t = tree(
+      'SimpleDirectional2D',
+      [
+        child('idle'),
+        child('right', { pos: [1, 0] }),
+        child('up', { pos: [0, 1] }),
+      ],
+      { x: 'x', y: 'y' }
+    );
+    expect(weights(sampleTree(t, (k) => (k === 'x' ? 0.25 : 0.5)))).toEqual({
+      idle: 0.25,
+      right: 0.25,
+      up: 0.5,
+    });
+    expect(weights(sampleTree(t, () => 0))).toEqual({ idle: 1 });
+  });
+});
+
+describe('嵌套动作', () => {
+  it('沿路径累乘权重、速度，并分别保留重复片段的偏移', () => {
+    const inner = tree(
+      'Simple1D',
+      [
+        { ...child('walk', { speed: -2 }), cycleOffset: 0.1 },
+        child('run', { threshold: 1, speed: 0 }),
+      ],
+      { x: 'speed' }
+    );
+    const outer = tree(
+      'Simple1D',
+      [
+        child('walk'),
+        {
+          ...child('branch', { threshold: 1, speed: 0.25 }),
+          cycleOffset: 0.3,
+          motion: inner,
+        },
+      ],
+      { x: 'mix' }
+    );
+    const result = sampleTree(outer, (k) => (k === 'mix' ? 0.8 : 0.25));
+    expect(result.fallback).toBeUndefined();
+    expect(result.samples.map((s) => s.clip)).toEqual(['walk', 'walk', 'run']);
+    expect(result.samples[0].weight).toBeCloseTo(0.2);
+    expect(result.samples[1].weight).toBeCloseTo(0.6);
+    expect(result.samples[1].speed).toBe(-0.5);
+    expect(result.samples[1].cycleOffset).toBeCloseTo(-0.2);
+    expect(result.samples[2].weight).toBeCloseTo(0.2);
+    expect(result.samples[2].speed).toBe(0);
+  });
+  it('Direct 独立控制各叶子，缺少权重参数时报告而不猜测', () => {
+    const t = tree(
+      'Direct',
+      [
+        { ...child('a'), directBlendParameter: 'a' },
+        { ...child('b'), directBlendParameter: 'b' },
+        child('unknown'),
+      ],
+      { x: '' }
+    );
+    const result = sampleTree(t, (k) => (k === 'a' ? 0.8 : 0.6));
+    expect(weights(result)).toEqual({ a: 0.8, b: 0.6 });
+    expect(result.fallback).toBe('Direct');
+    expect(
+      sampleTree(tree('Simple1D', [], { x: 'x' }), () => 0).samples
+    ).toEqual([]);
   });
 });

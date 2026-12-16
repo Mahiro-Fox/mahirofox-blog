@@ -11,6 +11,12 @@ export default async function ViewerModelsAdminPage() {
 
   const result = await adminGetViewerModels();
   const initialModels = result.success ? result.data : [];
+  const initialError = result.success ? undefined : result.error;
 
-  return <ViewerModelsClient initialModels={initialModels} />;
+  return (
+    <ViewerModelsClient
+      initialModels={initialModels}
+      initialError={initialError}
+    />
+  );
 }

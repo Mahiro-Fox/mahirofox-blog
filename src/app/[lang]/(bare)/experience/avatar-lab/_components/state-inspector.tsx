@@ -213,29 +213,43 @@ export function StateInspector({
               })}
             </span>
           </div>
-          {constraints && constraints.total > 0 && (
-            <div className="font-mono">
-              {t('avatar-lab.debug.constraints', {
-                applied: constraints.applied,
-                total: constraints.total,
-                passes: constraints.passes,
-              })}
-              {constraints.missing.length > 0 && (
-                <span className="text-amber-500">
-                  {' '}
-                  · {t('avatar-lab.debug.constraint_missing')}{' '}
-                  {constraints.missing.slice(0, 3).join(', ')}
-                </span>
-              )}
-              {constraints.unsupported.length > 0 && (
-                <span className="text-muted-foreground">
-                  {' '}
-                  · {t('avatar-lab.debug.constraint_unsupported')}{' '}
-                  {constraints.unsupported.join(', ')}
-                </span>
-              )}
-            </div>
-          )}
+          {constraints &&
+            (constraints.total > 0 ||
+              constraints.missing.length > 0 ||
+              constraints.unsupported.length > 0) && (
+              <div className="font-mono">
+                {t('avatar-lab.debug.constraints', {
+                  applied: constraints.applied,
+                  total: constraints.total,
+                  passes: constraints.passes,
+                })}
+                {constraints.cycles > 0 && (
+                  <span
+                    className={constraints.unconverged ? 'text-amber-500' : ''}
+                  >
+                    {' · '}
+                    {t('avatar-lab.debug.constraint_cycles', {
+                      cycles: constraints.cycles,
+                      unconverged: constraints.unconverged,
+                    })}
+                  </span>
+                )}
+                {constraints.missing.length > 0 && (
+                  <span className="text-amber-500">
+                    {' '}
+                    · {t('avatar-lab.debug.constraint_missing')}{' '}
+                    {constraints.missing.slice(0, 3).join(', ')}
+                  </span>
+                )}
+                {constraints.unsupported.length > 0 && (
+                  <span className="text-muted-foreground">
+                    {' '}
+                    · {t('avatar-lab.debug.constraint_unsupported')}{' '}
+                    {constraints.unsupported.join(', ')}
+                  </span>
+                )}
+              </div>
+            )}
           <div className="font-mono">
             <span className="text-muted-foreground">
               {t('avatar-lab.debug.ignored')}:

@@ -13,22 +13,24 @@
  *   跟着父节点走），**不能**用「本帧动画后的值」代替，见文件末尾注释；
  * - `GlobalWeight` 乘在每个源上，`affectsPos` / `affectsRot` 逐轴保留动画值。
  *
- * 求值时机：动画写完**之后**（相当于 Unity 的 LateUpdate）。约束的源可能也是别的约束的
- * 目标（链式），所以导出时就判断出来，链式时补第二遍。
+ * 动画写盘后按编译好的依赖图求解。无环部分一次通过，环内逐条更新并检查收敛。
  */
 
 import * as THREE from 'three';
+import { compileConstraintGraph } from './constraint-graph';
 import type { BundleConstraint } from './types';
 
 interface ResolvedSource {
   node: THREE.Object3D;
+  snapshot?: THREE.Matrix4;
   weight: number;
   pos: THREE.Vector3;
   rot: THREE.Quaternion;
 }
 
 interface ResolvedConstraint {
-  kind: BundleConstraint['kind'];
+  writesPosition: boolean;
+  writesRotation: boolean;
   target: THREE.Object3D;
   weight: number;
   affectsPos: [boolean, boolean, boolean];
@@ -37,15 +39,19 @@ interface ResolvedConstraint {
   /** 静止姿势（建约束时抓一次，存父节点局部空间，跟着父节点走） */
   restPos: THREE.Vector3;
   restRot: THREE.Quaternion;
+  rotationOffset?: THREE.Quaternion;
 }
 
 export interface ConstraintStats {
   /** 参与求值的约束数 */
   total: number;
-  /** 本帧真正写了变换的约束数（最后一趟的数字，链式会跑两趟） */
+  /** 本帧已求解的约束数，环内重复计算只记一次。 */
   applied: number;
-  /** 实际跑了几趟：有链式依赖才需要第二趟 */
+  /** 各分量实际执行轮数的最大值，无环时为 1。 */
   passes: number;
+  /** 环形分量数，以及本帧到达轮数上限仍未收敛的分量数。 */
+  cycles: number;
+  unconverged: number;
   /** 目标或源在模型里找不到的路径 */
   missing: string[];
   /** 运行时还不支持的 kind（目前是 aim / scale） */
@@ -58,20 +64,22 @@ export interface ConstraintRuntime {
   apply(): number;
 }
 
+const MAX_ITERATIONS = 8;
+const POSITION_EPS_SQ = 1e-10;
+// 约 0.0001 弧度，q 与 -q 表示相同旋转。
+const ROTATION_DOT_EPS = 1.25e-9;
 const ALL_AXES: [boolean, boolean, boolean] = [true, true, true];
 
 export type NodeResolver = (path: string) => THREE.Object3D | null;
 
 export function createConstraints(
   resolve: NodeResolver,
-  list: BundleConstraint[] | undefined
+  list: BundleConstraint[] | undefined,
+  springBones?: ReadonlySet<THREE.Object3D>
 ): ConstraintRuntime {
   const entries: ResolvedConstraint[] = [];
   const missing: string[] = [];
   const unsupported: string[] = [];
-  const roots = new Set<THREE.Object3D>();
-  const targets = new Set<THREE.Object3D>();
-
   for (const item of list ?? []) {
     if (!item || !item.active) continue;
     if (
@@ -97,53 +105,110 @@ export function createConstraints(
         missing.push(source.path);
         continue;
       }
+      if (source.weight <= 0) continue;
       sources.push({
         node,
         weight: source.weight,
         pos: new THREE.Vector3(...source.pos),
-        rot: new THREE.Quaternion(...source.rot),
+        rot: new THREE.Quaternion(...source.rot).normalize(),
       });
     }
-    if (sources.length === 0) continue;
-
-    // 静止姿势：约束启用那一刻的局部变换（Unity 的 `*AtRest`）。
-    // 必须在任何动画写入之前抓，否则「权重不足 1 的部分」会跟着动画走，
-    // 环形互相约束的裙子（Outer.*）就会变成一个永动的旋转泵，见文件末尾。
-    const rest = captureRest(target);
-
+    const affectsPos = item.affectsPos ?? ALL_AXES;
+    const affectsRot = item.affectsRot ?? ALL_AXES;
+    const writesPosition = item.kind !== 'rotation' && affectsPos.some(Boolean);
+    const writesRotation = item.kind !== 'position' && affectsRot.some(Boolean);
+    if (
+      !sources.length ||
+      item.weight <= 0 ||
+      (!writesPosition && !writesRotation)
+    )
+      continue;
+    // 直接保存目标局部值，避免非均匀缩放时通过世界矩阵分解静止姿势。
     entries.push({
-      kind: item.kind,
+      writesPosition,
+      writesRotation,
       target,
       weight: item.weight ?? 1,
-      affectsPos: item.affectsPos ?? ALL_AXES,
-      affectsRot: item.affectsRot ?? ALL_AXES,
+      affectsPos,
+      affectsRot,
       sources,
-      restPos: rest.pos,
-      restRot: rest.rot,
+      restPos: target.position.clone(),
+      restRot:
+        item.kind === 'rotation' && item.rotationAtRest
+          ? new THREE.Quaternion(...item.rotationAtRest).normalize()
+          : target.quaternion.clone(),
+      rotationOffset:
+        item.kind === 'rotation' && item.rotationOffset
+          ? new THREE.Quaternion(...item.rotationOffset).normalize()
+          : undefined,
     });
-    targets.add(target);
-    let top = target;
-    while (top.parent) top = top.parent;
-    roots.add(top);
   }
 
-  // 源本身也是约束目标 → 有链式依赖，需要第二遍
-  const chained = entries.some((entry) =>
-    entry.sources.some((source) => targets.has(source.node))
-  );
+  // 只刷新求解会读写的骨架。弹簧关节常关闭 matrixAutoUpdate，祖先变化时必须强制刷新子骨。
+  const nodes = new Set<THREE.Object3D>();
+  function include(node: THREE.Object3D) {
+    if (nodes.has(node)) return;
+    if (node.parent) include(node.parent);
+    nodes.add(node);
+  }
+  const descendants = new Map<THREE.Object3D, THREE.Object3D[]>();
+  for (const { target, sources } of entries) {
+    include(target);
+    for (const source of sources) include(source.node);
+    descendants.set(target, []);
+  }
+  for (const node of nodes) {
+    for (let p = node.parent; p; p = p.parent) descendants.get(p)?.push(node);
+  }
+  function publish(node: THREE.Object3D) {
+    node.updateMatrix();
+    node.updateWorldMatrix(false, false, true);
+    for (const child of descendants.get(node)!)
+      child.updateWorldMatrix(false, false, true);
+  }
 
+  const groups = compileConstraintGraph(entries).map((group) => {
+    const inputs = new Map<THREE.Object3D, THREE.Matrix4>();
+    const targets = new Set(group.items.map((item) => item.target));
+    // 弹簧只积分一次。若环内父骨反复带动弹簧源，下一帧的物理会反向纠正，
+    // 即使每帧约束都收敛，仍可能形成隔帧振荡。直接受约束的目标仍参与迭代。
+    if (group.cyclic && springBones?.size) {
+      for (const item of group.items) {
+        for (const source of item.sources) {
+          const node = source.node;
+          if (!springBones.has(node) || targets.has(node)) continue;
+          const snapshot = inputs.get(node) ?? new THREE.Matrix4();
+          inputs.set(node, snapshot);
+          source.snapshot = snapshot;
+        }
+      }
+    }
+    return {
+      ...group,
+      inputs,
+      previous: group.cyclic
+        ? [...targets].map((node) => ({
+            node,
+            pos: new THREE.Vector3(),
+            rot: new THREE.Quaternion(),
+            startPos: new THREE.Vector3(),
+            startRot: new THREE.Quaternion(),
+          }))
+        : [],
+    };
+  });
+  const cycles = groups.filter((group) => group.cyclic).length;
+  let unconverged = 0;
   let appliedCount = 0;
   let passes = 0;
-  const worldPos = new THREE.Vector3();
-  const worldQuat = new THREE.Quaternion();
   const sourcePos = new THREE.Vector3();
   const sourceQuat = new THREE.Quaternion();
-  const restPos = new THREE.Vector3();
-  const restQuat = new THREE.Quaternion();
   const parentQuat = new THREE.Quaternion();
   const parentMatrix = new THREE.Matrix4();
   const localPos = new THREE.Vector3();
   const localQuat = new THREE.Quaternion();
+  const angles = new THREE.Euler();
+  const current = new THREE.Euler();
   const deltaQuat = new THREE.Quaternion();
   const maskedQuat = new THREE.Quaternion();
   const twistQuat = new THREE.Quaternion();
@@ -166,88 +231,72 @@ export function createConstraints(
     );
   }
 
-  /** 抓「静止姿势」：世界变换换算到父节点局部空间，父节点动了它才跟着动 */
-  function captureRest(target: THREE.Object3D) {
-    let top: THREE.Object3D = target;
-    while (top.parent) top = top.parent;
-    top.updateMatrixWorld(true);
-
-    const pos = new THREE.Vector3();
-    const rot = new THREE.Quaternion();
-    target.getWorldPosition(pos);
-    target.getWorldQuaternion(rot);
-
-    const parent = target.parent;
-    if (parent) {
-      // 建约束时用的临时量：上面的共享 scratch 还没初始化（TDZ）
-      const inverseParent = new THREE.Matrix4()
-        .copy(parent.matrixWorld)
-        .invert();
-      pos.applyMatrix4(inverseParent);
-      rot.premultiply(
-        parent.getWorldQuaternion(new THREE.Quaternion()).invert()
-      );
-    }
-    return { pos, rot };
+  const translation = new THREE.Vector3();
+  const scale = new THREE.Vector3();
+  function worldRotation(matrix: THREE.Matrix4, out: THREE.Quaternion) {
+    matrix.decompose(translation, out, scale);
+    return out.normalize();
   }
 
   function solve(entry: ResolvedConstraint) {
-    const target = entry.target;
+    const { target, writesPosition, writesRotation } = entry;
     const parent = target.parent;
-    if (!parent) return;
+    if (parent) {
+      if (writesRotation)
+        worldRotation(parent.matrixWorld, parentQuat).invert();
+      if (writesPosition) parentMatrix.copy(parent.matrixWorld).invert();
+    } else {
+      parentMatrix.identity();
+      parentQuat.identity();
+    }
 
-    // 静止姿势（常量）换回本帧世界空间；权重不足 1 时用它补齐
-    restPos.copy(entry.restPos).applyMatrix4(parent.matrixWorld);
-    parent.getWorldQuaternion(parentQuat);
-    restQuat.copy(parentQuat).multiply(entry.restRot);
-
-    worldPos.set(0, 0, 0);
-    worldQuat.identity();
     let total = 0;
-    let seeded = false;
-
+    localPos.set(0, 0, 0);
     for (const source of entry.sources) {
       const weight = entry.weight * source.weight;
-      if (weight <= 0) continue;
-
-      sourcePos.copy(source.pos).applyMatrix4(source.node.matrixWorld);
-      source.node.getWorldQuaternion(sourceQuat);
-      sourceQuat.multiply(source.rot);
-
-      worldPos.addScaledVector(sourcePos, weight);
-      total += weight;
-      // 渐进 slerp：Unity 也按源顺序逐个混合，第一源直接取用
-      if (!seeded) {
-        worldQuat.copy(sourceQuat);
-        seeded = true;
-      } else {
-        worldQuat.slerp(sourceQuat, weight / total);
+      const world = source.snapshot ?? source.node.matrixWorld;
+      if (writesRotation) {
+        worldRotation(world, sourceQuat);
+        sourceQuat
+          .multiply(entry.rotationOffset ?? source.rot)
+          .premultiply(parentQuat);
+        if (!total) localQuat.copy(sourceQuat);
+        else localQuat.slerp(sourceQuat, weight / (total + weight));
       }
+      if (writesPosition) {
+        sourcePos
+          .copy(source.pos)
+          .applyMatrix4(world)
+          .applyMatrix4(parentMatrix);
+        localPos.addScaledVector(sourcePos, weight);
+      }
+      total += weight;
     }
+    if (total < 1) {
+      if (writesPosition) localPos.addScaledVector(entry.restPos, 1 - total);
+      if (writesRotation) localQuat.slerp(entry.restRot, 1 - total);
+    } else if (writesPosition && total > 1) localPos.multiplyScalar(1 / total);
 
-    if (total <= 0) return;
-    if (total > 1) {
-      worldPos.multiplyScalar(1 / total);
-    } else if (total < 1) {
-      worldPos.addScaledVector(restPos, 1 - total);
-      worldQuat.slerp(restQuat, 1 - total);
-    }
-
-    parentMatrix.copy(parent.matrixWorld).invert();
-    localPos.copy(worldPos).applyMatrix4(parentMatrix);
-    localQuat.copy(parentQuat).invert().multiply(worldQuat);
-
-    if (entry.kind === 'parent' || entry.kind === 'position') {
+    if (writesPosition) {
       target.position.set(
         entry.affectsPos[0] ? localPos.x : target.position.x,
         entry.affectsPos[1] ? localPos.y : target.position.y,
         entry.affectsPos[2] ? localPos.z : target.position.z
       );
     }
-    if (entry.kind === 'parent' || entry.kind === 'rotation') {
+    if (writesRotation) {
       if (entry.affectsRot[0] && entry.affectsRot[1] && entry.affectsRot[2]) {
         target.quaternion.copy(localQuat);
+      } else if (entry.rotationOffset) {
+        // Unity 的外旋 Z → X → Y 对应 three 的内旋 YXZ。
+        angles.setFromQuaternion(localQuat, 'YXZ');
+        current.setFromQuaternion(target.quaternion, 'YXZ');
+        if (!entry.affectsRot[0]) angles.x = current.x;
+        if (!entry.affectsRot[1]) angles.y = current.y;
+        if (!entry.affectsRot[2]) angles.z = current.z;
+        target.quaternion.setFromEuler(angles);
       } else {
+        // 旧包没有旋转偏移，保留原先的近似算法。
         // 逐轴掩码 = 只允许绕被勾选的轴转动：把「当前（动画）旋转 → 约束解」的增量
         // 按轴做 swing-twist 分解，只保留被勾选轴的 twist，再叠回当前旋转。
         // 不能直接拿解的欧拉分量去顶替动画值——那等于把骨头从动画姿势甩到别的朝向
@@ -262,37 +311,78 @@ export function createConstraints(
       }
     }
 
-    target.updateMatrix();
-    // 让后面的约束（链式）读到本帧的新世界矩阵
-    target.matrixWorld.multiplyMatrices(parent.matrixWorld, target.matrix);
-    appliedCount++;
+    publish(target);
   }
 
-  function runPass() {
-    passes += 1;
+  function apply() {
+    passes = 0;
     appliedCount = 0;
-    for (const root of roots) root.updateMatrixWorld(true);
-    for (const entry of entries) solve(entry);
+    unconverged = 0;
+    for (const node of nodes)
+      node.updateWorldMatrix(
+        !!node.parent && !nodes.has(node.parent),
+        false,
+        true
+      );
+    for (const { items, previous, cyclic, inputs } of groups) {
+      appliedCount += items.length;
+      if (!cyclic) {
+        solve(items[0]);
+        passes = Math.max(passes, 1);
+        continue;
+      }
+      // 上游约束已提交，整组共享本帧的物理输入。其余节点继续读取最新解。
+      for (const [node, snapshot] of inputs) snapshot.copy(node.matrixWorld);
+      // 按整轮比较，避免同一目标有多条约束时把中间值误判为残差。
+      let firstError = 0;
+      for (const { node, startPos, startRot } of previous) {
+        startPos.copy(node.position);
+        startRot.copy(node.quaternion);
+      }
+      for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
+        for (const { node, pos, rot } of previous) {
+          pos.copy(node.position);
+          rot.copy(node.quaternion);
+        }
+        for (const entry of items) solve(entry);
+        passes = Math.max(passes, iteration);
+        let error = 0;
+        for (const { node, pos, rot } of previous) {
+          error = Math.max(
+            error,
+            pos.distanceToSquared(node.position) / POSITION_EPS_SQ,
+            (1 - Math.abs(rot.dot(node.quaternion))) / ROTATION_DOT_EPS
+          );
+        }
+        if (error <= 1) break;
+        if (iteration === 1) firstError = error;
+        if (iteration === MAX_ITERATIONS) {
+          unconverged++;
+          // 自身跟随偏移子骨等无解环会逐帧累积位移。残差未下降时退回这一组的输入。
+          if (error >= firstError * (1 - 1e-6)) {
+            for (const { node, startPos, startRot } of previous) {
+              node.position.copy(startPos);
+              node.quaternion.copy(startRot);
+              publish(node);
+            }
+          }
+        }
+      }
+    }
+    return appliedCount;
   }
 
   return {
-    stats() {
-      return {
-        total: entries.length,
-        applied: appliedCount,
-        passes,
-        missing,
-        unsupported,
-      };
-    },
-    apply() {
-      if (entries.length === 0) return 0;
-      passes = 0;
-      runPass();
-      // 第二趟前 runPass 会重新算一遍世界矩阵：第一趟写的局部变换还没进 matrixWorld
-      if (chained) runPass();
-      return appliedCount;
-    },
+    stats: () => ({
+      total: entries.length,
+      applied: appliedCount,
+      passes,
+      cycles,
+      unconverged,
+      missing,
+      unsupported,
+    }),
+    apply,
   };
 }
 

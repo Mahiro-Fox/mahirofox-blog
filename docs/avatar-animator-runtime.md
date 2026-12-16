@@ -82,7 +82,7 @@ Unity 工程 (koharu)                         构建期                    浏�
 
 ---
 
-## 4. 数据契约：`bundle.json` v9
+## 4. 数据契约：`bundle.json` v10
 
 路径：`public/avatar/<slug>/bundle.json`（本地测试用），线上将来同构。
 字段名与 `src/lib/unity-animator/types.ts` 一一对应，改字段必须同步改导出器的序列化代码。
@@ -100,11 +100,23 @@ Unity 工程 (koharu)                         构建期                    浏�
 | v7   | `constraints`（VRChat Parent / Position / Rotation / Scale / Aim）                        | 书被「拿在手里」全靠 `Book_center` 上的 `VRCParentConstraint → Hand.R`，AFK 动画从不写它的位移（见 6.7） |
 | v8   | `state.timeParam`（Motion Time）、`lipsync`（口型同步映射）                               | 33 ms 的 morph 剪辑靠滑杆「扫帧」（BreastSize / Thigh）；口型由客户端写 blendshape，不走 Animator（见 6.9）  |
 | v9   | `menu`（Expressions Menu 页面表：pages / controls / params）                             | 把作者画的功能轮盘搬到网页端（见 §10 M5.3）；纯文字 + emoji，不导出图标                                     |
+| v10 | 固定人形烘焙基准，补齐转移单位、目标偏移、中断策略、镜像和子动作参数 | 保留 Unity 控制器原始配置，供 M6.2 和 M6.3 求值 |
 
-运行时接受 `v6–v9`（`MIN_BUNDLE_VERSION = 6`）：v7 只多一个可选的 `constraints`，缺省补 `[]`；
+运行时接受 `v6–v10`（`MIN_BUNDLE_VERSION = 6`）：v7 只多一个可选的 `constraints`，缺省补 `[]`；
 v8 的 `timeParam` / `lipsync` 缺省分别是 `null` / `{ mode: 'None', visemes: [] }`；
 v9 的 `menu` 缺省 `null`（无菜单的 bundle 不显示轮盘入口，退回参数分组面板）。
-更老的版本曲线语义没对齐过，仍然拒绝并提示重新导出。资产区会显示「bundle v6，运行时 v9」。
+更老的版本曲线语义没对齐过，仍然拒绝并提示重新导出。资产区会显示「bundle v6，运行时 v10」。
+
+v10 的新增字段见下表。v6–v9 加载时补齐兼容值，原始单位和旧曲线中的烘焙误差只能通过重新导出恢复。
+
+| 位置 | v10 字段 | 旧包处理 |
+| --- | --- | --- |
+| 状态 | `cycleOffset`，启用参数驱动时提供 `cycleOffsetParam`、`mirrorParam` | 偏移 0，沿用静态 mirror |
+| 每级树的 child | `cycleOffset`、`mirror`，Direct 树另有 `directBlendParameter` | 偏移 0，不镜像，未知权重参数不推测 |
+| 状态、Any State、机器入口和出口转移 | `hasFixedDuration` 为 true 时 duration 是秒，否则是源状态时长的比例；`offset` 是目标归一化起点 | 按秒解释，偏移 0 |
+| 同上 | `interruptionSource` 取 None / Source / Destination / SourceThenDestination / DestinationThenSource，另有 `orderedInterruption`、`canTransitionToSelf` | None、false、false |
+
+下例保留 v7 的结构示意，未列出后续版本的新增字段。
 
 ```jsonc
 {
@@ -347,21 +359,15 @@ v9 的 `menu` 缺省 `null`（无菜单的 bundle 不显示轮盘入口，退回
 
 ## 5. 导出器（Unity Editor C#）
 
-源码放在仓库 `tools/unity-avatar-exporter/`，同步到 `D:\VRChatProjects\koharu\Assets\Editor\AvatarAnimatorExporter\`（用 unity-mcp 写文件 + 跑菜单）。
+将仓库 tools/unity-avatar-exporter/ 下全部 C# 文件同步到 Unity 工程的同一个 Editor 目录。
+更新旧工程时原位覆盖 AvatarExporterProfile.cs，保留原有 .meta 和配置资产引用，避免同时保留旧单文件副本。
 
-```
-tools/unity-avatar-exporter/
-└── AvatarExporterProfile.cs      // 单文件：导出配置资产 + 菜单入口 + 图读取 + 曲线烘焙 + JSON 序列化
-```
-
-单文件是刻意的：导出器只是构建期工具，拆成 6 个文件反而要走 `Editor` asmdef 和跨文件同步，
-换 SDK 版本时更容易漏改。文件内按职责分区（`AvatarExporterProfile` / `Exporter` / `GraphReader` /
-`HumanoidBaker` / `ExportContext` / `EdgeCases` / `JsonWriter`）。
-
-**文件名必须与 `AvatarExporterProfile` 完全一致**：Unity 每个 `.cs` 只产出一个 MonoScript，且绑定到
-「与文件同名的类」。类名对不上时，`ScriptableObject.CreateInstance` + `AssetDatabase.CreateAsset`
-出来的资产会序列化成 `m_Script: {fileID: 0}`（Inspector 显示"脚本丢失"）。
-`Exporter` / `GraphReader` 这些非主类不需要 MonoScript，留在同一个文件里没问题。
+- AvatarExporterProfile.cs 和 AvatarExporterProfileEditor.cs 分别定义配置资产和 Inspector。
+- Exporter.cs 负责菜单、导出流程与播放层参数。两个 partial 文件 Exporter.Expressions.cs 和
+  Exporter.Playables.cs 分别写表情菜单与口型、播放层与动画片段。
+- GraphData.cs 定义状态机数据结构，GraphReader.cs 读取控制器。
+- ExportContext.cs 管理资源注册与默认值，HumanoidBaker.cs 烘焙人形动画，CurveRec.cs 合并并写出曲线。
+- ConstraintReader.cs 读取约束，VrmAxis.cs 转换坐标，JsonWriter.cs 写 JSON。
 
 **用法**（`Tools` 下只剩这一个菜单）：`Tools → Avatar Runtime → Create Exporter Profile`
 
@@ -412,41 +418,48 @@ bundle.ts          // parse + 版本检查 + 建 node 索引（按路径，注�
 curve.ts           // step / linear / cubic 采样                        ✅
 bindings.ts        // 曲线 → 绑定槽位（733 个槽位承载 7374 条曲线）      ✅
 params.ts          // 参数表、触发器消费语义                           ✅
-state-machine.ts   // 单层：子状态机、转移判定、状态时间、crossfade、BlendTree ✅
+state-machine.ts   // 单层：子状态机、转移判定、crossfade ✅
+state-clock.ts     // 活动状态的累计进度、出口检测、叶子片段采样时间
 blend-tree.ts      // 1D 精确 / FreeformDirectional 2D 射线+角度         ✅
 mask.ts            // AvatarMask → 绑定槽位过滤器                       ✅
-composite.ts       // 多层顺序叠加（override 语义）                     ✅
+pose-buffer.ts     // 静止值、独占历史、本帧写入和槽位释放               ✅
+layer-sampler.ts   // 遮罩、逐片段加法增量、层内混合及中断姿势           ✅
+composite.ts       // 多层顺序覆盖和父空间加法旋转                       ✅
 accumulator.ts     // 层内权重累加（crossfade / BlendTree 子节点）      ✅
 binder.ts          // 路径 → 节点、Unity→three 换算、morph/材质/visible  ✅
-animator.ts        // 门面：多层 tick / setParam / update / snapshot     ✅
-behaviours.ts      // setParams / setPlayableWeight / setLayerWeight    setParams 已并入 state-machine
+animator-core.ts   // 通用控制器回放、权重推进、层调度、姿势提交和快照    ✅
+animator.ts        // Avatar Lab 入口，装配 VRChat 播放层与后处理策略     ✅
+constraint-graph.ts // 约束读写依赖、强连通分量和执行顺序               ✅
+constraints.ts     // 目标局部空间求解、环内迭代和收敛统计              ✅
+vrc-behaviours.ts  // 参数驱动、播放层和控制器层权重行为                 ✅
+lipsync.ts         // 按模型绑定口型，动画写盘后应用 Viseme              ✅
 ```
 
 ### 6.1 每帧顺序
 
-```ts
-// lab-canvas.tsx
-useFrame((_, delta) => {
-  // ① 五层 tick → 采样 → 累加 → 写 three → 跑约束（v7，等价于 Unity 的 LateUpdate）
-  animator.update(delta);
-  vrm?.update(delta); // ② spring bone 模拟（必须在①之后）
-  applyMorphOverride(delta); // ③ 手动表情覆盖层（最后写，优先级最高）
-  holdStaticSpringBones(); // ④ 无回正力的弹簧骨回绑（沿用现有实现）
-});
-```
+M6.7 起，`vrm-instance.ts` 驱动每帧更新，`vrm-scheduler.ts` 分阶段调用 three-vrm 的子系统。
 
-**只写"有层写入"的绑定**：某个骨骼若当前没有任何活动层驱动，本帧不碰它，交给 spring bone。否则会把头发物理每帧拍回 rest。
+1. 更新 Humanoid、视线与 VRM 表情，去掉耳朵和尾巴上一帧的物理偏移。
+2. 播放栈处理 Action 门控、权重、各层求值和姿势提交，最后写入口型。
+3. 在 `beforeConstraints` 中执行 VRM 节点约束和普通弹簧，再由 Animator 执行 VRC 约束。
+4. 耳朵和尾巴以本帧姿势为目标追加物理偏移，最后按材质实例去重更新。
+
+单片段预览在第 2 步直接采样，不运行播放栈、口型和 VRC 约束。两条路径都只推进一次普通弹簧，不再额外调用 `vrm.update()`。
+
+姿势缓冲只提交活动写入、有效历史和一次性释放（见 §6.5）。释放之后由 spring bone 等外部系统接手。
 
 ### 6.2 状态机（含子状态机）
 
-- 时间：`stateTime += dt * speed`；`normalized = 最长子 clip.duration > 0 ? (stateTime % duration) / duration : 1`。
-- 判定顺序（每帧只在没有 crossfade 时判一次）：
-  1. **本机器及其祖先机器**的 `anyState`（由内到外、按数组顺序，取第一条全条件满足者，跳过自转移）。
+- 时钟：每个活动状态独立保存上次判定进度、累计进度和采样相位。普通状态按当前速度和有效时长积分；
+  负速入场从末帧向前采样，累计进度仍从 0 增长。运行中改变速度只作用于本帧增量。
+  `timeParam` 直接指定 0–1 的位置，值为 1 时可选中末帧。周期偏移只改变采样相位。
+- 每层每帧最多提交一次状态切换，机器入口和出口属于同一次切换。常规判定顺序如下。
+  1. **本机器及其祖先机器**的 `anyState`（由内到外、按数组顺序，目标为自身时检查 `canTransitionToSelf`）。
      Unity 的 AnyState 对该机器内**所有** state 生效，包含嵌套子机器的 state —— koharu 的手势层就靠
      `Hand L` 根机器上的 AnyState 在 `CN_IS_ACTION_ACTIVE` 为真时把 `Set N` 里的手拽到 `Tracking Lock`。
-  2. 当前 state 的普通 `transitions`；
-  3. 当前 state 的 **exit** 转移（`exit: true`）：命中后按「机器的 `exits` → 目标机器的 `entries`」继续走，
-     目标机器入口转移全不满足时用它的 `default`；本机没有可用 `exits` 就向父机器冒泡。
+  2. 当前 state 的 `transitions` 按导出顺序检查，普通边和 Exit 保持相对顺序。
+  3. 命中 **exit**（`exit: true`）后按「机器的 `exits` → 目标机器的 `entries`」继续走。
+     目标机器入口转移全不满足时用它的 `default`。有机器出口但条件都不成立时，放弃这条候选。
   4. 机器节点上的 **exit-up**（`exits` 里那条 `exit: true`、无目标、无条件的）：**先冒到父机器，看父机器自己的
      `exits` 有没有目标**；一路冒到「压根没有 `exits` 的机器」才重跑它的入口转移。两种收尾各有一个真实用例：
      - 走父机器 exits：koharu 的 emote。`Recovery Tracking` → exit → `Onshot emote group 1` 的 exit-up →
@@ -462,9 +475,14 @@ useFrame((_, delta) => {
     把 Action 播放层抬到 1 的是机器入口 state `AFK Entering` 上的 `VRCPlayableLayerControl`；
     直接落到默认 state（`Enter Motion`）时权重永远是 0，表现是「AFK 开了、只有脸在动、身体不动」。
     全 bundle 有 109 条这样的转移（AFK / emote / `Jump and Fall` / Input Converter 的 EMOTE 分支）。
-- `hasExitTime` 时必须 `normalized >= exitTime`。
-- `duration > 0` 的转移进入 crossfade：源 state 继续推进，权重按 `elapsed/duration` 线性交接；`duration = 0` 直接切换。
-- 同一层同一时刻只有一个 crossfade；过渡期间不判定新转移。
+- 循环动画的正数 Exit Time 小于 1 时每圈检测一次，达到或超过 1 时按累计进度检测一次。
+  比较上次允许检查转移到本帧的区间，覆盖跨帧和淡入期间跨过出口的情况。非循环和参数控制的动画达到阈值后可继续等待条件。
+- 转移时长默认按秒。v10 的 `hasFixedDuration=false` 按源状态有效时长换算，目标从 `offset` 指定的归一化位置开始。
+  机器路由保留发起转移的时间设置。混合期间两侧各自推进，权重按 `elapsed/duration` 线性交接；时长 0 直接切换。
+- 同层保留一个 crossfade。中断时先查 Any State，再按 `interruptionSource` 排入源、目标或两侧的普通边。
+  `None` 仅查 Any State。有序中断在当前边处截断队列，无序中断跳过当前普通边。
+  参考 [Unity 过渡中断顺序](https://docs.unity3d.com/2022.3/Documentation/Manual/class-Transition.html)。
+- 只有整条路径落到有效状态后才统一消费其中的 Trigger，随后执行进入行为。`canProgress` 只探测路径，忽略时间条件。
 - 首帧算「进入 layer」：走根机器入口转移，并执行初始 state 的 `setParams`（Unity 同样会跑）。
 - **子状态机不能拍平**：v2 的拍平丢掉了 475 条 exit 转移 —— koharu 的 `INPUT CONVERTER L/R` 正是
   「state 的 exit 转移（`GestureLeft != k`）→ 机器转移（按 `CN_CONTROLLER_TYPE_*` 选设备）→ 机器入口转移（按 `GestureLeft == k` 挑 state）」
@@ -475,9 +493,12 @@ useFrame((_, delta) => {
 - `Simple1D`：按 `threshold` 找相邻两段线性插值，端点外取端值（koharu 的 `BLUSH_TOTAL` / `PALE_TOTAL`）。
 - `FreeformDirectional2D`：先把子节点按方向分扇区，同一扇区里按模长做 1D 插值（走/跑同向靠这个区分），
   再按角度在相邻两扇区间插值；存在原点子节点时按 `1 - r/rRef` 向原点过渡（eye control 的 `(0,0)` 就是「看正前方」）。
-- `SimpleDirectional2D` / `FreeformCartesian2D` / `Direct`：本项目没有实测样本，统一走方向算法兜底，
-  由 `host.onUnsupported('tree:<blendType>')` 计数并在调试面板暴露；真用到再补精确实现。
-- 子节点 `speed`（`child.timeScale`）只缩放该子节点自己的时间；`motion` 支持嵌套树但导出器当前拍平，遇到只计数。
+- `SimpleDirectional2D` 用相邻方向和中心组成的三角形插值，`FreeformCartesian2D` 用各节点连线的投影计算梯度带。
+- `Direct` 读取子节点各自的 `directBlendParameter`，权重限制在 0–1；缺少参数名时跳过该分支并记录诊断。
+  当前导出协议未保留 Direct 的额外归一化开关，按独立权重处理。
+- 嵌套树逐层分配父权重，沿路径累乘速率、合成周期偏移。同一 clip 出现在不同路径时保留各自的采样贡献。
+  混合树使用活动叶子 `duration / abs(speed)` 的加权平均作为有效时长，各叶子共享累计相位；
+  零速叶子停在自身偏移，静态片段不拉短运动周期。变更混合参数不会用新时长重算已经经过的时间。
 
 ### 6.4 五层堆栈、mask 与 FX 的边界
 
@@ -495,10 +516,11 @@ useFrame((_, delta) => {
 - **每帧全部 tick，与权重无关**。FX 里 8 个权重 0 的层（`DANCE GIMICK`、`INPUT CONVERTER L/R`、
   `FACE EMOTE LOCK/CONTROL/SET CONTROL`）一条曲线都不写，但必须跑状态机——它们靠 `setParams`
   决定别的层走哪条分支。
-- 层内合成：crossfade / BlendTree 子节点的贡献先过 `accumulator`（`Σw*v` 归一），得到「这一层的值」。
+- 层内合成：crossfade / BlendTree 子节点按单位层权重采样。加法层逐条曲线先减去各自片段的首帧，旋转先求相对四元数。
+  `accumulator` 按槽位归一化，覆盖率取 `min(1, Σw)`。显隐和材质统一走覆盖混合。
 - 层间合成：**顺序叠加**，`result = lerp(result, layerValue, layerWeight)`，按播放层顺序 + 层 index 从小到大。
   不能一次性加权平均：两层权重都是 1 时平均会各让一半，帽子 / 鞋 / 包这种同目标多层开关会互相吃掉。
-  每帧以 binder 抓的静止姿势为起点，未触碰的槽位不写（交给 spring bone）。
+  实际混合权重为覆盖率 × 控制器层权重 × 播放层权重。每帧从绑定静止姿势开始，历史保留和释放见 §6.5。
 - **additive 层的参考姿势是「该 clip 自己的第 0 帧」，不是骨架 bind pose**（Unity 官方文档：
   `AnimationUtility.SetAdditiveReferencePose` — _By default, an animation clip used in an additive layer
   uses the pose at time 0 as its reference pose_）。
@@ -541,7 +563,8 @@ useFrame((_, delta) => {
 koharu / kipfel 的 state 全为 WD OFF，这条路径只在 eku（117 个）/ kaguya（126 个）上生效。
 **WD 是「离开状态时写回」语义，不是「当前状态每帧持续写默认值」**：
 
-- 离开 state A（A 的 WD 为 ON）进入 state B 时，把「A 的 motion 写过、B 不写」的槽位写回静止值；
+- 离开 state A 进入 state B（B 的 WD 为 ON）时，把「A 的 motion 写过、B 不写」的槽位写回静止值。
+  加法层写回零增量，旋转使用单位四元数。
   `duration > 0` 的过渡里，这份静止值按进度 p 作为贡献加进累加器（A 的动画按 1−p），权重量和恒为 1，
   权重不足/超出都由 `accumulator` 统一归一；淡出收尾（`elapsed >= duration` 的那一帧）再按满权重写回一次，
   避免停在最后一帧的残留值上（eku 的「关 Angry 2 卡在半路」）。
@@ -550,7 +573,10 @@ koharu / kipfel 的 state 全为 WD OFF，这条路径只在 eku（117 个）/ k
   这些层的空 state（`c_Empty`，0 曲线、WD ON）在稳态持续写回会把 Facial 层画好的表情每帧擦成 0，
   表现是「切表情/手势脸完全不动」。只在「离开」这一刻写回，稳态的 0 曲线 state 不产生任何贡献，
   其它层（以及更早层的手势表情）就能照常露出来。
-- 首帧进入根机器（`initializing`）不触发写回：此时还没有离开任何已经播放过的 state。
+- 首帧进入根机器不触发写回，此时还没有离开任何已经播放过的 state。
+- WD OFF 的历史规则是当前运行时的兼容策略。仅当上一帧由单层完整覆盖、本帧无人写入、当前状态未声明该槽位且层仍有权重时，
+  才沿用上次的层内绝对值并按当前权重合成。共享槽位、加法增量、淡出尾帧和权重归零的 Direct 树均不沿用历史值。
+  没有其它层接手时，失去写入的槽位在有静止值的情况下归还一次，随后交给弹簧等外部系统。
 - `tests/unity-animator/layer-stack.test.ts` 用合成 fixture 钉住了：零动画状态 crossfade 回默认并保持、
   跨层共享槽位时上层空 WD state 不清零下层表情、瞬时进入 WD 状态时写回未动画槽位。
 
@@ -606,15 +632,15 @@ koharu / kipfel 的 state 全为 WD OFF，这条路径只在 eku（117 个）/ k
   （存父节点局部空间，人整体走动/转身时跟着走）。**不能用「本帧动画后的值」代替**——
   裙子 `PB_outer/Outer.*` 是一圈互相约束的骨环（权重各 0.5），拿本帧值补齐会让迭代
   失去不动点，整圈变成旋转泵，几秒钟把裙子撑成一把伞（见 6.7.1）；
-- 源的 `matrixWorld` 必须是本帧的：每趟先 `updateMatrixWorld(true)`；源本身也是约束目标时
-  （`UpperLeg.L` 是 position 的目标、又是 `Butt.L` rotation 的源）跑第二趟；
-- `affectsPos` / `affectsRot` 逐轴关掉时保留动画值：位置逐轴取/留，旋转按 swing-twist
-  只绕被勾选的轴转（见 6.7.2）；`aim` / `scale` 未实现，
+- 建图时按位置和旋转区分读写，检查源节点、源祖先与目标父级的依赖。每帧更新求解涉及的骨架路径，
+  写入后立即刷新依赖子骨的世界矩阵。无环约束按依赖顺序执行一次，环形组独立迭代（见 M6.6）。
+- `affectsPos` / `affectsRot` 关闭的轴保留动画值。旋转根据包内偏移信息选择 YXZ 或旧版 swing-twist
+  （见 6.7.2）。`aim` / `scale` 未实现，
   计入 `snapshot().constraints.unsupported`（本工程 2 条 aim 都瞄准自己的子骨，等于空操作）。
 
 **效果**：`Book_center` 到 `Hand.R` 的世界距离恒为 **0.179 m**（= 偏移向量的模，与 Unity 静止时一致），
 AFK 里书在手上、`AFK=0` 时随退出动画收起。35 条约束（1 parent + 4 position + 30 rotation），
-每帧约 1.2 ms（含两趟矩阵更新，443 个节点）。
+旧版两趟矩阵更新时每帧约 1.2 ms（443 个节点）。M6.6 尚未重新测量帧耗时。
 
 #### 6.7.1 为什么「静止姿势」必须是常量（裙子炸开的事故）
 
@@ -638,33 +664,18 @@ AFK 里裙子跟着 hips 走（`OuterA000` 世界 y 0.746 → 0.231）。
 
 #### 6.7.2 逐轴掩码（袖口穿模）
 
-`AffectsRotationX/Y/Z` 只有一部分为真的约束有 8 条：`SleeveLittle.L/R`（Z）、`SleeveThumb.L/R`（X+Z）、
-`LowerTwist.L/R` / `UpperTwist.L/R`（Y，权重 0.5）。它们的偏移全是 0，源是手指/手的骨，作用是
-「袖口跟着手指转一点」。
+koharu 有 8 条部分轴旋转约束，分别驱动两侧的 SleeveLittle（Z）、SleeveThumb（X、Z）以及
+LowerTwist 和 UpperTwist（Y，权重 0.5）。旧导出器只读每个源的 ParentRotationOffset，漏掉了
+VRCRotationConstraint 组件上的 RotationOffset 和 RotationAtRest。
 
-**错的实现**（M4.6 首版）：把约束解的欧拉分量直接顶替动画值的对应分量。这些骨相对手的姿势是
-**80° 的 Y 旋转**（`SleeveLittle.L` 静止局部四元数 `(0.044, 0.642, -0.041, 0.764)` ≈ 80.2°），
-拿绝对欧拉分量去拼接等于把骨头从动画姿势甩到别的朝向：实测袖骨相对「无约束（= 动画）姿势」
-偏移 **133°**，袖口整个翻过来扣在手背上——手从袖子里穿出来。
+v9 新增两个可选四元数字段 rotationOffset 和 rotationAtRest，均已转换到 VRM 坐标系。
+先把偏移右乘到源旋转上，按权重混合并用静止姿势补足，再转到目标父节点空间。
+Unity 外旋 Z → X → Y 对应 three 内旋 YXZ，只替换选中的欧拉角分量。
+缺少偏移的旧包沿用 M4.8 的 swing-twist 近似，重新导出即可启用新算法。
 
-**对的做法**：掩码作用在「**当前（动画）旋转 → 约束解**」的增量上，且只保留被勾选轴的
-**twist**（swing-twist 分解，局部轴），再把过滤后的增量叠回当前旋转：
-
-```ts
-delta = current⁻¹ · solved                      // 父局部空间
-masked = Π twist(delta, 被勾选的轴)              // 只留这几根轴的转角
-target = current · masked
-```
-
-于是「约束解 == 当前姿势」时是恒等，源偏得再远也只会在被勾选的轴上轻推。
-实测（站立）：`SleeveLittle.L ~ Hand.L` 世界夹角 **81.58°**，Unity 里同一姿势（动画，无约束执行）
-是 **81.54°**；`LowerTwist.L ~ Hand.L` 26.43° vs 27.85°。改前分别是 139.84° / 26.56°。
-
-> Unity 侧对账的办法：`__probe_koharu` 实例进播放模式、把描述符里的 `khr_Base` 挂到 Animator 上
-> `Play("Standing")`，导出 REST / 动画两套四元数。注意 VRChat 的约束组件在裸 Unity 播放模式里
-> **不执行**（要 VRChat 的约束管理器），所以那里读到的是「动画姿势」，正好当作掩码的上界参照。
-
-回归用例：「逐轴掩码只绕被勾选的轴转（袖子跟手指）」「逐轴掩码的增量是纯 Z」「源与当前一致时是恒等」。
+koharu 默认站姿在 Unity 播放模式和网页运行时的局部欧拉角（Unity 坐标，单位为度）一致，
+SleeveLittle.R 为 (6.92, -80.01, -1.70)，SleeveThumb.R 为 (-11.31, -0.79, 9.12)。
+回归见 tests/unity-animator/constraints.test.ts。
 
 ---
 
@@ -732,6 +743,8 @@ src/app/[lang]/(bare)/experience/avatar-lab/
   （开关 / 整数 / 滑杆）；组内 bool/trigger 排前面，再 int、float。
   常用区的内容由 `analyzeParamUsage` 从状态机用法推断，用户 `☆` 固定后以用户为准；
   常用区与手势盘占用的参数不在分组里重复出现。规则在 `src/lib/avatar-lab/{param-roles,param-groups,quick-pins}.ts`，有单测。
+- 浮点滑杆按模型合并 1D 阈值、2D 坐标、Motion Time、菜单摇杆与默认值，严格转移条件可向外扩展一个步长。
+  无区间线索时默认 0–1。常用区、搜索和分组面板共用范围，不限制动画器内部写入。
 - 状态检查器：5 个播放层权重滑杆 + 39 层列表（state、有效权重、crossfade 进度、`M` 标记、
   点层名 solo）+「只看贡献层」。层列表不再套内层滚动，统一由侧栏滚动。
 - **调试层默认收起**：画布左上只留 `Alt+D` 按钮；按下后显示帧统计浮层 + 检查器里的
@@ -1055,10 +1068,7 @@ M5 的常用区与分组是 koharu 私有名字：`QUICK_SWITCHES = [HAT_ENABLE,
 - **LipSync**（`lipsync`）：VRChat 的口型**不经过 Animator**，客户端直接写 `vrc.v_*` blendshape。
   v8 导出 `VRCAvatarDescriptor.lipSync` 与 `VisemeBlendShapes`（反射读，不依赖 SDK 编译期符号），
   运行时在「合成提交之后、约束之前」按 `Viseme` 序号写 influence（选中 1、其余 0，`sil` 兜底）。
-- **弹簧骨顺序**：`vrm.update()` 排在 `animator.update()` **之前**，一帧只跑一次：
-  `Tail` / `Tail001..` 这类骨头既在弹簧链里又被动画写（eku 的 `Animal Tail` 层），弹簧后跑会把动画姿势
-  整个算回静止位，表现成「状态机切到 Up 了、尾巴纹丝不动」；放前面就是「先物理、再动画覆盖」，
-  头发 / 裙摆这些没有动画的照样有物理。重复调 `vrm.update()` 会把物理推进两次，同样把尾巴/头发顶回静止位。
+- **弹簧骨顺序**：早期通过让动画覆盖弹簧保留 Eku 的尾巴动作。M6.7 已按关节分配旋转写入权，当前顺序见 §6.1。
 - **`Finger` 是模型内容**：控制器里声明了、没有任何转移 / blend tree / Motion Time 读它，
   Unity 里同样不动。参数行加 `∅` 标记 + tooltip（`isUnusedParam` 只看「读」）：
   转移条件、blend tree 参数、Motion Time；被 `setParams` 写入的不算，协议参数永不标 ∅。
@@ -1187,6 +1197,238 @@ M5 的常用区与分组是 koharu 私有名字：`QUICK_SWITCHES = [HAT_ENABLE,
 
 ---
 
+### M6 渐进式核心重构
+
+保留现有 Avatar Lab、`createAnimator(bundle, binder, options)`、数字绑定槽位和 TypedArray。
+按阶段替换求值逻辑，每阶段保留 v9 加载路径。新增数据先在导出端和解析端约定缺省行为，
+只有无法从旧包还原的语义才要求重新导出。用 M6.0 的同一组输入对比改动前后的偏差。
+
+| 阶段 | 改动范围 | 验收依据 |
+| --- | --- | --- |
+| M6.0 | Unity 姿势采集、固定步长回放、跨模型诊断 | 同名骨骼按完整路径对齐，报告局部旋转、位移、缺失节点和状态机上下文 |
+| M6.1 | 固定 Humanoid 烘焙参考姿势，设计 v10 和加载期编译 | 调换 clip 烘焙顺序结果一致，保留转移单位、偏移、中断、镜像和子动作时间信息 |
+| M6.2 | 递归 Motion、BlendTree 和状态时钟 | 用独立用例覆盖多层子树、零速、倒放、循环与跨帧退出 |
+| M6.3 | 状态机和过渡 | 复核 Exit、Any State、中断、自转移、触发器与 AFK 往返 |
+| M6.4 | 独立姿势缓冲、层混合与 Write Defaults | 明确静止值、历史值和本帧写入，逐 clip 计算加法增量，检查权重归零与手势恢复 |
+| M6.5 | 分离 VRChat 播放层、参数驱动和口型策略 | 通用 Animator 可独立回放，完整播放栈保持现有交互；TrackingControl 仍按 §14 排除 |
+| M6.6 | 约束依赖图和求解器 | 无环依赖按序求解，环形依赖有界迭代；复核袖口、书、裙摆和目标局部空间 |
+| M6.7 | VRM 子系统调度和实例生命周期 | 弹簧读取本帧骨骼，表情不被重复覆盖，重载模型不继承旧姿势 |
+| M6.8 | 预编译绑定、复用缓冲区、按需生成调试快照 | 同模型同场景比较帧耗时与分配量，姿势对照不退化 |
+| M6.9（最后） | Kaguya 专项审计与适配 | 先对照原控制器，再评估在 Unity 副本上简化 AFK、镜像与嵌套树，验证参数和视觉行为等价 |
+
+#### M6.0 对照原则
+
+M6.0–M6.8 以 Koharu、Eku、Kipfel 为主要样本，Kaguya 专项和验收放到最后。先比较独立 AnimatorController，
+再扩展到 VRChat 多播放层和约束，最后检查 SpringBone。不同求值阶段的结果分开记录。
+Unity 与网页端使用相同参数事件、固定步长及采样帧。只在采集端把 Unity 坐标转成 VRM 坐标。
+缺少基准、路径歧义、未支持特性和数值超差分别报告，不能把未比对的骨骼计为通过。
+
+#### M6.0 本地使用（已实现，待手测）
+
+1. 直接运行 `pnpm avatar:diagnose`，扫描 `public/avatar/<id>/{bundle.json,<id>.vrm}`。
+   没有基准时只列出结构风险，包含嵌套树、倒放、镜像、正时长循环退出、悬空引用和绑定路径。
+2. 将 §5 的完整导出器目录同步到 Unity。编辑模式下选中配置资产，执行
+   `Tools → Avatar Runtime → Capture Controller Poses`，保存到仓库
+   `.fixtures/avatar/<id>.poses.json`（本地忽略目录，文件名使用小写模型目录名）。
+   Unity MCP 也可调用 `AvatarAnimatorExporter.Exporter.CaptureControllerPoses(profile)` 获取 JSON 字符串。
+3. 运行下列命令。参数使用目录名，基准内的 avatar 必须与 bundle 中的 prefab 名一致。
+
+```powershell
+pnpm avatar:diagnose koharu
+pnpm avatar:diagnose eku kipfel
+pnpm avatar:diagnose koharu --reference D:/captures/koharu.poses.json
+pnpm avatar:diagnose koharu eku kipfel --strict
+pnpm --silent avatar:diagnose koharu --json > .fixtures/avatar/koharu.report.json
+```
+
+每个控制器从独立的 prefab 副本开始，60 Hz 手动推进。Base 连续采样站立 120 帧、走 60 帧、
+跑 60 帧、恢复 120 帧。Gesture 从中立姿势开始，左右手分别切换到 1–7，每项 30 帧，再恢复 60 帧。
+仅向控制器实际声明的参数写值，采样标签描述输入意图，实际进入的状态以报告为准。
+基准 v1 的 `stage=controller`，每段记录帧增量、输入、层状态和人形骨骼局部值
+`[px,py,pz,qx,qy,qz,qw]`。网页侧复用真实 Animator 和 Binder，每次回放单独从 VRM 的 glTF JSON
+构造骨架，不加载网格、材质、VRChat 行为、约束或 SpringBone。该阶段无法验收袖骨等非人形节点。
+
+默认告警阈值取 1° 和 1 mm，任一超过即列为超差。文本列出每个采样点的最大误差和前三条异常，
+JSON 包含全部超差路径、缺失项、Unity 当前片段与状态哈希、网页层快照和忽略项。
+`--strict` 对缺少基准或控制器、悬空引用、未知参数、未比对骨骼和姿势超差返回非零退出码。
+结构风险仅作提示，输入文件解析失败始终返回非零。更换 prefab 或控制器后请重新采集对应基准。
+
+#### M6.1 固定人形烘焙与 v10（已实现，待手测）
+
+每个导出实例创建一个 HumanPoseHandler。只在开始时读取一次身体中心和朝向，将肌肉清零并应用后，
+保存各人形骨与 Hips 的参考局部变换。各 clip 独立收集曲线并在采样前后恢复中性姿势。
+缺失的 RootT / RootQ 分量使用固定参考值，显式归零的肌肉仍保留曲线，以便中立手势覆盖握拳。
+导出结束释放 handler。加载端按 §4 校验嵌套 Motion 和所有转移，并在建绑定表时预编译逐 clip 的曲线槽位。
+M6.1 只保存和校验时间、镜像及中断设置，播放逻辑随后在 M6.2 / M6.3 实现。
+
+手测顺序如下。
+
+1. **Koharu**：同步全部导出器文件后，在编辑模式选中 `AvatarExporter.asset`，执行
+   `Tools → Avatar Runtime → Verify Humanoid Bake Order`。工具按正序和逆序各烘焙一遍，
+   按 clip 键比较最终曲线 JSON，不写 bundle。Console 应显示「正逆序曲线一致」且人形片段数大于 0。
+2. **Koharu**：正常导出新包，确认 JSON 顶层 `version` 为 10。用 Avatar Lab 本地文件入口加载，左右手分别
+   切换 0 → 1 → 4 → 0，检查手指复位、袖口朝向和身体是否跳动。再切换 AFK 开关，检查恢复站姿。
+3. **Eku / Kipfel**：保留原 v9，确认旧包可加载，Eku 的体型滑杆和 Kipfel 的基础手势仍可操作。
+   若已有 M6.0 姿势基准，可分别保存换包前后的报告，比较同一帧的局部误差。
+
+#### M6.1 手势修正（待手测）
+
+桌面手势盘默认把已声明的 GestureLeftWeight 和 GestureRightWeight 初始化为 1。
+Koharu 和 Eku 的 Fist 由 Motion Time 控制，力度 0 对应松手帧。状态经 Exit 重选入口时，
+保留发起转移的时长，机器路由上的零时长不再覆盖它。Kipfel 使用静态 Fist 和直接 Any State 转移。
+左右手分别切换 0 → 1 → 4 → 0，确认完整握拳、复位、另一手不受影响，切换有约 0.1 秒过渡。
+
+#### M6.2 递归求值和状态时钟（手测未发现明显问题）
+
+时间与权重算法见 §6.2–6.3。沿用 v6–v10，v10 才带有目标偏移、时长单位等新增配置。
+当前保留子树的镜像标记，尚未执行人形骨骼镜像。
+
+| 模型 | 操作 | 观察点 |
+| --- | --- | --- |
+| Koharu | 保持 Grounded、Upright 为 1，VelocityZ 逐步调到 1.56、3.4，保持几圈后再减到 0，途中调 VelocityX | 步速和方向能切换，参数改变时步态不会从头重播；BLUSH_TOTAL 从 0 到 1 连续变化 |
+| Eku | BreastSize 和 Thigh 各自调到 0、0.5、1，等待数秒。握拳后切换其他手势再松开 | 滑杆不自行推进，末帧握拳有效，手势有过渡 |
+| Kipfel | 开 AFK 等进入睡眠循环，至少等两圈再关 AFK | 进入、保持、起身和恢复站立完整，检查退出后手势 |
+
+独立用例覆盖重复叶子、嵌套树、零速、倒放、跨圈和过渡期间的出口。可按需运行
+`pnpm exec vitest run tests/unity-animator/blend-tree.test.ts tests/unity-animator/state-machine.test.ts`。
+诊断报告中的 `loopExit` 仅列出使用整圈或多圈 Exit Time 的状态，不能据此判定卡死。
+
+#### M6.3 状态机与过渡（手测未发现明显问题）
+
+`transition.ts` 在切换时构造候选队列，解析机器路径并处理入口循环。`state-machine.ts` 负责提交、进入回调、时钟和混合。
+中断时冻结当帧的片段、采样时间、相对权重和默认值写回请求，后续按实时层权重淡出。
+M6.4 在完整 Animator 内将这些贡献压成稀疏层姿势。独立状态机没有绑定表时保留采样贡献。机器出口继承发起边的时长和偏移。
+
+| 模型 | 操作 | 验收 |
+| --- | --- | --- |
+| Koharu | 保持握拳，开关 AFK 两轮，再播放并清零 VRCEmote | 动作期间手势锁定，退出动画完整，Action 权重回到 0，手势恢复 |
+| Eku | 左右手快速切换 0 → 1 → 2 → 0，握拳时调整对应 Gesture 权重 | 手势有过渡，握拳强度可调，最终回到自然手 |
+| Kipfel | AFK 睡眠循环两圈后关闭，起身后再次开关 | 两次都能起身并恢复移动和手势 |
+
+当前样本未配置源或目标状态中断。独立用例覆盖五种队列顺序、有序截断、连续中断、自转移、触发器、入口循环和 AFK 往返。
+可运行 `pnpm exec vitest run tests/unity-animator/transition.test.ts tests/unity-animator/state-machine.test.ts`。
+
+#### M6.4 姿势缓冲、层混合与 Write Defaults（手测未发现明显问题）
+
+帧姿势与历史由各 Animator 实例独立持有。中断快照在遮罩和层内混合之后、外部权重之前生成，
+保存每个有效槽位的值与覆盖率。连续中断时重新合成快照，旧动画不再重复采样。约束、口型和弹簧不进入历史。
+沿用现有 v9 / v10 包。以当前模型相同的输入、相机和步长对照 M6.3。
+
+| 模型 | 操作 | 验收 |
+| --- | --- | --- |
+| Koharu | 待机时将 Additive 权重按 1 → 0 → 0.5 → 1 切换，再握拳并切换 Gesture 1 → 0 → 1 | 呼吸强度变化，手臂无大幅偏转。手势关闭露出底层姿势，恢复后重现握拳 |
+| Eku | 切换 Angry 2、清空、重新开启，交替切左右手势并恢复 0 | 清空后无半张表情残留，手势层的空状态不会持续擦掉 Facial |
+| Kipfel | 切换 Breath 所在的 Additive 权重，AFK 睡眠两圈后退出，再切换手势 | 呼吸无累积漂移，起身后恢复待机和手势 |
+
+独立用例覆盖不同首帧的加法混合、Direct 多叶权重、WD OFF 独占历史、归零释放与连续中断。
+可运行 `pnpm exec vitest run tests/unity-animator/playable-stack.test.ts tests/unity-animator/layer-stack.test.ts tests/unity-animator/transition.test.ts`。
+
+#### M6.5 通用控制器与 VRChat 策略分离（手测未发现明显问题）
+
+| 入口 | 默认行为 |
+| --- | --- |
+| `createAnimatorCore(bundle, binder, { playableId })` | 可选单控制器。省略 ID 时按 Bundle 原顺序和权重回放。执行状态转移、Trigger 消费、AvatarMask、时间推进及姿势混合 |
+| `createAnimator(bundle, binder, options)` | 保留 Avatar Lab 接口。装配五层顺序和初始权重、FX 人形过滤、参数驱动、权重行为、可选 Action 门控、口型和约束 |
+
+单独调用 `createLayerRuntime` 时，宿主用 `onEnter` 选择进入行为。完整栈在路径提交后同步调用
+`runVrcBehaviours`，权重为 0 的层仍执行，后续层在同一帧可以读取新参数。
+控制器层和播放层共用按秒线性推进的权重逻辑。动画写盘后按模型绑定的口型名称写入，再运行约束。
+只有声明 `Viseme` 且配置 `VisemeBlendShape` 的模型启用口型。TrackingControl 仍按 §14 排除。
+
+M6.0 的独立姿势回放使用通用入口，目标控制器权重为 1，直接复用原始状态和曲线，无需复制控制器或删除行为。
+同一 Bundle 可交给两个入口，做并排对照时各自使用独立场景和 Binder。
+
+| 模型 | 操作 | 验收 |
+| --- | --- | --- |
+| Koharu | 待机时切换 GestureLeft 0 → 1 → 3 → 7 → 0 | 检查 FX 的 INPUT CONVERTER L 和 EM_EMOTE_SELECT_L，参数随手势切换，回 0 后恢复自然手 |
+| Koharu | AFK 完整进出，再播放 VRCEmote 并中途清零，最后设 VelocityZ = 2 | AFK 收尾不被提前掐断，动作结束后 Action 权重回到 0，能继续行走 |
+| Eku、Kipfel | 分别切换 Viseme 0 → 10 → 14 → 0，同时切换手势 | 两种命名的嘴型均能切换、保持，回 0 恢复静音，手势正常 |
+
+独立对照用例见 `tests/unity-animator/animator-core.test.ts`。可按需运行
+`pnpm exec vitest run tests/unity-animator/animator-core.test.ts tests/unity-animator/vrc-behaviours.test.ts tests/unity-animator/playable-stack.test.ts tests/unity-animator/lipsync.test.ts`。
+
+#### Kipfel、Eku 尾巴摆动修正（待手测）
+
+Kipfel v9 的 FX / Cat Tail 与 VRM 的 PB_CatTail 同时控制 Tail.001–004。
+此前动画覆盖了前四节的弹簧结果。Up wag 和 Down wag 的摆动旋转还只保留首、中、尾三个线性关键帧。
+
+Avatar Lab 的 `animated-springs.ts` 根据耳朵、尾巴的旋转绑定与 VRM 弹簧关节的重叠选择链。物理跟随独立于关键帧数、
+循环标记和插值方式。对首尾闭合的线性旋转按实际键间隔计算周期 Hermite 切线，保留关键姿势和时长，
+在换向处减速，在同向中间键和循环边界保持速度连续。只在调试台生成曲线副本，原始 Bundle 与独立控制器对照不受影响。
+匹配的普通尾链从默认弹簧管理器中临时移出，按根到末端顺序以动画姿势为目标推进 VRM 弹簧，
+沿用原刚度、阻尼、重力和碰撞组。卸载时归还原关节。带 center 或角度限制的链保留默认调度。
+该处理近似模拟跟随效果，不能还原原始 Unity 切线或完整 PhysBone 行为。
+
+- Kipfel 固定右手为 0，左手依次切换 1、3、4、0，检查 Up wag、Down wag、UpDown 和回到待机。
+  慢摇周期为 7 秒。检查换向、尾尖跟随、快速切换后的回稳，以及 AFK 起身后是否有残留弯折。
+- Eku 的 Shake 是 1 秒的五键循环，四个旋转绑定均对应 Tail/0 弹簧链。保持右手为 0，左手按 3 → 7 → 5 → 0 切换，
+  检查 AnimalTail 按 1 → 2 → 3 → 0 变化，Up、Shake、Down、Empty 之间有惯性，连续摇摆经过中点时不停顿。
+
+#### 耳朵物理跟随（已实现，待手测）
+
+Eku 的 Ear.L/R 和各自的 .001、Kipfel 的 KemoEar.L/R.001 和 Cap_Ear.L/R 同时受动画与弹簧控制。
+这些耳链复用尾巴的动画后求解，保留原始动画曲线，不补尾巴的周期切线。Koharu 当前包没有对应耳链。
+
+- Eku 保持 Ear 关闭、EarControl 为 0，右手归零，左手切换 2 → 1 → 5 → 6 → 0。
+  检查耳朵从竖起到下垂、发怒和回正的跟随，快速切换时不应越摆越偏。
+- Kipfel 关闭 Outfit_Cap，右手握拳检查双耳循环，左手握拳和手枪手势检查单侧弹动。
+  戴回帽子再进出 AFK，检查帽耳跟随和尾巴摆动，切换模型后确认无重复模拟。
+
+#### M6.6 约束依赖图与求解器（手测通过）
+
+按目标写入通道建立索引，通过 Tarjan 算法划分强连通分量。源的局部位置偏移会引入旋转依赖。
+例如 Koharu 的 Outer.A.000 读取 Outer.B.001.L，后者随受约束的父骨 Outer.B.000.L 运动。
+独立约束只算一次，同目标同通道保留导出顺序。多源结果在目标父级空间中混合，静止值在初始化时固定。
+
+环形组每轮使用最新结果，比较各目标整轮前后的局部位移和旋转。阈值为 0.00001 模型单位和约 0.0001 弧度，
+每组最多 8 轮。达到上限且残差没有下降时恢复该组本帧输入，防止无解偏移逐帧累积。
+调试面板显示环形组数与未收敛组数。`passes` 是各组执行轮数的最大值，`applied` 对每条约束只计一次。
+
+| 模型 | 操作 | 验收 |
+| --- | --- | --- |
+| Koharu | 左右手交替握拳、张手、指向，低角度观察袖口 | 袖口跟随手指，手臂无异常扭转 |
+| Koharu | AFK 进出两次，再行走、停留 10 秒 | 书跟随右手并正常收起，裙摆不持续外翻。检查 35/35，静止后未收敛组数应回到 0 |
+| Eku | 挥手或切换手势并进出 AFK | 肘腕跟随，无环约束 4/4，最多 1 轮 |
+| Kipfel | 进出 AFK | 当前包无约束，保持正常播放 |
+
+独立用例见 `tests/unity-animator/constraints.test.ts` 和 `tests/avatar-lab/animated-springs.test.ts`。
+覆盖逆序长链、关闭自动更新的子骨、父空间缩放与轴掩码、通道依赖、无解自环回退和耳骨筛选。
+
+#### M6.6 Koharu 下摆隔帧抖动修正（手测通过）
+
+Koharu 的 16 条 Outer.000 旋转约束读取邻居的 Outer.001 弹簧骨。弹簧在世界空间积分一次，
+约束环反复转动父骨又会改变这些源的世界朝向，下一帧物理反向纠正。单帧残差收敛仍可能出现隔帧振荡。
+在上游约束提交后，环形组为弹簧源保存本帧世界矩阵，组内复用，下一帧重新采集。
+直接受该组约束的节点及环外下游仍读取最新结果。普通动画和碰撞继续运行。
+
+用本地 VRM 骨架和碰撞体进行无渲染待机对照，每段 300 帧，统计最后 100 帧所有下摆末端的最大相邻帧位移。
+固定 60 FPS 从 12.32 mm 降到 0.056 mm，交替 12/21 ms 从 17.31 mm 降到 0.115 mm。
+手测时观察初始待机、行走后停下和 AFK 起身，确认下摆仍自然跟随，静止时轮廓不左右跳动。
+
+#### M6.7 VRM 子系统调度与实例生命周期（手测通过）
+
+- 普通弹簧读取本帧动画。Binder 记录成功写入旋转的节点，对应弹簧暂时退出模拟，释放时按当前父级重置积分点。耳朵、尾巴仍用独立的跟随链。Koharu 下摆约束仍读取本帧物理输入。
+- VRM 表情管理器会重置自身绑定，因此在 Animator 和 Viseme 之前运行。材质更新放到帧末。
+- 播放栈与单片段预览互切、切换片段时，恢复绑定初值、约束目标与口型，清空弹簧历史。预览期间保留播放栈的参数和时钟。
+- 每次挂载独立解析 VRM，HTTP 缓存可复用文件，场景、骨架、材质和求解器不跨实例共享。代价是同 URL 重置也需要重新解析。卸载时解除 lilToon 表情绑定并释放场景资源。
+- 新导入会取消上次加载。解析中途过期的结果直接释放，旧画布的回调不能覆盖新画布。正常加载沿用按 Bundle SHA-1 保存的参数快照，重置模型则恢复默认参数与原始身高。
+- 回归用例见 `tests/avatar-lab/vrm-scheduler.test.ts`。手测 Koharu 待机、行走与 AFK 的下摆，Eku 表情叠加口型，Kipfel 手势和 AFK 的耳尾与后发。再验证切换片段、同模型重置和快速交替导入。
+
+#### M6.8 绑定与运行时性能优化（已实现，待手测和性能对照）
+
+- 创建绑定表时按片段记录槽位和每条曲线的分量数。播放栈和单片段预览共用这份索引，预览外部片段时保留按曲线对象查找的兼容路径。绑定后不要原地增删或重排曲线。
+- Binder 在初始化时解析节点、形状写入点和材质列表。同一节点下的多个形状共用一次网格遍历。口型优先取已绑定路径，未命中时从根节点查找。
+- 每个活动时钟首次采样 BlendTree 时编译阈值顺序、方向分组和叶子速度、相位。后续用当前参数重新求权重。过渡两端以及同树的不同实例各自保存可变数据。
+- 单个 Animator 顺序复用各层的采样贡献、写回请求数组。每层必须在下一层开始前消费完毕。中断姿势、独立调用的返回值和外部调试快照仍可跨帧保留。
+- 核心直接读取活动状态。画布只在约 400 ms 的统计上报点调用 `animator.snapshot()`。动画、约束和物理仍逐帧更新，外部显式请求快照时立即返回当前状态。
+- 新增 `tests/unity-animator/runtime-buffers.test.ts`，覆盖网格遍历、口型回退、预览查表、采样器隔离、空层和历史快照。
+
+**性能对照方法**
+
+1. 对照 M6.7 与 M6.8，保持浏览器、模型文件、窗口大小、镜头、调试面板和限帧设置一致。每次重置模型并预热 10 秒。
+2. 以 Koharu 待机和固定 `VelocityZ` 行走为两组场景，分别用 Chrome Performance 录制 15 秒，比较主线程 `updateStack` 耗时、长帧和 GC。另用 Memory 的 Allocation sampling 单独采集相同时长，比较动画相关调用栈的采样分配量。每组重复三次取中位数，避免把着色器编译或 GPU 限帧计入核心收益。
+3. Eku 快速切换手势并叠加 Viseme，Kipfel 重复进出 AFK，检查中断过渡、耳尾跟随和口型。再切换单片段与播放栈，检查姿势和面板刷新。已有 Unity 基准时可用 `pnpm avatar:diagnose` 对照姿势误差。
+
 ## 11. 代码落点
 
 | 路径                                                | 职责                                                   |
@@ -1194,9 +1436,12 @@ M5 的常用区与分组是 koharu 私有名字：`QUICK_SWITCHES = [HAT_ENABLE,
 | `tools/unity-avatar-exporter/*.cs`                  | Unity 侧导出器（仓库内为源，手动同步到 Unity 工程）    |
 | `public/avatar/koharu/{bundle.json,koharu.vrm}`     | 本地测试资产（`bundle.json` 与 `.vrm` 均 gitignore）   |
 | `src/lib/unity-animator/*.ts`                       | 运行时（纯 TS）；约束在 `constraints.ts`（动画后求值） |
+| `src/lib/avatar-lab/vrm-instance.ts`                | 模型加载、播放模式切换和资源释放                       |
+| `src/lib/avatar-lab/vrm-scheduler.ts`               | VRM 子系统调度和弹簧关节交接                          |
 | `src/lib/avatar-lab/*.ts`                           | 调试台逻辑：参数用法推断 / 分组 / 常用区自选 / IDB    |
 | `src/app/[lang]/(bare)/experience/avatar-lab/**`    | 调试台页面                                             |
-| `tests/unity-animator/*.test.ts`                    | 单测（`pnpm test` 只扫这里）                           |
+| `tests/unity-animator/*.test.ts`                    | Animator 核心单测                                      |
+| `tests/avatar-lab/*.test.ts`                        | 调试台、VRM 调度和实例生命周期单测                     |
 | `public/language/experience/avatar-lab/locale.json` | 文案                                                   |
 
 不改动：`backend-go/`、`src/actions/admin/viewer-model-actions.ts`、`viewer_models` 表、R2 目录约定。

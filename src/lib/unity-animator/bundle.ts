@@ -6,6 +6,7 @@
 import type * as THREE from 'three';
 import {
   BUNDLE_VERSION,
+  INTERRUPTION_SOURCES,
   MIN_BUNDLE_VERSION,
   type AvatarBundle,
   type BundleCurve,
@@ -31,6 +32,102 @@ function assertRecord(value: unknown, path: string): Record<string, unknown> {
     throw new BundleError(`${path} 必须是对象`);
   }
   return value as Record<string, unknown>;
+}
+
+// v6–v9 的 duration 一直被当成秒。旧包无法反推出 Unity 原始单位，保持旧行为。
+function readMotionSettings(playables: unknown[], legacy: boolean) {
+  function array(value: unknown, path: string): unknown[] {
+    if (!Array.isArray(value)) throw new BundleError(path + ' 必须是数组');
+    return value;
+  }
+
+  function settings(
+    value: unknown,
+    path: string,
+    defaults: Record<string, number | boolean | string>
+  ) {
+    const item = assertRecord(value, path);
+    for (const [key, fallback] of Object.entries(defaults)) {
+      if (legacy && item[key] === undefined) item[key] = fallback;
+      if (
+        typeof item[key] !== typeof fallback ||
+        (typeof fallback === 'number' && !Number.isFinite(item[key]))
+      ) {
+        throw new BundleError(path + '.' + key + ' 缺失或类型错误');
+      }
+    }
+    return item;
+  }
+
+  function transitions(value: unknown, path: string) {
+    for (const [i, raw] of array(value, path).entries()) {
+      const at = path + '[' + i + ']';
+      const t = settings(raw, at, {
+        hasFixedDuration: true,
+        offset: 0,
+        interruptionSource: 'None',
+        orderedInterruption: false,
+        canTransitionToSelf: false,
+      });
+      if (
+        !INTERRUPTION_SOURCES.some((source) => source === t.interruptionSource)
+      )
+        throw new BundleError(at + '.interruptionSource 未知');
+      if (!Number.isFinite(t.duration) || !Number.isFinite(t.exitTime))
+        throw new BundleError(at + ' 的 duration / exitTime 无效');
+    }
+  }
+
+  function motion(value: unknown, path: string) {
+    if (value === null) return;
+    const m = assertRecord(value, path);
+    if (m.kind === 'clip' && typeof m.clip === 'string') return;
+    if (m.kind !== 'tree') throw new BundleError(path + ' 的动作类型无效');
+    for (const [i, raw] of array(m.children, path + '.children').entries()) {
+      const at = path + '.children[' + i + ']';
+      const child = settings(raw, at, { cycleOffset: 0, mirror: false });
+      if (!Number.isFinite(child.speed))
+        throw new BundleError(at + '.speed 无效');
+      if (
+        ((m.blendType === 'Direct' && !legacy) ||
+          child.directBlendParameter !== undefined) &&
+        typeof child.directBlendParameter !== 'string'
+      )
+        throw new BundleError(at + '.directBlendParameter 无效');
+      motion(child.motion, at + '.motion');
+    }
+  }
+
+  for (const [i, raw] of playables.entries()) {
+    const path = 'playables[' + i + ']';
+    const playable = assertRecord(raw, path);
+    for (const [j, item] of array(
+      playable.layers,
+      path + '.layers'
+    ).entries()) {
+      const at = path + '.layers[' + j + ']';
+      const layer = assertRecord(item, at);
+      for (const [id, rawState] of Object.entries(
+        assertRecord(layer.states, at + '.states')
+      )) {
+        const key = at + '.states.' + id;
+        const state = settings(rawState, key, { cycleOffset: 0 });
+        for (const param of ['cycleOffsetParam', 'mirrorParam'])
+          if (state[param] !== undefined && typeof state[param] !== 'string')
+            throw new BundleError(key + '.' + param + ' 无效');
+        motion(state.motion, key + '.motion');
+        transitions(state.transitions, key + '.transitions');
+      }
+      for (const [id, rawMachine] of Object.entries(
+        assertRecord(layer.machines, at + '.machines')
+      )) {
+        const key = at + '.machines.' + id;
+        const machine = assertRecord(rawMachine, key);
+        for (const kind of ['entries', 'anyState', 'exits'])
+          transitions(machine[kind], key + '.' + kind);
+      }
+    }
+  }
 }
 
 /** 校验并收敛成运行时契约；超出支持窗口直接抛错，不做静默兼容 */
@@ -100,6 +197,7 @@ export function parseBundle(raw: unknown): AvatarBundle {
     }
   }
 
+  readMotionSettings(playables, version < 10);
   const bundle = raw as AvatarBundle;
   // 旧版本没有约束字段：补齐成空数组，运行时不必区分「没有」和「空」
   bundle.constraints ??= [];

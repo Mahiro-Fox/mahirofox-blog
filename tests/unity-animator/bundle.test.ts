@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import { createBindingTable } from '@/lib/unity-animator/bindings';
 import {
   buildNodeIndex,
   findDanglingRefs,
@@ -103,6 +104,90 @@ function minimalBundle(over: Partial<AvatarBundle> = {}): AvatarBundle {
 }
 
 describe('bundle 解析', () => {
+  it('v9 转移按秒兼容，补齐状态和子机器的缺省值', () => {
+    const raw = minimalBundle({ version: 9 });
+    const layer = raw.playables[0].layers[0];
+    const state = layer.states['Hat/INIT'];
+    layer.machines.Hat.entries.push({ ...state.transitions[0] });
+    parseBundle(raw);
+    expect(state.cycleOffset).toBe(0);
+    expect(layer.machines.Hat.entries[0]).toMatchObject({
+      hasFixedDuration: true,
+      offset: 0,
+      interruptionSource: 'None',
+      orderedInterruption: false,
+      canTransitionToSelf: false,
+    });
+  });
+
+  it('v10 保留归一化转移、负偏移、镜像与零速子树，拒绝不完整的嵌套字段', () => {
+    const raw = parseBundle(minimalBundle());
+    raw.version = 10;
+    const state = raw.playables[0].layers[0].states['Hat/INIT'];
+    Object.assign(state.transitions[0], {
+      duration: 0.25,
+      hasFixedDuration: false,
+      offset: -0.1,
+      interruptionSource: 'SourceThenDestination',
+      orderedInterruption: true,
+    });
+    const child = {
+      threshold: 0,
+      pos: [0, 0] as [number, number],
+      speed: 0,
+      cycleOffset: -0.5,
+      mirror: true,
+      directBlendParameter: 'Weight',
+      motion: { kind: 'clip' as const, clip: 'c_hat_on' },
+    };
+    state.motion = {
+      kind: 'tree',
+      blendType: 'Simple1D',
+      param: 'Input',
+      children: [
+        {
+          ...child,
+          motion: {
+            kind: 'tree',
+            blendType: 'Direct',
+            param: '',
+            children: [child],
+          },
+        },
+      ],
+    };
+    const parsed = parseBundle(structuredClone(raw)).playables[0].layers[0]
+      .states['Hat/INIT'];
+    expect(parsed.motion).toEqual(state.motion);
+    expect(parsed.transitions).toEqual(state.transitions);
+    Reflect.deleteProperty(child, 'cycleOffset');
+    expect(() => parseBundle(raw)).toThrow(
+      /children\[0\].*children\[0\].*cycleOffset/
+    );
+  });
+
+  it('v10 对机器 Any State 的未知中断模式给出路径', () => {
+    const raw = parseBundle(minimalBundle());
+    raw.version = 10;
+    const layer = raw.playables[0].layers[0];
+    layer.machines.Hat.anyState.push({
+      ...layer.states['Hat/INIT'].transitions[0],
+    });
+    Object.assign(layer.machines.Hat.anyState[0], {
+      interruptionSource: 'Bad',
+    });
+    expect(() => parseBundle(raw)).toThrow(/anyState.*interruptionSource/);
+  });
+
+  it('编译槽位与曲线同序，重复曲线仍保留对应位置', () => {
+    const bundle = minimalBundle();
+    const clip = bundle.clips.c_hat_on;
+    const curve = clip.curves[0];
+    clip.curves.push({ ...curve, path: 'other' }, curve);
+    const table = createBindingTable(bundle);
+    expect([...table.slotsOf(clip)]).toEqual([0, 1, 0]);
+  });
+
   it('版本超出支持窗口直接报错', () => {
     expect(() => parseBundle({ ...minimalBundle(), version: 1 })).toThrow(
       /版本/
@@ -141,7 +226,7 @@ describe('bundle 解析', () => {
   it('v8 的 lipsync 会原样保留', () => {
     const bundle = parseBundle({
       ...minimalBundle(),
-      version: BUNDLE_VERSION,
+      version: 8,
       lipsync: {
         mode: 'VisemeBlendShape',
         visemes: ['vrc.v_sil', 'vrc.v_aa'],

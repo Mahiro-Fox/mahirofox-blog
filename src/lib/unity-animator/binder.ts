@@ -13,7 +13,7 @@
  */
 
 import * as THREE from 'three';
-import type { BindingRef, BindingTable } from './bindings';
+import type { BindingTable } from './bindings';
 import { resolveNode, type NodeIndex } from './bundle';
 import { sampleCurve } from './curve';
 import type { BundleClip } from './types';
@@ -104,14 +104,16 @@ export function applyActiveDefaults(
   return { applied, missing };
 }
 
-export function createBinder(index: NodeIndex, table: BindingTable): Binder {
+export function createBinder(
+  index: NodeIndex,
+  table: BindingTable,
+  onRotation?: (node: THREE.Object3D) => void
+): Binder {
   const refs = table.refs;
   const count = refs.length;
 
-  const objects = new Array<THREE.Object3D | null>(count).fill(null);
-  const objectReady = new Uint8Array(count);
-  const morphs = new Array<MorphBinding[] | null>(count).fill(null);
-  const materials = new Array<LilToonLike[] | null>(count).fill(null);
+  const morphs = new Array<MorphBinding[]>(count);
+  const materials = new Array<LilToonLike[]>(count);
   const bases = new Float32Array(count * MAX_ARITY);
   const baseReady = new Uint8Array(count);
 
@@ -127,16 +129,15 @@ export function createBinder(index: NodeIndex, table: BindingTable): Binder {
     return nodeCache.get(path) ?? null;
   }
 
-  function objectAt(i: number): THREE.Object3D | null {
-    if (!objectReady[i]) {
-      objects[i] = node(refs[i].path);
-      objectReady[i] = 1;
-    }
-    return objects[i];
-  }
-
+  // 同一节点下的所有形状和材质共用一次网格遍历。
+  const objects = refs.map((ref) => node(ref.path));
+  const meshCache = new WeakMap<THREE.Object3D, THREE.Mesh[]>();
+  const materialCache = new WeakMap<THREE.Object3D, LilToonLike[]>();
   function meshesUnder(object: THREE.Object3D): THREE.Mesh[] {
+    const cached = meshCache.get(object);
+    if (cached) return cached;
     const meshes: THREE.Mesh[] = [];
+    meshCache.set(object, meshes);
     object.traverse((child) => {
       const mesh = child as THREE.Mesh;
       if (mesh.isMesh) meshes.push(mesh);
@@ -144,68 +145,53 @@ export function createBinder(index: NodeIndex, table: BindingTable): Binder {
     return meshes;
   }
 
-  function morphAt(i: number): MorphBinding[] {
-    if (morphs[i]) return morphs[i]!;
-    const object = objectAt(i);
+  function findMorph(object: THREE.Object3D | null, name: string) {
     const bindings: MorphBinding[] = [];
-    const name = refs[i].target ?? '';
-    if (object) {
+    if (object)
       for (const mesh of meshesUnder(object)) {
-        const dictionary = mesh.morphTargetDictionary;
+        const target = mesh.morphTargetDictionary?.[name];
         const influences = mesh.morphTargetInfluences;
-        if (!dictionary || !influences) continue;
-        const target = dictionary[name];
-        if (target === undefined) continue;
-        bindings.push({ influences, index: target });
-      }
-    }
-    morphs[i] = bindings;
-    return bindings;
-  }
-
-  /**
-   * 按形状名找写入点。先看绑定表（导出器抓过同名的 morph 曲线，路径是准的），
-   * 找不到再从骨架根节点整体遍历一遍——口型形状往往只出现在「没有动画」的网格上，
-   * 绑定表里不会有它。
-   */
-  function morphSinks(name: string): MorphBinding[] {
-    const cached = morphSinkCache.get(name);
-    if (cached) return cached;
-
-    const bindings: MorphBinding[] = [];
-    for (let i = 0; i < count; i++) {
-      if (refs[i].ch !== 'morph' || refs[i].target !== name) continue;
-      bindings.push(...morphAt(i));
-    }
-    if (bindings.length === 0) {
-      const root = node('');
-      if (root) {
-        for (const mesh of meshesUnder(root)) {
-          const dictionary = mesh.morphTargetDictionary;
-          const influences = mesh.morphTargetInfluences;
-          if (!dictionary || !influences) continue;
-          const target = dictionary[name];
-          if (target === undefined) continue;
+        if (target !== undefined && influences)
           bindings.push({ influences, index: target });
-        }
       }
-    }
-    morphSinkCache.set(name, bindings);
     return bindings;
   }
 
-  function materialAt(i: number): LilToonLike[] {    if (materials[i]) return materials[i]!;
-    const object = objectAt(i);
-    const list: LilToonLike[] = [];
-    if (object) {
-      for (const mesh of meshesUnder(object)) {
-        const material = mesh.material;
-        if (Array.isArray(material)) list.push(...(material as LilToonLike[]));
-        else if (material) list.push(material as LilToonLike);
-      }
+  // 优先使用导出曲线的精确路径。仅口型使用的名称才回退到整个模型。
+  function morphSinks(name: string): MorphBinding[] {
+    let sinks = morphSinkCache.get(name);
+    if (!sinks) {
+      sinks = findMorph(node(''), name);
+      morphSinkCache.set(name, sinks);
     }
-    materials[i] = list;
+    return sinks;
+  }
+
+  function findMaterials(object: THREE.Object3D | null): LilToonLike[] {
+    if (!object) return [];
+    const cached = materialCache.get(object);
+    if (cached) return cached;
+    const list: LilToonLike[] = [];
+    for (const mesh of meshesUnder(object)) {
+      const material = mesh.material;
+      if (Array.isArray(material)) list.push(...(material as LilToonLike[]));
+      else if (material) list.push(material as LilToonLike);
+    }
+    materialCache.set(object, list);
     return list;
+  }
+
+  for (let i = 0; i < count; i++) {
+    const ref = refs[i];
+    if (ref.ch === 'morph') {
+      const name = ref.target ?? '';
+      const list = findMorph(objects[i], name);
+      morphs[i] = list;
+      if (!list.length) continue;
+      const sinks = morphSinkCache.get(name);
+      if (sinks) sinks.push(...list);
+      else morphSinkCache.set(name, list.slice());
+    } else if (ref.ch === 'mat') materials[i] = findMaterials(objects[i]);
   }
 
   /** 首次触碰时抓静止值：必须在任何写入之前，否则会把动画值当成基准 */
@@ -215,7 +201,7 @@ export function createBinder(index: NodeIndex, table: BindingTable): Binder {
     const base = i * MAX_ARITY;
 
     if (ref.ch === 'rot' || ref.ch === 'pos' || ref.ch === 'scale') {
-      const object = objectAt(i);
+      const object = objects[i];
       if (!object) return false;
       if (ref.ch === 'rot') {
         bases[base] = object.quaternion.x;
@@ -232,15 +218,15 @@ export function createBinder(index: NodeIndex, table: BindingTable): Binder {
         bases[base + 2] = object.scale.z;
       }
     } else if (ref.ch === 'active') {
-      const object = objectAt(i);
+      const object = objects[i];
       if (!object) return false;
       bases[base] = object.visible ? 1 : 0;
     } else if (ref.ch === 'morph') {
-      const list = morphAt(i);
+      const list = morphs[i];
       if (list.length === 0) return false;
       bases[base] = list[0].influences[list[0].index] ?? 0;
     } else if (ref.ch === 'mat') {
-      const list = materialAt(i);
+      const list = materials[i];
       const values = list[0]?.getProperty?.(ref.target ?? '');
       const numeric = values === undefined ? null : numericProperty(values);
       if (!numeric) return false;
@@ -259,7 +245,7 @@ export function createBinder(index: NodeIndex, table: BindingTable): Binder {
     stats: ApplyStats
   ) {
     const ref = refs[i];
-    const object = objectAt(i);
+    const object = objects[i];
     if (!object) {
       stats.missingNode++;
       return;
@@ -269,6 +255,7 @@ export function createBinder(index: NodeIndex, table: BindingTable): Binder {
     const blend = weight < 0.999 && ensureBase(i);
 
     if (ref.ch === 'rot') {
+      onRotation?.(object);
       quat.set(values[0], values[1], values[2], values[3]).normalize();
       if (blend) {
         quatBase.set(
@@ -307,7 +294,7 @@ export function createBinder(index: NodeIndex, table: BindingTable): Binder {
     weight: number,
     stats: ApplyStats
   ) {
-    const object = objectAt(i);
+    const object = objects[i];
     if (!object) {
       stats.missingNode++;
       return;
@@ -327,7 +314,7 @@ export function createBinder(index: NodeIndex, table: BindingTable): Binder {
     weight: number,
     stats: ApplyStats
   ) {
-    const list = morphAt(i);
+    const list = morphs[i];
     if (list.length === 0) {
       stats.missingMorph++;
       return;
@@ -347,7 +334,7 @@ export function createBinder(index: NodeIndex, table: BindingTable): Binder {
     weight: number,
     stats: ApplyStats
   ) {
-    const list = materialAt(i);
+    const list = materials[i];
     if (list.length === 0) {
       stats.missingMaterial++;
       return;
@@ -422,44 +409,23 @@ export function createBinder(index: NodeIndex, table: BindingTable): Binder {
   }
 
   function resetBinding(index: number, stats: ApplyStats) {
-    if (!ensureBase(index)) return;
-    const ref: BindingRef = refs[index];
-    const offset = index * MAX_ARITY;
-    if (ref.ch === 'rot')
-      applyTransform(
-        index,
-        [
-          bases[offset],
-          bases[offset + 1],
-          bases[offset + 2],
-          bases[offset + 3],
-        ],
-        1,
-        stats
-      );
-    else if (ref.ch === 'pos' || ref.ch === 'scale')
-      applyTransform(
-        index,
-        [bases[offset], bases[offset + 1], bases[offset + 2]],
-        1,
-        stats
-      );
-    else if (ref.ch === 'active') applyActive(index, [bases[offset]], 1, stats);
-    else if (ref.ch === 'morph') applyMorph(index, [bases[offset]], 1, stats);
+    if (baseOf(index, scratch)) applyResolved(index, scratch, 1, stats);
   }
 
   /** 单 clip 直接写入（M0 调试模式，不做层混合） */
   function applyClipAt(clip: BundleClip, time: number): ApplyStats {
     const stats = emptyStats();
 
-    for (const curve of clip.curves) {
-      const index = table.indexOf(curve);
+    const compiled = table.compiled(clip);
+    for (let i = 0; i < clip.curves.length; i++) {
+      const curve = clip.curves[i];
+      const index = compiled ? compiled.slots[i] : table.indexOf(curve);
       if (index < 0) {
         stats.missingNode++;
         continue;
       }
 
-      sampleCurve(curve, time, scratch);
+      sampleCurve(curve, time, scratch, compiled?.arities[i]);
       applyResolved(index, scratch, 1, stats);
     }
 

@@ -51,6 +51,12 @@ func UpdateViewerModel(ctx context.Context, store repository.Store, slug string,
 	if _, err := store.GetViewerModel(ctx, slug); err != nil {
 		return nil, err
 	}
+	if input.Name != nil && strings.TrimSpace(*input.Name) == "" {
+		return nil, errors.New("模型名称不能为空")
+	}
+	if input.URL != nil && strings.TrimSpace(*input.URL) == "" {
+		return nil, errors.New("模型地址不能为空")
+	}
 
 	patch := buildViewerModelPatch(input)
 	if viewerModelPatchIsEmpty(patch) {
@@ -108,6 +114,7 @@ func buildViewerModelFromInput(slug string, input model.ViewerModelInput) model.
 		Slug:              slug,
 		Name:              strings.TrimSpace(input.Name),
 		URL:               strings.TrimSpace(input.URL),
+		BundleURL:         strings.TrimSpace(input.BundleURL),
 		ThumbnailURL:      strings.TrimSpace(input.ThumbnailURL),
 		RotationY:         input.RotationY,
 		PivotNode:         strings.TrimSpace(input.PivotNode),
@@ -134,12 +141,20 @@ func buildViewerModelPatch(input model.ViewerModelUpdate) *model.ViewerModelPatc
 		v := strings.TrimSpace(*input.URL)
 		patch.URL = &v
 	}
+	if input.BundleURL != nil {
+		v := strings.TrimSpace(*input.BundleURL)
+		patch.BundleURL = &v
+	}
 	if input.ThumbnailURL != nil {
 		v := strings.TrimSpace(*input.ThumbnailURL)
 		patch.ThumbnailURL = &v
 	}
-	if input.RotationY != nil {
-		patch.RotationY = input.RotationY
+	if input.RotationY.Set {
+		if input.RotationY.Value == nil {
+			patch.ClearRotationY = true
+		} else {
+			patch.RotationY = input.RotationY.Value
+		}
 	}
 	if input.PivotNode != nil {
 		v := strings.TrimSpace(*input.PivotNode)
@@ -175,8 +190,9 @@ func buildViewerModelPatch(input model.ViewerModelUpdate) *model.ViewerModelPatc
 }
 
 func viewerModelPatchIsEmpty(p *model.ViewerModelPatch) bool {
-	return p.Name == nil && p.URL == nil && p.ThumbnailURL == nil &&
-		p.RotationY == nil && p.PivotNode == nil && p.InteractiveChains == nil &&
+	return p.Name == nil && p.URL == nil && p.BundleURL == nil &&
+		p.ThumbnailURL == nil && p.RotationY == nil && !p.ClearRotationY &&
+		p.PivotNode == nil && p.InteractiveChains == nil &&
 		p.Parts == nil && p.Animations == nil && p.PresetsURL == nil &&
 		p.PresetsPrefix == nil && p.Enabled == nil && p.SortOrder == nil
 }

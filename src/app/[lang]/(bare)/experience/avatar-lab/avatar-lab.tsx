@@ -14,12 +14,16 @@ import {
   writeParamSnapshot,
 } from '@/lib/avatar-lab/idb';
 import {
+  indexMenu,
+  menuDefaults,
+  type ParamWrite,
+} from '@/lib/avatar-lab/menu';
+import {
   analyzeParamUsage,
   isUnusedParam,
   suggestQuickParams,
   VRC_RUNTIME_DEFAULTS,
 } from '@/lib/avatar-lab/param-roles';
-import { indexMenu, menuDefaults, type ParamWrite } from '@/lib/avatar-lab/menu';
 import {
   readQuickPins,
   sanitizeQuickPins,
@@ -181,15 +185,31 @@ export function AvatarLab() {
   // 播放时间放在可变对象里：每帧读写不触发 React 重渲染
   const controls = useRef<LabControls>({ playing: true, time: 0 });
   const animatorRef = useRef<Animator | null>(null);
+  // 旧 Canvas 的清理可能晚于新 Canvas 挂载，回调只接受当前实例。
+  const generation = useRef(0);
+  const restartCanvas = useCallback(() => {
+    animatorRef.current = null;
+    controls.current.time = 0;
+    setStats(null);
+    setIgnored({});
+    setReady(false);
+    setCanvasKey(++generation.current);
+  }, []);
   const valuesRef = useRef<Record<string, number>>({});
-  const aliveRef = useRef(true);
+  // 默认包的缓存回显、网络刷新和本地导入共用同一代请求。过期任务不能安装实例。
+  const pendingLoad = useRef<AbortController | null>(null);
+  const startLoad = useCallback(() => {
+    pendingLoad.current?.abort();
+    const controller = new AbortController();
+    pendingLoad.current = controller;
+    return controller.signal;
+  }, []);
   const vrmUrlRef = useRef<string | null>(null);
   const dropDepthRef = useRef(0);
 
   useEffect(() => {
-    aliveRef.current = true;
     return () => {
-      aliveRef.current = false;
+      pendingLoad.current?.abort();
       if (vrmUrlRef.current) URL.revokeObjectURL(vrmUrlRef.current);
     };
   }, []);
@@ -245,27 +265,38 @@ export function AvatarLab() {
 
   /** 把一份已解析的 bundle 装上（参数、快照、clip、canvas 全部重来） */
   const installBundle = useCallback(
-    async (next: AvatarBundle, sha1: string | null, fromCache: boolean) => {
+    async (
+      next: AvatarBundle,
+      sha1: string | null,
+      fromCache: boolean,
+      signal: AbortSignal,
+      local?: { name: string; file?: File; warning: string | null }
+    ) => {
       const initial = await initialValues(next, sha1);
-      if (!aliveRef.current) return;
+      if (signal.aborted) return;
 
       // 菜单独有的参数（`Skill` 这种只在菜单里声明、控制器里没有的）也要有初始值，
       // 否则对应的格子永远显示未选中
       Object.assign(initial, menuDefaults(indexMenu(next), next));
 
+      const localUrl = local?.file ? URL.createObjectURL(local.file) : null;
+      if (localUrl) next.avatar.vrm = localUrl;
+      if (vrmUrlRef.current) URL.revokeObjectURL(vrmUrlRef.current);
+      vrmUrlRef.current = localUrl;
+      setSource(local ? 'local' : 'default');
+      setFileName(local?.name ?? null);
+      setAssetWarning(local?.warning ?? null);
       valuesRef.current = initial;
       setValues(initial);
       setBundle(next);
       setBundleSha1(sha1);
       setCached(fromCache);
       setError(null);
-      setStats(null);
       setWeights(null);
       setSolo(null);
-      setReady(false);
       setBaseHeight(null);
       setHeight(null);
-      setCanvasKey((key) => key + 1);
+      restartCanvas();
       setClipKey(
         Object.keys(next.clips).find(
           (key) => next.clips[key].curves.length > 0
@@ -274,9 +305,8 @@ export function AvatarLab() {
       // 常用区跟着模型走：存过就按存的（过期的名字由 sanitize 过滤），没存过用推断
       const stored = readQuickPins(next.avatar.name);
       setQuickPins(stored ? sanitizeQuickPins(stored, next.params) : null);
-      animatorRef.current = null;
     },
-    []
+    [restartCanvas]
   );
 
   /**
@@ -284,17 +314,19 @@ export function AvatarLab() {
    * 网络失败但有缓存时保留缓存内容，不把页面变成错误页。
    */
   const loadDefault = useCallback(async () => {
+    const signal = startLoad();
     setLoading(true);
     setError(null);
     let usedCache = false;
     const { url } = resolveBundlePath();
 
     const cachedEntry = await readCachedBundle(url);
+    if (signal.aborted) return;
     if (cachedEntry) {
       try {
         const parsed = parseBundle(JSON.parse(cachedEntry.text));
-        if (!aliveRef.current) return;
-        await installBundle(parsed, cachedEntry.sha1, true);
+        if (signal.aborted) return;
+        await installBundle(parsed, cachedEntry.sha1, true, signal);
         usedCache = true;
       } catch {
         // 缓存坏了就当没有，继续走网络
@@ -302,22 +334,23 @@ export function AvatarLab() {
     }
 
     try {
-      const res = await fetch(url, { cache: 'no-cache' });
+      const res = await fetch(url, { cache: 'no-cache', signal });
       if (!res.ok) throw new Error(`bundle 请求失败：${res.status}`);
       const text = await res.text();
       const sha1 = await sha1Hex(text);
-      if (sha1 && cachedEntry?.sha1 === sha1) {
+      if (signal.aborted) return;
+      if (usedCache && sha1 && cachedEntry?.sha1 === sha1) {
         // 内容没变；缓存已经装上，只刷新时间戳
         void writeCachedBundle({ sha1, text, url, savedAt: Date.now() });
       } else {
         const parsed = parseBundle(JSON.parse(text));
-        if (!aliveRef.current) return;
-        await installBundle(parsed, sha1, false);
+        if (signal.aborted) return;
+        await installBundle(parsed, sha1, false, signal);
         if (sha1)
           void writeCachedBundle({ sha1, text, url, savedAt: Date.now() });
       }
     } catch (err) {
-      if (!aliveRef.current) return;
+      if (signal.aborted) return;
       if (!usedCache) {
         setError({
           kind: 'bundle',
@@ -327,9 +360,9 @@ export function AvatarLab() {
         setAssetWarning(err instanceof Error ? err.message : String(err));
       }
     } finally {
-      if (aliveRef.current) setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
-  }, [installBundle]);
+  }, [installBundle, startLoad]);
 
   useEffect(() => {
     if (mobile !== false) return;
@@ -383,9 +416,7 @@ export function AvatarLab() {
     () =>
       quickNames
         .map((name) => params.find((param) => param.name === name))
-        .filter(
-          (param): param is BundleParam => param?.type === 'bool'
-        ),
+        .filter((param): param is BundleParam => param?.type === 'bool'),
     [quickNames, params]
   );
   const quickTuners = useMemo(
@@ -452,21 +483,36 @@ export function AvatarLab() {
     setPlaying(false);
   }, []);
 
-  const handleStats = useCallback((next: LabStats) => setStats(next), []);
-  const handleReady = useCallback(() => setReady(true), []);
-  const handleLoadError = useCallback((message: string) => {
-    setError({ kind: 'model', message });
-  }, []);
+  const handleStats = useCallback(
+    (next: LabStats) => {
+      if (generation.current === canvasKey) setStats(next);
+    },
+    [canvasKey]
+  );
+  const handleReady = useCallback(() => {
+    if (generation.current === canvasKey) setReady(true);
+  }, [canvasKey]);
+  const handleLoadError = useCallback(
+    (message: string) => {
+      if (generation.current !== canvasKey) return;
+      setError({ kind: 'model', message });
+    },
+    [canvasKey]
+  );
 
   // 动画器晚于参数面板创建：挂上时先把当前参数值灌进去
-  const handleAnimator = useCallback((next: Animator | null) => {
-    animatorRef.current = next;
-    if (!next) return;
-    setIgnored(next.ignored());
-    for (const [name, value] of Object.entries(valuesRef.current)) {
-      next.setParam(name, value);
-    }
-  }, []);
+  const handleAnimator = useCallback(
+    (next: Animator | null) => {
+      if (generation.current !== canvasKey) return;
+      animatorRef.current = next;
+      if (!next) return;
+      setIgnored(next.ignored());
+      for (const [name, value] of Object.entries(valuesRef.current)) {
+        next.setParam(name, value);
+      }
+    },
+    [canvasKey]
+  );
 
   const setParam = useCallback((name: string, value: number) => {
     const next = { ...valuesRef.current, [name]: value };
@@ -476,25 +522,26 @@ export function AvatarLab() {
   }, []);
 
   /** 轮盘一次可能写多个参数（摇杆两轴），统一走 setParam 保证与面板同一个真相 */
-  const writeMenuParams = useCallback(
-    (writes: ParamWrite[]) => {
-      if (writes.length === 0) return;
-      const next = { ...valuesRef.current };
-      for (const write of writes) {
-        next[write.name] = write.value;
-        animatorRef.current?.setParam(write.name, write.value);
-      }
-      valuesRef.current = next;
-      setValues(next);
-    },
-    []
-  );
+  const writeMenuParams = useCallback((writes: ParamWrite[]) => {
+    if (writes.length === 0) return;
+    const next = { ...valuesRef.current };
+    for (const write of writes) {
+      next[write.name] = write.value;
+      animatorRef.current?.setParam(write.name, write.value);
+    }
+    valuesRef.current = next;
+    setValues(next);
+  }, []);
 
   /** 画布量到模型原始身高：默认高度 = 原始身高 */
-  const handleModelHeight = useCallback((next: number) => {
-    setBaseHeight(next);
-    setHeight(next);
-  }, []);
+  const handleModelHeight = useCallback(
+    (next: number) => {
+      if (generation.current !== canvasKey) return;
+      setBaseHeight(next);
+      setHeight(next);
+    },
+    [canvasKey]
+  );
 
   const handleHeightChange = useCallback((next: number) => {
     setHeight(next);
@@ -512,15 +559,14 @@ export function AvatarLab() {
   const resetAvatar = useCallback(() => {
     if (!bundle) return;
     const defaults = defaultValues(bundle);
+    setError(null);
     valuesRef.current = defaults;
     setValues(defaults);
     setSolo(null);
     setWeights(null);
     setHeight(baseHeight);
-    setReady(false);
-    setCanvasKey((key) => key + 1);
-    animatorRef.current = null;
-  }, [baseHeight, bundle]);
+    restartCanvas();
+  }, [baseHeight, bundle, restartCanvas]);
 
   const modelScale =
     baseHeight && height && baseHeight > 0 ? height / baseHeight : 1;
@@ -581,53 +627,41 @@ export function AvatarLab() {
         });
         return;
       }
+      const signal = startLoad();
+      setLoading(true);
       try {
         const text = await jsonFile.text();
+        if (signal.aborted) return;
         const parsed = parseBundle(JSON.parse(text));
-        setAssetWarning(null);
-        if (vrmFile) {
-          if (vrmUrlRef.current) URL.revokeObjectURL(vrmUrlRef.current);
-          const url = URL.createObjectURL(vrmFile);
-          vrmUrlRef.current = url;
-          parsed.avatar.vrm = url;
-        } else {
-          setAssetWarning(t('avatar-lab.assets.missing_vrm'));
-        }
         const sha1 = await sha1Hex(text);
-        if (!aliveRef.current) return;
-        setSource('local');
-        setFileName(
-          vrmFile ? `${jsonFile.name} + ${vrmFile.name}` : jsonFile.name
-        );
-        await installBundle(parsed, sha1, false);
-        setLoading(false);
+        if (signal.aborted) return;
+        await installBundle(parsed, sha1, false, signal, {
+          name: vrmFile ? `${jsonFile.name} + ${vrmFile.name}` : jsonFile.name,
+          file: vrmFile,
+          warning: vrmFile ? null : t('avatar-lab.assets.missing_vrm'),
+        });
       } catch (err) {
+        if (signal.aborted) return;
         setError({
           kind: 'bundle',
           message: err instanceof Error ? err.message : String(err),
         });
+      } finally {
+        if (!signal.aborted) setLoading(false);
       }
     },
-    [installBundle, t]
+    [installBundle, startLoad, t]
   );
 
   const handleReset = useCallback(() => {
-    if (vrmUrlRef.current) {
-      URL.revokeObjectURL(vrmUrlRef.current);
-      vrmUrlRef.current = null;
-    }
-    setSource('default');
-    setFileName(null);
-    setAssetWarning(null);
     setWheelOpen(false);
     void loadDefault();
   }, [loadDefault]);
 
   const handleRetry = useCallback(() => {
     setError(null);
-    setReady(false);
-    setCanvasKey((key) => key + 1);
-  }, []);
+    restartCanvas();
+  }, [restartCanvas]);
 
   // 拖拽：整页接收，drop 时清掉子元素的冒泡计数
   const handleDragEnter = (event: ReactDragEvent) => {
@@ -805,7 +839,9 @@ export function AvatarLab() {
                   persistDebug(next);
                 }}
                 className={`border-border bg-background/80 hover:bg-muted rounded-md border px-1.5 py-0.5 text-[10px] ${
-                  debug ? 'border-foreground/40' : 'opacity-70 hover:opacity-100'
+                  debug
+                    ? 'border-foreground/40'
+                    : 'opacity-70 hover:opacity-100'
                 }`}
               >
                 ⚙
@@ -903,252 +939,254 @@ export function AvatarLab() {
         }
         right={
           debug ? (
-          <aside className="border-border h-auto space-y-3 overflow-y-auto rounded-xl border p-3 pb-20 xl:h-[calc(100dvh-5.5rem)]">
-            <div>
-              <h1 className="text-sm font-medium">{t('avatar-lab.title')}</h1>
-              <p className="text-muted-foreground mt-1 text-[11px] leading-relaxed">
-                {t(
-                  mode === 'stack'
-                    ? 'avatar-lab.subtitle.stack'
-                    : 'avatar-lab.subtitle.clip'
-                )}
-              </p>
-            </div>
+            <aside className="border-border h-auto space-y-3 overflow-y-auto rounded-xl border p-3 pb-20 xl:h-[calc(100dvh-5.5rem)]">
+              <div>
+                <h1 className="text-sm font-medium">{t('avatar-lab.title')}</h1>
+                <p className="text-muted-foreground mt-1 text-[11px] leading-relaxed">
+                  {t(
+                    mode === 'stack'
+                      ? 'avatar-lab.subtitle.stack'
+                      : 'avatar-lab.subtitle.clip'
+                  )}
+                </p>
+              </div>
 
-            {!bundle && (
-              <p className="text-destructive text-[11px] leading-relaxed">
-                {error?.message ?? t('avatar-lab.loading.bundle')}
-              </p>
-            )}
+              {!bundle && (
+                <p className="text-destructive text-[11px] leading-relaxed">
+                  {error?.message ?? t('avatar-lab.loading.bundle')}
+                </p>
+              )}
 
-            {bundle && (
-              <>
-                <div className="flex gap-1">
-                  <button
-                    type="button"
-                    title={t('avatar-lab.mode.stack_hint')}
-                    onClick={() => setMode('stack')}
-                    className={`flex-1 rounded-md border px-2 py-1 text-xs ${
-                      mode === 'stack'
-                        ? 'border-foreground/40 bg-muted'
-                        : 'border-border hover:bg-muted'
-                    }`}
-                  >
-                    {t('avatar-lab.mode.stack')}
-                  </button>
-                  <button
-                    type="button"
-                    title={t('avatar-lab.mode.clip_hint')}
-                    onClick={() => setMode('clip')}
-                    className={`flex-1 rounded-md border px-2 py-1 text-xs ${
-                      mode === 'clip'
-                        ? 'border-foreground/40 bg-muted'
-                        : 'border-border hover:bg-muted'
-                    }`}
-                  >
-                    {t('avatar-lab.mode.clip')}
-                  </button>
-                </div>
+              {bundle && (
+                <>
+                  <div className="flex gap-1">
+                    <button
+                      type="button"
+                      title={t('avatar-lab.mode.stack_hint')}
+                      onClick={() => setMode('stack')}
+                      className={`flex-1 rounded-md border px-2 py-1 text-xs ${
+                        mode === 'stack'
+                          ? 'border-foreground/40 bg-muted'
+                          : 'border-border hover:bg-muted'
+                      }`}
+                    >
+                      {t('avatar-lab.mode.stack')}
+                    </button>
+                    <button
+                      type="button"
+                      title={t('avatar-lab.mode.clip_hint')}
+                      onClick={() => setMode('clip')}
+                      className={`flex-1 rounded-md border px-2 py-1 text-xs ${
+                        mode === 'clip'
+                          ? 'border-foreground/40 bg-muted'
+                          : 'border-border hover:bg-muted'
+                      }`}
+                    >
+                      {t('avatar-lab.mode.clip')}
+                    </button>
+                  </div>
 
-                {summary && (
-                  <dl className="text-muted-foreground grid grid-cols-3 gap-1 text-[11px]">
-                    <div>层 {summary.layers}</div>
-                    <div>状态 {summary.states}</div>
-                    <div>clip {summary.clips}</div>
-                  </dl>
-                )}
+                  {summary && (
+                    <dl className="text-muted-foreground grid grid-cols-3 gap-1 text-[11px]">
+                      <div>层 {summary.layers}</div>
+                      <div>状态 {summary.states}</div>
+                      <div>clip {summary.clips}</div>
+                    </dl>
+                  )}
 
-                {mode === 'stack' ? (
-                  <>
-                    <section data-lab="quick">
-                      <div className="text-muted-foreground mb-1 text-[11px]">
-                        {t('avatar-lab.quick')}
-                      </div>
-                      <QuickPanel
-                        switches={quickSwitches}
-                        tuners={quickTuners}
-                        values={active}
-                        source={quickPins ? 'pinned' : 'suggested'}
-                        onChange={setParam}
-                        onUnpin={(name) => togglePin(name, false)}
-                      />
-                    </section>
-
-                    {(gesture.left || gesture.right) && (
-                      <section data-lab="gesture">
+                  {mode === 'stack' ? (
+                    <>
+                      <section data-lab="quick">
                         <div className="text-muted-foreground mb-1 text-[11px]">
-                          {t('avatar-lab.gesture')} ·{' '}
-                          {t('avatar-lab.gesture.hint')}
+                          {t('avatar-lab.quick')}
                         </div>
-                        <GesturePad
-                          left={active.GestureLeft ?? 0}
-                          right={active.GestureRight ?? 0}
-                          voice={active.Voice ?? 0}
-                          available={gesture}
-                          onChange={(param: GestureParam, value: number) =>
-                            setParam(param, value)
+                        <QuickPanel
+                          usage={usage}
+                          switches={quickSwitches}
+                          tuners={quickTuners}
+                          values={active}
+                          source={quickPins ? 'pinned' : 'suggested'}
+                          onChange={setParam}
+                          onUnpin={(name) => togglePin(name, false)}
+                        />
+                      </section>
+
+                      {(gesture.left || gesture.right) && (
+                        <section data-lab="gesture">
+                          <div className="text-muted-foreground mb-1 text-[11px]">
+                            {t('avatar-lab.gesture')} ·{' '}
+                            {t('avatar-lab.gesture.hint')}
+                          </div>
+                          <GesturePad
+                            left={active.GestureLeft ?? 0}
+                            right={active.GestureRight ?? 0}
+                            voice={active.Voice ?? 0}
+                            available={gesture}
+                            onChange={(param: GestureParam, value: number) =>
+                              setParam(param, value)
+                            }
+                          />
+                        </section>
+                      )}
+
+                      <section
+                        className="border-border border-t pt-2"
+                        data-lab="params"
+                      >
+                        <ParamPanel
+                          usage={usage}
+                          params={params}
+                          values={active}
+                          onChange={setParam}
+                          excluded={excluded}
+                          pins={pins}
+                          unused={unusedParams}
+                          onTogglePin={togglePin}
+                        />
+                      </section>
+
+                      <section className="border-border border-t pt-2">
+                        <StateInspector
+                          playables={playableStats}
+                          layers={stats?.layers ?? []}
+                          solo={solo}
+                          onSolo={toggleSolo}
+                          onWeight={setPlayableWeight}
+                          debug={debug}
+                          ignored={ignored}
+                          constraints={stats?.constraints}
+                          missing={
+                            stats
+                              ? {
+                                  node: stats.missingNode,
+                                  morph: stats.missingMorph,
+                                  material: stats.missingMaterial,
+                                }
+                              : undefined
                           }
                         />
                       </section>
-                    )}
-
-                    <section
-                      className="border-border border-t pt-2"
-                      data-lab="params"
-                    >
-                      <ParamPanel
-                        params={params}
-                        values={active}
-                        onChange={setParam}
-                        excluded={excluded}
-                        pins={pins}
-                        unused={unusedParams}
-                        onTogglePin={togglePin}
+                    </>
+                  ) : (
+                    <div className="space-y-2">
+                      <input
+                        value={clipQuery}
+                        onChange={(event) => setClipQuery(event.target.value)}
+                        placeholder={t('avatar-lab.clip.search')}
+                        aria-label={t('avatar-lab.clip.search')}
+                        className="border-border focus:border-foreground/40 w-full rounded-md border bg-transparent px-2 py-1.5 text-xs outline-none"
                       />
-                    </section>
-
-                    <section className="border-border border-t pt-2">
-                      <StateInspector
-                        playables={playableStats}
-                        layers={stats?.layers ?? []}
-                        solo={solo}
-                        onSolo={toggleSolo}
-                        onWeight={setPlayableWeight}
-                        debug={debug}
-                        ignored={ignored}
-                        constraints={stats?.constraints}
-                        missing={
-                          stats
-                            ? {
-                                node: stats.missingNode,
-                                morph: stats.missingMorph,
-                                material: stats.missingMaterial,
-                              }
-                            : undefined
+                      <select
+                        aria-label={t('avatar-lab.clip.search')}
+                        value={clipKey ?? ''}
+                        onChange={(event) => {
+                          setClipKey(event.target.value);
+                          controls.current.time = 0;
+                        }}
+                        className="border-border bg-background w-full rounded-md border px-2 py-1.5 text-xs"
+                      >
+                        {clipOptions.map((option) => (
+                          <option key={option.key} value={option.key}>
+                            {option.name} ({option.curves})
+                          </option>
+                        ))}
+                      </select>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setPlaying((value) => !value)}
+                          className="border-border hover:bg-muted rounded-md border px-2 py-1 text-xs"
+                        >
+                          {t(
+                            playing
+                              ? 'avatar-lab.clip.play'
+                              : 'avatar-lab.clip.pause'
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSeek(0)}
+                          className="border-border hover:bg-muted rounded-md border px-2 py-1 text-xs"
+                        >
+                          {t('avatar-lab.clip.restart')}
+                        </button>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label={t('avatar-lab.clip.duration', {
+                          duration: currentClip?.duration.toFixed(2) ?? '—',
+                        })}
+                        min={0}
+                        max={Math.max(currentClip?.duration ?? 1, 0.01)}
+                        step={0.01}
+                        value={stats?.time ?? 0}
+                        onChange={(event) =>
+                          handleSeek(Number(event.target.value))
                         }
+                        className="w-full"
                       />
-                    </section>
-                  </>
-                ) : (
-                  <div className="space-y-2">
-                    <input
-                      value={clipQuery}
-                      onChange={(event) => setClipQuery(event.target.value)}
-                      placeholder={t('avatar-lab.clip.search')}
-                      aria-label={t('avatar-lab.clip.search')}
-                      className="border-border focus:border-foreground/40 w-full rounded-md border bg-transparent px-2 py-1.5 text-xs outline-none"
-                    />
-                    <select
-                      aria-label={t('avatar-lab.clip.search')}
-                      value={clipKey ?? ''}
-                      onChange={(event) => {
-                        setClipKey(event.target.value);
-                        controls.current.time = 0;
-                      }}
-                      className="border-border bg-background w-full rounded-md border px-2 py-1.5 text-xs"
-                    >
-                      {clipOptions.map((option) => (
-                        <option key={option.key} value={option.key}>
-                          {option.name} ({option.curves})
-                        </option>
-                      ))}
-                    </select>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setPlaying((value) => !value)}
-                        className="border-border hover:bg-muted rounded-md border px-2 py-1 text-xs"
-                      >
+                      <p className="text-muted-foreground text-[11px]">
+                        {t('avatar-lab.clip.duration', {
+                          duration: currentClip
+                            ? currentClip.duration.toFixed(2)
+                            : '—',
+                        })}{' '}
+                        ·{' '}
                         {t(
-                          playing
-                            ? 'avatar-lab.clip.play'
-                            : 'avatar-lab.clip.pause'
+                          currentClip?.loop
+                            ? 'avatar-lab.clip.loop'
+                            : 'avatar-lab.clip.once'
                         )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSeek(0)}
-                        className="border-border hover:bg-muted rounded-md border px-2 py-1 text-xs"
-                      >
-                        {t('avatar-lab.clip.restart')}
-                      </button>
+                      </p>
                     </div>
-                    <input
-                      type="range"
-                      aria-label={t('avatar-lab.clip.duration', {
-                        duration: currentClip?.duration.toFixed(2) ?? '—',
-                      })}
-                      min={0}
-                      max={Math.max(currentClip?.duration ?? 1, 0.01)}
-                      step={0.01}
-                      value={stats?.time ?? 0}
-                      onChange={(event) =>
-                        handleSeek(Number(event.target.value))
-                      }
-                      className="w-full"
-                    />
-                    <p className="text-muted-foreground text-[11px]">
-                      {t('avatar-lab.clip.duration', {
-                        duration: currentClip
-                          ? currentClip.duration.toFixed(2)
-                          : '—',
-                      })}{' '}
-                      ·{' '}
-                      {t(
-                        currentClip?.loop
-                          ? 'avatar-lab.clip.loop'
-                          : 'avatar-lab.clip.once'
-                      )}
-                    </p>
+                  )}
+                </>
+              )}
+
+              <label className="text-muted-foreground flex items-center gap-1.5 text-[11px]">
+                <input
+                  type="checkbox"
+                  checked={humanoidUpdate}
+                  onChange={(event) => setHumanoidUpdate(event.target.checked)}
+                />
+                {t('avatar-lab.option.humanoid_update')}
+              </label>
+
+              {dangling.length > 0 && (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-2 text-[11px] text-amber-600">
+                  <div>
+                    {t('avatar-lab.error.dangling', { count: dangling.length })}
                   </div>
-                )}
-              </>
-            )}
-
-            <label className="text-muted-foreground flex items-center gap-1.5 text-[11px]">
-              <input
-                type="checkbox"
-                checked={humanoidUpdate}
-                onChange={(event) => setHumanoidUpdate(event.target.checked)}
-              />
-              {t('avatar-lab.option.humanoid_update')}
-            </label>
-
-            {dangling.length > 0 && (
-              <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-2 text-[11px] text-amber-600">
-                <div>
-                  {t('avatar-lab.error.dangling', { count: dangling.length })}
+                  <div className="mt-0.5 text-[10px] break-words">
+                    {t('avatar-lab.error.dangling_hint', {
+                      list: dangling.slice(0, 10).join('；'),
+                    })}
+                  </div>
                 </div>
-                <div className="mt-0.5 text-[10px] break-words">
-                  {t('avatar-lab.error.dangling_hint', {
-                    list: dangling.slice(0, 10).join('；'),
-                  })}
+              )}
+
+              {error && error.kind === 'bundle' && bundle && (
+                <div className="border-destructive/40 text-destructive rounded-lg border p-2 text-[11px]">
+                  {error.message}
                 </div>
-              </div>
-            )}
+              )}
 
-            {error && error.kind === 'bundle' && bundle && (
-              <div className="border-destructive/40 text-destructive rounded-lg border p-2 text-[11px]">
-                {error.message}
+              <div className="border-border border-t pt-2">
+                <AssetLoader
+                  source={source}
+                  fileName={fileName}
+                  cached={cached}
+                  warning={assetWarning}
+                  compat={
+                    bundle && bundle.version < BUNDLE_VERSION
+                      ? { version: bundle.version, current: BUNDLE_VERSION }
+                      : null
+                  }
+                  onFiles={(files) => void handleFiles(files)}
+                  onReset={handleReset}
+                />
               </div>
-            )}
-
-            <div className="border-border border-t pt-2">
-              <AssetLoader
-                source={source}
-                fileName={fileName}
-                cached={cached}
-                warning={assetWarning}
-                compat={
-                  bundle && bundle.version < BUNDLE_VERSION
-                    ? { version: bundle.version, current: BUNDLE_VERSION }
-                    : null
-                }
-                onFiles={(files) => void handleFiles(files)}
-                onReset={handleReset}
-              />
-            </div>
-          </aside>
+            </aside>
           ) : null
         }
       />

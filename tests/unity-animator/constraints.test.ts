@@ -35,6 +35,146 @@ function resolveFrom(map: Record<string, THREE.Object3D>) {
   return (path: string) => map[path] ?? null;
 }
 
+describe('约束依赖图', () => {
+  it('下摆约束环共享帧首弹簧输入，下一帧重新采集，下游仍能读到最新骨架', () => {
+    const root = node('root');
+    const a = node('a', root),
+      b = node('b', root);
+    const left = node('left', a),
+      right = node('right', b);
+    const output = node('output', root);
+    const runtime = createConstraints(
+      resolveFrom({ a, b, left, right, output }),
+      [
+        follow('output', 'left', 'rotation'),
+        { ...follow('a', 'right', 'rotation'), weight: 0.5 },
+        { ...follow('b', 'left', 'rotation'), weight: 0.5 },
+      ],
+      new Set([left, right])
+    );
+    for (const angle of [0.4, -0.2, 0]) {
+      // 模拟弹簧在世界坐标下求出的本帧朝向，父骨随后才由约束改写。
+      left.rotation.z = angle - a.rotation.z;
+      right.rotation.z = -angle - b.rotation.z;
+      const local = left.rotation.z;
+      runtime.apply();
+      expect(a.rotation.z).toBeCloseTo(-angle / 2, 6);
+      expect(b.rotation.z).toBeCloseTo(angle / 2, 6);
+      expect(output.rotation.z).toBeCloseTo(local - angle / 2, 6);
+      expect(runtime.stats()).toMatchObject({ cycles: 1, unconverged: 0 });
+    }
+  });
+
+  function follow(
+    target: string,
+    path: string,
+    kind: BundleConstraint['kind'] = 'position'
+  ): BundleConstraint {
+    return {
+      target,
+      kind,
+      active: true,
+      weight: 1,
+      sources: [{ path, weight: 1, pos: [0, 0, 0], rot: [0, 0, 0, 1] }],
+    };
+  }
+
+  it('逆序长链通过中间子骨传递本帧位置，无环只算一轮', () => {
+    const root = node('root');
+    const source = node('source', root);
+    const a = node('a', root);
+    const tip = node('tip', a);
+    tip.position.x = 2;
+    tip.updateMatrix();
+    tip.matrixAutoUpdate = false;
+    const b = node('b', root),
+      c = node('c', root),
+      d = node('d', root);
+    const runtime = createConstraints(
+      resolveFrom({ source, a, tip, b, c, d }),
+      [
+        follow('d', 'c'),
+        follow('c', 'b'),
+        follow('b', 'tip'),
+        follow('a', 'source'),
+      ]
+    );
+    for (const x of [3, -7]) {
+      source.position.x = x;
+      expect(runtime.apply()).toBe(4);
+      expect(d.position.x).toBeCloseTo(x + 2);
+      expect(runtime.stats()).toMatchObject({
+        cycles: 0,
+        passes: 1,
+        applied: 4,
+      });
+    }
+  });
+
+  it('先更新目标父级，在带旋转和缩放的父空间内求位置并保留未选轴', () => {
+    const root = node('root');
+    const parent = node('parent', root),
+      child = node('child', parent);
+    const pivot = node('pivot', root),
+      source = node('source', root);
+    parent.scale.set(2, 3, 1);
+    child.position.z = 5;
+    pivot.position.set(1, 2, 0);
+    pivot.rotation.z = Math.PI / 2;
+    source.position.set(-2, 6, 0);
+    const runtime = createConstraints(
+      resolveFrom({ parent, child, pivot, source }),
+      [
+        { ...follow('child', 'source'), affectsPos: [true, true, false] },
+        follow('parent', 'pivot', 'parent'),
+      ]
+    );
+    runtime.apply();
+    expect(child.position.x).toBeCloseTo(2);
+    expect(child.position.y).toBeCloseTo(1);
+    expect(child.position.z).toBe(5);
+  });
+
+  it('平移和旋转交叉引用但没有通道依赖时不会误判为环', () => {
+    const root = node('root'),
+      a = node('a', root),
+      b = node('b', root);
+    a.rotation.x = 0.3;
+    b.position.x = 1;
+    const runtime = createConstraints(resolveFrom({ a, b }), [
+      follow('a', 'b'),
+      follow('b', 'a', 'rotation'),
+    ]);
+    runtime.apply();
+    expect(runtime.stats().cycles).toBe(0);
+    expect(a.position.x).toBeCloseTo(1);
+    expect(b.rotation.x).toBeCloseTo(0.3);
+  });
+
+  it('无解自环按上限停止并还原输入，后续无环节点读取还原后的值', () => {
+    const root = node('root'),
+      a = node('a', root),
+      tip = node('tip', a),
+      b = node('b', root);
+    a.position.x = 3;
+    tip.position.x = 1;
+    const runtime = createConstraints(resolveFrom({ a, b, tip }), [
+      follow('b', 'a'),
+      follow('a', 'tip'),
+    ]);
+    for (let i = 0; i < 3; i++) {
+      expect(runtime.apply()).toBe(2);
+      expect(runtime.stats()).toMatchObject({
+        cycles: 1,
+        passes: 8,
+        unconverged: 1,
+      });
+      expect(a.position.x).toBe(3);
+      expect(b.position.x).toBe(3);
+    }
+  });
+});
+
 describe('约束：parent（AFK 的书）', () => {
   it('把目标摆到 源世界变换 × 局部偏移 上', () => {
     const { root, hand, book } = scene();
@@ -280,6 +420,7 @@ describe('约束：parent（AFK 的书）', () => {
 
     const runtime = createConstraints((path) => map[path] ?? null, list);
     expect(runtime.stats().total).toBe(count);
+    expect(runtime.stats().cycles).toBe(1);
 
     const start = ring.map((bone) =>
       bone.getWorldQuaternion(new THREE.Quaternion())
@@ -289,6 +430,11 @@ describe('约束：parent（AFK 的书）', () => {
     const settled = ring.map((bone) =>
       bone.getWorldQuaternion(new THREE.Quaternion())
     );
+    expect(runtime.stats()).toMatchObject({
+      passes: 1,
+      unconverged: 0,
+      applied: count,
+    });
 
     for (let frame = 0; frame < 240; frame++) runtime.apply();
     root.updateMatrixWorld(true);
@@ -302,6 +448,60 @@ describe('约束：parent（AFK 的书）', () => {
       // 有界：只被邻居拉了几度，没有跑飞（实测 ≤ 23°）
       expect(start[i].angleTo(later[i])).toBeLessThan(0.6);
     }
+  });
+
+  it('koharu 右袖在站姿下与 Unity 实测一致，重复求值不漂移', () => {
+    const hand = node('Hand.R');
+    const finger = node('ThumbProximal.R', hand);
+    const sleeve = node('SleeveThumb.R', hand);
+    // Unity 播放模式采样，四元数已换到 VRM 坐标系。
+    finger.quaternion.set(-0.15467, -0.06847, -0.22282, -0.96007).normalize();
+    sleeve.quaternion.set(0.007636, 0.007326, -0.059927, 0.998147).normalize();
+    const runtime = createConstraints(resolveFrom({ sleeve, finger }), [
+      {
+        target: 'sleeve',
+        kind: 'rotation',
+        active: true,
+        weight: 1,
+        affectsRot: [true, false, true],
+        rotationOffset: [-0.2436124, -0.06266874, -0.3027156, 0.9192871],
+        sources: [
+          { path: 'finger', weight: 1, pos: [0, 0, 0], rot: [0, 0, 0, 1] },
+        ],
+      },
+    ]);
+    const expected = new THREE.Quaternion(
+      -0.09875,
+      -0.00103,
+      -0.07844,
+      0.99202
+    ).normalize();
+    for (let i = 0; i < 10; i++) {
+      runtime.apply();
+      expect(sleeve.quaternion.angleTo(expected)).toBeLessThan(0.0002);
+    }
+  });
+
+  it('半权重旋转使用显式静止姿势补齐，偏移只作用于源', () => {
+    const { book, hand } = scene();
+    book.rotation.y = 1;
+    hand.rotation.y = 0.4;
+    const runtime = createConstraints(resolveFrom({ book, hand }), [
+      {
+        target: 'book',
+        kind: 'rotation',
+        active: true,
+        weight: 0.5,
+        affectsRot: [false, true, false],
+        rotationAtRest: [0, 0, 0, 1],
+        rotationOffset: [0, Math.sin(0.1), 0, Math.cos(0.1)],
+        sources: [
+          { path: 'hand', weight: 1, pos: [0, 0, 0], rot: [0, 0, 0, 1] },
+        ],
+      },
+    ]);
+    runtime.apply();
+    expect(book.rotation.y).toBeCloseTo(0.3, 6);
   });
 
   it('逐轴掩码只绕被勾选的轴转（袖子跟手指）', () => {

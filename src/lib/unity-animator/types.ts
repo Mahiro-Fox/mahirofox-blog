@@ -1,6 +1,6 @@
 /**
  * Unity Animator 运行时的 bundle 契约。
- * 与 Unity 侧 `tools/unity-avatar-exporter/AvatarAnimatorExporter.cs` 的序列化一一对应，
+ * 与 Unity 侧 `tools/unity-avatar-exporter/` 的序列化一一对应，
  * 改字段必须两边同时改（见 docs/avatar-animator-runtime.md 第 4 节）。
  */
 
@@ -43,6 +43,10 @@ export interface TreeChild {
   threshold: number;
   pos: [number, number];
   speed: number;
+  /** v10：周期偏移、子动作镜像及 Direct 树的权重参数 */
+  cycleOffset?: number;
+  mirror?: boolean;
+  directBlendParameter?: string;
   motion: Motion | null;
 }
 
@@ -75,12 +79,26 @@ export interface TransitionCondition {
   threshold: number;
 }
 
+export const INTERRUPTION_SOURCES = [
+  'None',
+  'Source',
+  'Destination',
+  'SourceThenDestination',
+  'DestinationThenSource',
+] as const;
+
 export interface BundleTransition {
   /** 目标 state；exit 转移为空串 */
   to: string;
   /** 目标是子状态机：进入该机器走它的入口转移，而不是直接跳默认 state */
   toMachine?: string;
   duration: number;
+  /** v10：true 为秒，false 为源状态时长的比例。offset 是目标状态的归一化起点。 */
+  hasFixedDuration?: boolean;
+  offset?: number;
+  interruptionSource?: (typeof INTERRUPTION_SOURCES)[number];
+  orderedInterruption?: boolean;
+  canTransitionToSelf?: boolean;
   hasExitTime: boolean;
   exitTime: number;
   /** isExit：退出当前子状态机，真正的目标由机器的 exits 决定 */
@@ -138,6 +156,9 @@ export interface BundleState {
   machine: string;
   speed: number;
   mirror: boolean;
+  mirrorParam?: string;
+  cycleOffset?: number;
+  cycleOffsetParam?: string;
   writeDefaults: boolean;
   speedParam?: string;
   /**
@@ -224,6 +245,9 @@ export interface BundleConstraint {
   weight: number;
   affectsPos?: [boolean, boolean, boolean];
   affectsRot?: [boolean, boolean, boolean];
+  /** 旋转约束共用的源偏移与目标局部静止姿势，旧包缺省 */
+  rotationOffset?: ConstraintSource['rot'];
+  rotationAtRest?: ConstraintSource['rot'];
   sources: ConstraintSource[];
   /** aim 专用（世界空间方向，已换算） */
   aimAxis?: [number, number, number];
@@ -339,7 +363,7 @@ export interface AvatarBundle {
 }
 
 /** 当前支持的契约版本；导出器与运行时版本不一致时直接报错，不做静默兼容 */
-export const BUNDLE_VERSION = 9;
+export const BUNDLE_VERSION = 10;
 
 /** 能接受的最老版本（v6 起曲线坐标系与 VRM 对齐）；更老的语义没对齐，直接拒绝 */
 export const MIN_BUNDLE_VERSION = 6;

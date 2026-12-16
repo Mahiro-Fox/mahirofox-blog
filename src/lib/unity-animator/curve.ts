@@ -76,9 +76,9 @@ function normalizeQuaternion(out: number[], offset: number) {
 export function sampleCurve(
   curve: BundleCurve,
   time: number,
-  out: number[]
+  out: number[],
+  arity = curveArity(curve)
 ): number[] {
-  const arity = curveArity(curve);
   const times = curve.t;
 
   if (times.length === 0) {

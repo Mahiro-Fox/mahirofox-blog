@@ -7,7 +7,12 @@
  */
 
 import { curveArity } from './curve';
-import type { AvatarBundle, BundleCurve, CurveChannel } from './types';
+import type {
+  AvatarBundle,
+  BundleClip,
+  BundleCurve,
+  CurveChannel,
+} from './types';
 
 export interface BindingRef {
   /** 调试与快照用的可读键 */
@@ -19,10 +24,19 @@ export interface BindingRef {
   arity: number;
 }
 
+export interface ClipBindings {
+  slots: Int32Array;
+  // 同一材质槽可能有不同元数，必须保留每条曲线自己的宽度。
+  arities: Uint8Array;
+}
+
 export interface BindingTable {
+  compiled(clip: BundleClip): ClipBindings | undefined;
   refs: BindingRef[];
   /** 曲线 → 槽位下标；跨 bundle 的曲线返回 -1 */
   indexOf(curve: BundleCurve): number;
+  /** 与 clip.curves 同序，在建表时编译，避免每帧逐曲线查表。 */
+  slotsOf(clip: BundleClip): Int32Array;
 }
 
 export function bindingKey(curve: BundleCurve): string {
@@ -33,11 +47,13 @@ export function createBindingTable(bundle: AvatarBundle): BindingTable {
   const refs: BindingRef[] = [];
   const byKey = new Map<string, number>();
   const curveIndex = new WeakMap<BundleCurve, number>();
+  const compiled = new WeakMap<BundleClip, ClipBindings>();
 
   for (const clip of Object.values(bundle.clips)) {
-    for (const curve of clip.curves) {
-      if (curveIndex.has(curve)) continue;
-
+    const slots = new Int32Array(clip.curves.length);
+    const arities = new Uint8Array(clip.curves.length);
+    compiled.set(clip, { slots, arities });
+    for (const [i, curve] of clip.curves.entries()) {
       const key = bindingKey(curve);
       let index = byKey.get(key);
       if (index === undefined) {
@@ -53,7 +69,9 @@ export function createBindingTable(bundle: AvatarBundle): BindingTable {
       }
 
       curveIndex.set(curve, index);
+      slots[i] = index;
       const arity = curveArity(curve);
+      arities[i] = arity;
       if (arity > refs[index].arity) refs[index].arity = arity;
     }
   }
@@ -61,5 +79,7 @@ export function createBindingTable(bundle: AvatarBundle): BindingTable {
   return {
     refs,
     indexOf: (curve) => curveIndex.get(curve) ?? -1,
+    compiled: (clip) => compiled.get(clip),
+    slotsOf: (clip) => compiled.get(clip)!.slots,
   };
 }

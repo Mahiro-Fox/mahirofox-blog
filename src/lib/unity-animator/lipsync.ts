@@ -10,7 +10,35 @@
  * 的口径补上：`Viseme` 是 0–14 的 int（0 = 静音），对应 blendshape 置 1、其余置 0。
  */
 
-import type { BundleLipSync } from './types';
+import type { ApplyStats, Binder } from './binder';
+import type { ParamStore } from './params';
+import type { AvatarBundle, BundleLipSync } from './types';
+
+function namesOf(lipsync: BundleLipSync | undefined) {
+  return lipsync?.mode === 'VisemeBlendShape' ? (lipsync.visemes ?? []) : [];
+}
+
+function visemeIndex(value: number, count: number) {
+  return Math.min(count - 1, Math.max(0, Math.round(value)));
+}
+
+/** 绑定一次写入点。动画可能每帧覆盖嘴型，因此即使参数不变也在写盘后重写。 */
+export function createLipSync(bundle: AvatarBundle, binder: Binder) {
+  const names = bundle.params.some((p) => p.name === 'Viseme')
+    ? namesOf(bundle.lipsync)
+    : [];
+  const groups = names.map((name) => (name ? binder.morphSinks(name) : []));
+  return (params: ParamStore, stats: ApplyStats) => {
+    if (!groups.length) return;
+    const selected = visemeIndex(params.get('Viseme'), groups.length);
+    for (let i = 0; i < groups.length; i++) {
+      for (const sink of groups[i]) {
+        sink.influences[sink.index] = i === selected ? 1 : 0;
+        stats.applied++;
+      }
+    }
+  };
+}
 
 export interface VisemeValue {
   /** blendshape 名（空串表示这一档没有配形状，直接跳过） */
@@ -28,11 +56,8 @@ export function visemeValues(
   lipsync: BundleLipSync | undefined,
   viseme: number
 ): VisemeValue[] {
-  if (!lipsync || lipsync.mode !== 'VisemeBlendShape') return [];
-  const names = lipsync.visemes;
-  if (!names || names.length === 0) return [];
-
-  const index = Math.min(names.length - 1, Math.max(0, Math.round(viseme)));
+  const names = namesOf(lipsync);
+  const index = visemeIndex(viseme, names.length);
   const out: VisemeValue[] = [];
   for (let i = 0; i < names.length; i++) {
     const name = names[i];

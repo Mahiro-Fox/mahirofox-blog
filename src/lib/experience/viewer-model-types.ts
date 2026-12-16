@@ -33,6 +33,8 @@ export interface ViewerModel {
   id: string;
   name: string;
   url: string;
+  /** Unity Animator Bundle 的 JSON 地址，与 VRM 地址一起使用 */
+  bundleUrl?: string;
   /** 个别导出器面向 +Z，需要单独调整；VRM 不配置时按 metaVersion 自动判断 */
   rotationY?: number;
   /** VRM 动画列表，界面可切换；仅 VRM 模型生效 */
@@ -71,8 +73,10 @@ export interface ViewerModelInput {
   slug: string;
   name: string;
   url: string;
+  bundleUrl?: string;
   thumbnailUrl?: string;
-  rotationY?: number;
+  /** 传 null 表示清空（更新接口） */
+  rotationY?: number | null;
   pivotNode?: string;
   interactiveChains?: string[];
   parts?: ViewerPart[];
@@ -85,3 +89,6 @@ export interface ViewerModelInput {
 
 /** 更新模型的入参（只传需要改的字段） */
 export type ViewerModelUpdate = Partial<Omit<ViewerModelInput, 'slug'>>;
+
+/** Animator Bundle 上传的最大体积（bundle 约 2–6MB） */
+export const MAX_VIEWER_BUNDLE_SIZE = 8 * 1024 * 1024;

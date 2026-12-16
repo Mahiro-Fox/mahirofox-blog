@@ -81,6 +81,8 @@ type ViewerModel struct {
 	URL  string `gorm:"type:text;not null" json:"url"`
 	// ThumbnailURL 后台列表缩略图，可为空
 	ThumbnailURL string `gorm:"type:text" json:"thumbnailUrl,omitempty"`
+	// BundleURL Unity Animator Bundle 的 JSON 地址，可为空
+	BundleURL string `gorm:"type:text" json:"bundleUrl,omitempty"`
 	// RotationY 个别导出器面向 +Z 时需要单独调整
 	RotationY *float64 `gorm:"type:real" json:"rotationY,omitempty"`
 	// PivotNode 取景与旋转圆心的参考节点名
@@ -108,6 +110,7 @@ type ViewerModelInput struct {
 	Slug                    string            `json:"slug" binding:"required"`
 	Name                    string            `json:"name" binding:"required"`
 	URL                     string            `json:"url" binding:"required"`
+	BundleURL               string            `json:"bundleUrl"`
 	ThumbnailURL            string            `json:"thumbnailUrl"`
 	RotationY               *float64          `json:"rotationY"`
 	PivotNode               string            `json:"pivotNode"`
@@ -120,12 +123,29 @@ type ViewerModelInput struct {
 	SortOrder               *int              `json:"sortOrder"`
 }
 
+// NullableFloat64 用于更新接口区分「未提供」与显式 null（清空 rotationY）
+type NullableFloat64 struct {
+	Set   bool
+	Value *float64
+}
+
+func (n *NullableFloat64) UnmarshalJSON(data []byte) error {
+	n.Set = true
+	var value *float64
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	n.Value = value
+	return nil
+}
+
 // ViewerModelUpdate 更新模型的入参（指针字段区分"未提供"和"零值"）
 type ViewerModelUpdate struct {
 	Name                    *string           `json:"name"`
 	URL                     *string           `json:"url"`
+	BundleURL               *string           `json:"bundleUrl"`
 	ThumbnailURL            *string           `json:"thumbnailUrl"`
-	RotationY               *float64          `json:"rotationY"`
+	RotationY               NullableFloat64   `json:"rotationY"`
 	PivotNode               *string           `json:"pivotNode"`
 	InteractiveChains       []string          `json:"interactiveChains"`
 	Parts                   []ViewerPart      `json:"parts"`
@@ -140,8 +160,10 @@ type ViewerModelUpdate struct {
 type ViewerModelPatch struct {
 	Name              *string           `json:"name" gorm:"type:varchar(64)"`
 	URL               *string           `json:"url" gorm:"type:text"`
+	BundleURL         *string           `json:"bundleUrl" gorm:"type:text"`
 	ThumbnailURL      *string           `json:"thumbnailUrl" gorm:"type:text"`
 	RotationY         *float64          `json:"rotationY" gorm:"type:real"`
+	ClearRotationY    bool              `json:"-"`
 	PivotNode         *string           `json:"pivotNode" gorm:"type:varchar(64)"`
 	InteractiveChains *ViewerChains     `json:"interactiveChains" gorm:"type:jsonb"`
 	Parts             *ViewerParts      `json:"parts" gorm:"type:jsonb"`

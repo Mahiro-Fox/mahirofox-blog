@@ -46,12 +46,59 @@ func (s *GormStore) CreateViewerModel(ctx context.Context, m *model.ViewerModel)
 	return nil
 }
 
-// UpdateViewerModel 按 slug 部分更新（nil 指针字段不更新）
+// UpdateViewerModel 按 slug 部分更新（nil 指针字段不更新；支持显式清空 rotation_y）
 func (s *GormStore) UpdateViewerModel(ctx context.Context, slug string, patch *model.ViewerModelPatch) error {
+	updates := map[string]any{}
+	if patch.Name != nil {
+		updates["name"] = *patch.Name
+	}
+	if patch.URL != nil {
+		updates["url"] = *patch.URL
+	}
+	if patch.BundleURL != nil {
+		updates["bundle_url"] = *patch.BundleURL
+	}
+	if patch.ThumbnailURL != nil {
+		updates["thumbnail_url"] = *patch.ThumbnailURL
+	}
+	if patch.RotationY != nil {
+		updates["rotation_y"] = *patch.RotationY
+	}
+	if patch.ClearRotationY {
+		updates["rotation_y"] = nil
+	}
+	if patch.PivotNode != nil {
+		updates["pivot_node"] = *patch.PivotNode
+	}
+	if patch.InteractiveChains != nil {
+		updates["interactive_chains"] = *patch.InteractiveChains
+	}
+	if patch.Parts != nil {
+		updates["parts"] = *patch.Parts
+	}
+	if patch.Animations != nil {
+		updates["animations"] = *patch.Animations
+	}
+	if patch.PresetsURL != nil {
+		updates["presets_url"] = *patch.PresetsURL
+	}
+	if patch.PresetsPrefix != nil {
+		updates["presets_prefix"] = *patch.PresetsPrefix
+	}
+	if patch.Enabled != nil {
+		updates["enabled"] = *patch.Enabled
+	}
+	if patch.SortOrder != nil {
+		updates["sort_order"] = *patch.SortOrder
+	}
+	if patch.UpdatedAt != nil {
+		updates["updated_at"] = *patch.UpdatedAt
+	}
+
 	result := s.db.WithContext(ctx).
 		Model(&model.ViewerModel{}).
 		Where("slug = ?", slug).
-		Updates(patch)
+		Updates(updates)
 	if result.Error != nil {
 		return fmt.Errorf("update viewer model: %w", result.Error)
 	}
