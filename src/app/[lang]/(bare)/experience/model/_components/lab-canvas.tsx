@@ -83,8 +83,16 @@ interface SceneProps {
   /** 模型原始身高（米），载入后量一次，给「头像高度」滑杆做默认值 */
   onModelHeight?: (height: number) => void;
   onReady?: () => void;
+  /** VRM 解析并绑定成功后回调（用于延迟写入 IndexedDB 缓存） */
+  onModelLoaded?: () => void;
 }
-function Scene({ url, bundle, onLoadError, ...props }: SceneProps) {
+function Scene({
+  url,
+  bundle,
+  onLoadError,
+  onModelLoaded,
+  ...props
+}: SceneProps) {
   const [instance, setInstance] = useState<LabInstance | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -97,6 +105,7 @@ function Scene({ url, bundle, onLoadError, ...props }: SceneProps) {
         }
         current = next;
         setInstance(next);
+        onModelLoaded?.();
       })
       .catch((err: unknown) => {
         if (!controller.signal.aborted)
@@ -106,7 +115,7 @@ function Scene({ url, bundle, onLoadError, ...props }: SceneProps) {
       controller.abort();
       current?.dispose();
     };
-  }, [url, bundle, onLoadError]);
+  }, [url, bundle, onLoadError, onModelLoaded]);
   return instance ? <LoadedScene {...props} instance={instance} /> : null;
 }
 
@@ -121,7 +130,10 @@ function LoadedScene({
   onAnimator,
   onModelHeight,
   onReady,
-}: Omit<SceneProps, 'url' | 'bundle' | 'onLoadError'> & {
+}: Omit<
+  SceneProps,
+  'url' | 'bundle' | 'onLoadError' | 'onModelLoaded'
+> & {
   instance: LabInstance;
 }) {
   const { scene, vrm, binder, animator, bundle } = instance;
@@ -367,6 +379,7 @@ export function LabCanvas({
   onAnimator,
   onModelHeight,
   onReady,
+  onModelLoaded,
   onLoadError,
 }: {
   bundle: AvatarBundle;
@@ -382,6 +395,7 @@ export function LabCanvas({
   /** 模型原始身高（米），载入后量一次 */
   onModelHeight?: (height: number) => void;
   onReady?: () => void;
+  onModelLoaded?: () => void;
   onLoadError?: (message: string) => void;
 }) {
   return (
@@ -416,6 +430,7 @@ export function LabCanvas({
           onAnimator={onAnimator}
           onModelHeight={onModelHeight}
           onReady={onReady}
+          onModelLoaded={onModelLoaded}
         />
         <OrbitControls
           makeDefault

@@ -18,11 +18,13 @@ import { WebGLGuard } from '@/components/shared/webgl-guard';
 import { useT } from '@/i18n/dictionary-provider';
 import { withAssetVersion } from '@/lib/model/asset-url';
 import {
-  readCachedBundle,
+  readCachedModel,
   readParamSnapshot,
   sha1Hex,
-  writeCachedBundle,
+  writeCachedModel,
   writeParamSnapshot,
+  type CachedModelAssets,
+  type ParamSnapshotTarget,
 } from '@/lib/model/idb';
 import { indexMenu, menuDefaults, type ParamWrite } from '@/lib/model/menu';
 import {
@@ -100,18 +102,18 @@ function defaultValues(bundle: AvatarBundle): Record<string, number> {
   return values;
 }
 
-/** 初始参数：bundle 默认值 + 运行时注入 + 该 bundle 的参数快照 */
+/** 初始参数：bundle 默认值 + 运行时注入 + 该模型/bundle 的参数快照 */
 async function initialValues(
   bundle: AvatarBundle,
-  sha1: string | null
+  target: ParamSnapshotTarget | null
 ): Promise<Record<string, number>> {
   const values: Record<string, number> = {};
   for (const param of bundle.params) {
     values[param.name] = defaultValue(param.type, param.default);
   }
 
-  if (sha1) {
-    const snapshot = await readParamSnapshot(sha1);
+  if (target) {
+    const snapshot = await readParamSnapshot(target);
     if (snapshot) {
       for (const [name, value] of Object.entries(snapshot)) {
         if (name in values && Number.isFinite(value)) values[name] = value;
@@ -125,6 +127,24 @@ async function initialValues(
   return values;
 }
 
+function toVrmBlob(vrm: Blob | ArrayBuffer): Blob {
+  if (vrm instanceof ArrayBuffer) {
+    return new Blob([vrm], { type: 'model/gltf-binary' });
+  }
+  return vrm;
+}
+
+type InstallBundleOptions = {
+  target: ParamSnapshotTarget | null;
+  /** 提供时用本地 ObjectURL 覆盖 bundle.avatar.vrm */
+  vrmBlob?: Blob | null;
+  local?: { name: string; warning: string | null };
+  /** 仅当 VRM 解析成功后写入 IndexedDB（单条 put 原子替换旧缓存） */
+  cacheToWrite?: CachedModelAssets | null;
+  /** 命中缓存后若解析失败，自动绕过缓存重试一次网络 */
+  cacheRetryModel?: ViewerModel | null;
+};
+
 type LoadError = {
   kind: 'bundle' | 'model';
   message: string;
@@ -133,7 +153,6 @@ type LoadError = {
 export function Model() {
   const t = useT();
   const [bundle, setBundle] = useState<AvatarBundle | null>(null);
-  const [bundleSha1, setBundleSha1] = useState<string | null>(null);
   const [cached, setCached] = useState(false);
   const [error, setError] = useState<LoadError | null>(null);
   const [clipKey, setClipKey] = useState<string | null>(null);
@@ -188,7 +207,9 @@ export function Model() {
     setStats(null);
     setIgnored({});
     setReady(false);
-    setCanvasKey(++generation.current);
+    const next = ++generation.current;
+    setCanvasKey(next);
+    return next;
   }, []);
   const valuesRef = useRef<Record<string, number>>({});
   // 默认包的缓存回显、网络刷新和本地导入共用同一代请求。过期任务不能安装实例。
@@ -201,13 +222,68 @@ export function Model() {
   }, []);
   const vrmUrlRef = useRef<string | null>(null);
   const dropDepthRef = useRef(0);
+  // 参数快照：防抖写小键；切换 / 重载 / 卸载前先按旧目标刷盘，避免改动丢失或串模型
+  const snapshotTargetRef = useRef<ParamSnapshotTarget | null>(null);
+  const pendingSnapshotRef = useRef<{
+    target: ParamSnapshotTarget;
+    values: Record<string, number>;
+  } | null>(null);
+  const snapshotTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const snapshotChainRef = useRef<Promise<void>>(Promise.resolve());
+  const flushSnapshot = useCallback((): Promise<void> => {
+    if (snapshotTimerRef.current) {
+      clearTimeout(snapshotTimerRef.current);
+      snapshotTimerRef.current = null;
+    }
+    const pending = pendingSnapshotRef.current;
+    if (!pending) return snapshotChainRef.current;
+    pendingSnapshotRef.current = null;
+    const write = snapshotChainRef.current
+      .then(() => writeParamSnapshot(pending.target, pending.values))
+      .catch(() => {
+        // 快照写失败不阻断加载；保持链可继续
+      });
+    snapshotChainRef.current = write;
+    return write;
+  }, []);
+  // VRM 解析成功后落缓存；记录所属画布代，过期回调不写
+  const pendingCacheRef = useRef<{
+    generation: number;
+    entry: CachedModelAssets;
+  } | null>(null);
+  // 命中缓存但 VRM 解析失败时，绕过缓存重试一次网络
+  const cacheRetryRef = useRef<{
+    generation: number;
+    model: ViewerModel;
+  } | null>(null);
+  // 重挂画布时同步缓存 / 重试回调所属代，避免解析完成前重置丢掉写入或恢复能力
+  const remountCanvas = useCallback(() => {
+    const pending = pendingCacheRef.current;
+    const retry = cacheRetryRef.current;
+    const next = restartCanvas();
+    if (pending) pendingCacheRef.current = { ...pending, generation: next };
+    if (retry) cacheRetryRef.current = { ...retry, generation: next };
+  }, [restartCanvas]);
 
   useEffect(() => {
     return () => {
       pendingLoad.current?.abort();
-      if (vrmUrlRef.current) URL.revokeObjectURL(vrmUrlRef.current);
+      void flushSnapshot();
+      if (vrmUrlRef.current) {
+        URL.revokeObjectURL(vrmUrlRef.current);
+        vrmUrlRef.current = null;
+      }
     };
-  }, []);
+  }, [flushSnapshot]);
+
+  // bundle 清空会卸载旧画布：此时释放旧的 Blob URL，后续加载失败也不会一直持有
+  useEffect(() => {
+    if (bundle) return;
+    if (vrmUrlRef.current) {
+      URL.revokeObjectURL(vrmUrlRef.current);
+      vrmUrlRef.current = null;
+    }
+  }, [bundle]);
 
   useEffect(() => {
     controls.current.playing = playing;
@@ -262,37 +338,48 @@ export function Model() {
   const installBundle = useCallback(
     async (
       next: AvatarBundle,
-      sha1: string | null,
       fromCache: boolean,
       signal: AbortSignal,
-      local?: { name: string; file?: File; warning: string | null }
-    ) => {
-      if (signal.aborted) return;
-      const initial = await initialValues(next, sha1);
-      if (signal.aborted) return;
+      options: InstallBundleOptions
+    ): Promise<boolean> => {
+      if (signal.aborted) return false;
+      // 切换前先按旧目标把未落库的快照刷掉并等它完成
+      await flushSnapshot();
+      if (signal.aborted) return false;
+      const initial = await initialValues(next, options.target);
+      if (signal.aborted) return false;
 
       // 菜单独有的参数（`Skill` 这种只在菜单里声明、控制器里没有的）也要有初始值，
       // 否则对应的格子永远显示未选中
       Object.assign(initial, menuDefaults(indexMenu(next), next));
 
-      const localUrl = local?.file ? URL.createObjectURL(local.file) : null;
-      if (localUrl) next.avatar.vrm = localUrl;
+      const vrmUrl = options.vrmBlob
+        ? URL.createObjectURL(options.vrmBlob)
+        : null;
+      if (vrmUrl) next.avatar.vrm = vrmUrl;
       if (vrmUrlRef.current) URL.revokeObjectURL(vrmUrlRef.current);
-      vrmUrlRef.current = localUrl;
-      setSource(local ? 'local' : 'default');
-      setFileName(local?.name ?? null);
-      setAssetWarning(local?.warning ?? null);
+      vrmUrlRef.current = vrmUrl;
+      setSource(options.local ? 'local' : 'default');
+      setFileName(options.local?.name ?? null);
+      setAssetWarning(options.local?.warning ?? null);
       valuesRef.current = initial;
+      snapshotTargetRef.current = options.target;
+      pendingSnapshotRef.current = null;
       setValues(initial);
       setBundle(next);
-      setBundleSha1(sha1);
       setCached(fromCache);
       setError(null);
       setWeights(null);
       setSolo(null);
       setBaseHeight(null);
       setHeight(null);
-      restartCanvas();
+      const nextCanvasKey = restartCanvas();
+      pendingCacheRef.current = options.cacheToWrite
+        ? { generation: nextCanvasKey, entry: options.cacheToWrite }
+        : null;
+      cacheRetryRef.current = options.cacheRetryModel
+        ? { generation: nextCanvasKey, model: options.cacheRetryModel }
+        : null;
       setClipKey(
         Object.keys(next.clips).find(
           (key) => next.clips[key].curves.length > 0
@@ -301,8 +388,9 @@ export function Model() {
       // 常用区跟着模型走：存过就按存的（过期的名字由 sanitize 过滤），没存过用推断
       const stored = readQuickPins(next.avatar.name);
       setQuickPins(stored ? sanitizeQuickPins(stored, next.params) : null);
+      return true;
     },
-    [restartCanvas]
+    [flushSnapshot, restartCanvas]
   );
 
   const activeModel = useMemo(() => {
@@ -347,13 +435,16 @@ export function Model() {
   }, [t]);
 
   /**
-   * 远程资产：先吃 IndexedDB 缓存（立即可用），再向后端 revalidate。
-   * bundleUrl 与 VRM url 都带 version 参数且后台 VRM 覆盖 bundle 内 avatar.vrm，
-   * 缓存命中与网络刷新两条路径都按当前模型重新对齐。
+   * 远程资产：按 id + assetsVersion 命中完整缓存时直接用本地 JSON + VRM，
+   * 不发任何远端请求（包括验证请求）；版本变化或缺失才带 version 下载，
+   * 解析成功后把 bundle 原文与 VRM 二进制原子写回 IndexedDB。
    */
   const loadRemoteModel = useCallback(
-    async (model: ViewerModel) => {
+    async (model: ViewerModel, bypassCache = false) => {
       const signal = startLoad();
+      void flushSnapshot();
+      pendingCacheRef.current = null;
+      cacheRetryRef.current = null;
       setLoading(true);
       setError(null);
       setAssetWarning(null);
@@ -362,7 +453,6 @@ export function Model() {
       setFileName(null);
       setWheelOpen(false);
       setBundle(null);
-      setBundleSha1(null);
       setClipKey(null);
       setQuickPins(null);
       setWeights(null);
@@ -384,79 +474,101 @@ export function Model() {
         return;
       }
 
+      const id = model.id;
       const version = model.assetsVersion ?? 0;
       const vrmUrl = withAssetVersion(model.url, version);
       const fetchUrl = withAssetVersion(bundleUrl, version);
-      let usedCache = false;
 
-      const cachedEntry = await readCachedBundle(fetchUrl);
+      const cachedEntry = bypassCache
+        ? null
+        : await readCachedModel(id, version);
       if (signal.aborted) return;
       if (cachedEntry) {
         try {
           const parsed = parseBundle(JSON.parse(cachedEntry.text));
-          // 后台 VRM 地址始终覆盖 bundle.json 里的 avatar.vrm
+          // 后台 VRM 地址始终覆盖 bundle.json 里的 avatar.vrm（实际使用本地 Blob）
           parsed.avatar.vrm = vrmUrl;
           if (signal.aborted) return;
-          await installBundle(parsed, cachedEntry.sha1, true, signal);
+          const installed = await installBundle(parsed, true, signal, {
+            target: { scope: 'remote', id, sha1: cachedEntry.sha1 },
+            vrmBlob: toVrmBlob(cachedEntry.vrm),
+            cacheRetryModel: model,
+          });
           if (signal.aborted) return;
-          usedCache = true;
+          if (installed) {
+            setLoading(false);
+            return;
+          }
         } catch {
-          // 缓存坏了就当没有，继续走网络
+          // JSON / 缓存记录损坏：不预删除，走网络下载成功后原子覆盖
         }
       }
 
+      const fetchController = new AbortController();
+      const abortFetch = () => fetchController.abort();
+      signal.addEventListener('abort', abortFetch, { once: true });
       try {
-        const res = await fetch(fetchUrl, { cache: 'no-cache', signal });
-        if (!res.ok) throw new Error(`bundle 请求失败：${res.status}`);
-        const text = await res.text();
+        const [resBundle, resVrm] = await Promise.all([
+          fetch(fetchUrl, {
+            cache: 'no-cache',
+            signal: fetchController.signal,
+          }),
+          fetch(vrmUrl, { signal: fetchController.signal }),
+        ]);
+        if (!resBundle.ok) {
+          fetchController.abort();
+          throw new Error(`bundle 请求失败：${resBundle.status}`);
+        }
+        if (!resVrm.ok) {
+          fetchController.abort();
+          throw new Error(`VRM 请求失败：${resVrm.status}`);
+        }
+        const [text, vrmBlob] = await Promise.all([
+          resBundle.text(),
+          resVrm.blob(),
+        ]);
+        if (signal.aborted) return;
         const sha1 = await sha1Hex(text);
         if (signal.aborted) return;
-        if (usedCache && sha1 && cachedEntry?.sha1 === sha1) {
-          // 内容没变；缓存里已按当前 VRM 装上，只刷新时间戳
-          void writeCachedBundle({
-            sha1,
-            text,
-            url: fetchUrl,
-            savedAt: Date.now(),
-          });
-        } else {
-          const parsed = parseBundle(JSON.parse(text));
-          parsed.avatar.vrm = vrmUrl;
-          if (signal.aborted) return;
-          await installBundle(parsed, sha1, false, signal);
-          if (signal.aborted) return;
-          if (sha1)
-            void writeCachedBundle({
-              sha1,
-              text,
-              url: fetchUrl,
-              savedAt: Date.now(),
-            });
-        }
-      } catch (err) {
+        const parsed = parseBundle(JSON.parse(text));
+        parsed.avatar.vrm = vrmUrl;
         if (signal.aborted) return;
-        if (!usedCache) {
-          setError({
-            kind: 'bundle',
-            message: err instanceof Error ? err.message : String(err),
-          });
-        } else {
-          setAssetWarning(err instanceof Error ? err.message : String(err));
-        }
+        const target: ParamSnapshotTarget | null = sha1
+          ? { scope: 'remote', id, sha1 }
+          : null;
+        const cacheToWrite: CachedModelAssets | null = sha1
+          ? { id, version, sha1, text, vrm: vrmBlob, savedAt: Date.now() }
+          : null;
+        const installed = await installBundle(parsed, false, signal, {
+          target,
+          vrmBlob,
+          cacheToWrite,
+        });
+        if (signal.aborted || !installed) return;
+      } catch (err) {
+        fetchController.abort();
+        if (signal.aborted) return;
+        setError({
+          kind: 'bundle',
+          message: err instanceof Error ? err.message : String(err),
+        });
       } finally {
+        signal.removeEventListener('abort', abortFetch);
         if (!signal.aborted) setLoading(false);
       }
     },
-    [installBundle, restartCanvas, startLoad, t]
+    [flushSnapshot, installBundle, restartCanvas, startLoad, t]
   );
 
   const handleSelectModel = useCallback(
     (id: string) => {
       if (id === selectedModelId) return;
+      void flushSnapshot();
       pendingLoad.current?.abort();
+      pendingCacheRef.current = null;
+      cacheRetryRef.current = null;
       setWheelOpen(false);
       setBundle(null);
-      setBundleSha1(null);
       setClipKey(null);
       setQuickPins(null);
       valuesRef.current = {};
@@ -469,7 +581,7 @@ export function Model() {
       restartCanvas();
       setSelectedModelId(id);
     },
-    [restartCanvas, selectedModelId]
+    [flushSnapshot, restartCanvas, selectedModelId]
   );
 
   useEffect(() => {
@@ -481,14 +593,23 @@ export function Model() {
     void loadRemoteModel(activeModel);
   }, [mobile, activeModel, loadRemoteModel]);
 
-  // 参数快照：改动停下 1.2s 后落库，刷新页面恢复
+  // 参数快照：改动停下 1.2s 后落库；切换 / 重载 / 卸载前由 flushSnapshot 立即刷盘
   useEffect(() => {
-    if (!bundle || !bundleSha1 || Object.keys(values).length === 0) return;
-    const timer = setTimeout(() => {
-      void writeParamSnapshot(bundleSha1, values);
+    if (!bundle) return;
+    const target = snapshotTargetRef.current;
+    if (!target || Object.keys(values).length === 0) return;
+    pendingSnapshotRef.current = { target, values };
+    if (snapshotTimerRef.current) clearTimeout(snapshotTimerRef.current);
+    snapshotTimerRef.current = setTimeout(() => {
+      void flushSnapshot();
     }, 1200);
-    return () => clearTimeout(timer);
-  }, [bundle, bundleSha1, values]);
+    return () => {
+      if (snapshotTimerRef.current) {
+        clearTimeout(snapshotTimerRef.current);
+        snapshotTimerRef.current = null;
+      }
+    };
+  }, [bundle, values, flushSnapshot]);
 
   const summary = useMemo(() => (bundle ? summarize(bundle) : null), [bundle]);
   const dangling = useMemo(
@@ -604,12 +725,28 @@ export function Model() {
   const handleReady = useCallback(() => {
     if (generation.current === canvasKey) setReady(true);
   }, [canvasKey]);
+  const handleModelParsed = useCallback(() => {
+    if (generation.current !== canvasKey) return;
+    cacheRetryRef.current = null;
+    const pending = pendingCacheRef.current;
+    if (!pending || pending.generation !== canvasKey) return;
+    pendingCacheRef.current = null;
+    void writeCachedModel(pending.entry);
+  }, [canvasKey]);
   const handleLoadError = useCallback(
     (message: string) => {
       if (generation.current !== canvasKey) return;
+      const retry = cacheRetryRef.current;
+      if (retry && retry.generation === canvasKey) {
+        // 缓存里的 VRM 解析失败：绕过缓存重试一次网络（不依赖删除旧缓存是否成功）
+        cacheRetryRef.current = null;
+        pendingCacheRef.current = null;
+        void loadRemoteModel(retry.model, true);
+        return;
+      }
       setError({ kind: 'model', message });
     },
-    [canvasKey]
+    [canvasKey, loadRemoteModel]
   );
 
   // 动画器晚于参数面板创建：挂上时先把当前参数值灌进去
@@ -677,8 +814,8 @@ export function Model() {
     setSolo(null);
     setWeights(null);
     setHeight(baseHeight);
-    restartCanvas();
-  }, [baseHeight, bundle, restartCanvas]);
+    remountCanvas();
+  }, [baseHeight, bundle, remountCanvas]);
 
   const modelScale =
     baseHeight && height && baseHeight > 0 ? height / baseHeight : 1;
@@ -739,6 +876,9 @@ export function Model() {
         });
         return;
       }
+      void flushSnapshot();
+      pendingCacheRef.current = null;
+      cacheRetryRef.current = null;
       const signal = startLoad();
       setLoading(true);
       try {
@@ -747,10 +887,18 @@ export function Model() {
         const parsed = parseBundle(JSON.parse(text));
         const sha1 = await sha1Hex(text);
         if (signal.aborted) return;
-        await installBundle(parsed, sha1, false, signal, {
-          name: vrmFile ? `${jsonFile.name} + ${vrmFile.name}` : jsonFile.name,
-          file: vrmFile,
-          warning: vrmFile ? null : t('model.assets.missing_vrm'),
+        const target: ParamSnapshotTarget | null = sha1
+          ? { scope: 'local', sha1 }
+          : null;
+        await installBundle(parsed, false, signal, {
+          target,
+          vrmBlob: vrmFile ?? null,
+          local: {
+            name: vrmFile
+              ? `${jsonFile.name} + ${vrmFile.name}`
+              : jsonFile.name,
+            warning: vrmFile ? null : t('model.assets.missing_vrm'),
+          },
         });
       } catch (err) {
         if (signal.aborted) return;
@@ -762,7 +910,7 @@ export function Model() {
         if (!signal.aborted) setLoading(false);
       }
     },
-    [installBundle, startLoad, t]
+    [flushSnapshot, installBundle, startLoad, t]
   );
 
   const handleReloadAssets = useCallback(() => {
@@ -777,8 +925,8 @@ export function Model() {
 
   const handleRetry = useCallback(() => {
     setError(null);
-    restartCanvas();
-  }, [restartCanvas]);
+    remountCanvas();
+  }, [remountCanvas]);
 
   // 拖拽：整页接收，drop 时清掉子元素的冒泡计数
   const handleDragEnter = (event: ReactDragEvent) => {
@@ -966,6 +1114,7 @@ export function Model() {
                   onAnimator={handleAnimator}
                   onModelHeight={handleModelHeight}
                   onReady={handleReady}
+                  onModelLoaded={handleModelParsed}
                   onLoadError={handleLoadError}
                 />
               </WebGLGuard>
