@@ -38,6 +38,32 @@ function weights(result: { samples: { clip: string; weight: number }[] }) {
 }
 
 describe('BlendTree 1D', () => {
+  it('保留相邻 float 阈值之间的插值', () => {
+    const tiny = tree(
+      'Simple1D',
+      [child('a', { threshold: 0 }), child('b', { threshold: 2 ** -149 })],
+      { x: 'Toggle' }
+    );
+    expect(weights(sampleTree(tiny, () => 2 ** -150))).toEqual({
+      a: 0.5,
+      b: 0.5,
+    });
+  });
+
+  it('零点两侧的相邻 float 阈值能区分开关', () => {
+    const toggle = tree(
+      'Simple1D',
+      [
+        child('off', { threshold: -(2 ** -149) }),
+        child('on'),
+        child('off', { threshold: 2 ** -149 }),
+      ],
+      { x: 'Toggle' }
+    );
+    expect(weights(sampleTree(toggle, () => 0))).toEqual({ on: 1 });
+    expect(weights(sampleTree(toggle, () => 1))).toEqual({ off: 1 });
+  });
+
   const blush = tree(
     'Simple1D',
     [child('neutral', { threshold: 0 }), child('full', { threshold: 1 })],

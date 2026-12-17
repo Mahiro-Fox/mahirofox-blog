@@ -79,6 +79,50 @@ describe('约束依赖图', () => {
     };
   }
 
+  it('位置约束在目标父空间叠加偏移，再按权重混合静止位置', () => {
+    const root = node('root');
+    const sleeve = node('sleeve', root);
+    const arm = node('arm', root);
+    arm.position.x = 4;
+    arm.rotation.z = Math.PI / 2;
+    const runtime = createConstraints(resolveFrom({ sleeve, arm }), [
+      {
+        ...follow('sleeve', 'arm'),
+        weight: 0.25,
+        positionOffset: [-2, 0, 0],
+        positionAtRest: [1, 0, 0],
+      },
+    ]);
+    runtime.apply();
+    expect(sleeve.position.toArray()).toEqual([1.25, 0, 0]);
+  });
+
+  it.each([undefined, 0])('位置偏移为 %s 时不从同级骨骼推断偏移', (offset) => {
+    const root = node('root');
+    const a = node('a', root);
+    const b = node('b', root);
+    const arm = node('arm', root);
+    a.position.x = 1;
+    b.position.x = 2;
+    arm.position.x = 4;
+    const runtime = createConstraints(
+      resolveFrom({ a, b, arm }),
+      ['a', 'b'].map(
+        (name): BundleConstraint => ({
+          ...follow(name, 'arm'),
+          positionOffset: offset === undefined ? undefined : [0, 0, 0],
+          weight: 0.25,
+          affectsPos: [true, true, false],
+        })
+      )
+    );
+    runtime.apply();
+    expect([a.position.x, b.position.x]).toEqual([1.75, 2.5]);
+    arm.position.set(8, 0, 2);
+    runtime.apply();
+    expect([a.position.x, b.position.x, a.position.z]).toEqual([2.75, 3.5, 0]);
+  });
+
   it('非均匀缩放下挂件跟随真实骨骼朝向，零缩放隐藏再恢复不污染位置', () => {
     const root = node('root');
     const arm = node('arm', root);

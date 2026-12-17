@@ -275,6 +275,9 @@ export interface BundleConstraint {
   weight: number;
   affectsPos?: [boolean, boolean, boolean];
   affectsRot?: [boolean, boolean, boolean];
+  /** 位置约束共用的偏移与静止位置，均在目标父空间 */
+  positionOffset?: ConstraintSource['pos'];
+  positionAtRest?: ConstraintSource['pos'];
   /** 旋转约束共用的源偏移与目标局部静止姿势，旧包缺省 */
   rotationOffset?: ConstraintSource['rot'];
   rotationAtRest?: ConstraintSource['rot'];

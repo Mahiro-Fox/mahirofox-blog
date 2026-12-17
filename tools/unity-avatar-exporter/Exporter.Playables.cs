@@ -150,7 +150,7 @@ namespace AvatarAnimatorExporter
                 w.BeginObject()
                     .Key("param").Value(c.param)
                     .Key("mode").Value(c.mode)
-                    .Key("threshold").Value(c.threshold)
+                    .Key("threshold").Threshold(c.threshold)
                     .EndObject();
             }
             w.EndArray().EndObject();
@@ -222,7 +222,7 @@ namespace AvatarAnimatorExporter
             foreach (var child in tree.children)
             {
                 w.BeginObject()
-                    .Key("threshold").Value(child.threshold)
+                    .Key("threshold").Threshold(child.threshold)
                     .Key("pos").BeginArray().Value(child.pos.x).Value(child.pos.y).EndArray()
                     .Key("speed").Value(child.speed)
                     .Key("cycleOffset").Value(child.cycleOffset)

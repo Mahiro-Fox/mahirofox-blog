@@ -6,7 +6,7 @@
  * LateUpdate 里把它搬到手上。没有这一步，AFK 里书就留在原点、人在旁边干站着。
  *
  * 语义（与 Unity 一致）：
- * - 偏移在**源物体的局部空间**：`world = source.matrixWorld * offset`；
+ * - 父约束的偏移在源局部空间，位置约束的共享偏移在目标父空间；
  * - 多个源按权重加权（旋转走渐进 slerp，和 Unity 的累加顺序一致）；
  * - 权重总和 < 1 的部分留给**静止姿势**：Unity 在约束初始化那一刻把目标的局部变换
  *   存成 `*AtRest`，之后一直用这份常量；这里同样在建约束时抓一次（父节点局部空间，
@@ -43,6 +43,7 @@ interface ResolvedConstraint {
   sources: ResolvedSource[];
   /** 静止姿势（建约束时抓一次，存父节点局部空间，跟着父节点走） */
   restPos: THREE.Vector3;
+  positionOffset?: THREE.Vector3;
   restRot: THREE.Quaternion;
   rotationOffset?: THREE.Quaternion;
 }
@@ -114,7 +115,10 @@ export function createConstraints(
       sources.push({
         node,
         weight: source.weight,
-        pos: new THREE.Vector3(...source.pos),
+        pos:
+          item.kind === 'position' && item.positionOffset
+            ? new THREE.Vector3()
+            : new THREE.Vector3(...source.pos),
         rot: new THREE.Quaternion(...source.rot).normalize(),
       });
     }
@@ -137,7 +141,14 @@ export function createConstraints(
       affectsPos,
       affectsRot,
       sources,
-      restPos: target.position.clone(),
+      restPos:
+        item.kind === 'position' && item.positionAtRest
+          ? new THREE.Vector3(...item.positionAtRest)
+          : target.position.clone(),
+      positionOffset:
+        item.kind === 'position' && item.positionOffset
+          ? new THREE.Vector3(...item.positionOffset)
+          : undefined,
       restRot:
         item.kind === 'rotation' && item.rotationAtRest
           ? new THREE.Quaternion(...item.rotationAtRest).normalize()
@@ -285,6 +296,8 @@ export function createConstraints(
       }
       total += weight;
     }
+    if (writesPosition && entry.positionOffset)
+      localPos.addScaledVector(entry.positionOffset, total);
     if (total < 1) {
       if (writesPosition) localPos.addScaledVector(entry.restPos, 1 - total);
       if (writesRotation) localQuat.slerp(entry.restRot, 1 - total);

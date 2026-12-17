@@ -35,12 +35,12 @@ namespace AvatarAnimatorExporter
             void Export(string path, ExportContext ctx, RigAudit rig);
         }
 
-        static partial void ConvertVrm(GameObject source, ref IVrmCopy copy);
+        static partial void ConvertVrm(GameObject source, IEnumerable<AnimationClip> clips, ref IVrmCopy copy);
 
-        static IVrmCopy PrepareVrm(GameObject source)
+        static IVrmCopy PrepareVrm(GameObject source, IEnumerable<AnimationClip> clips)
         {
             IVrmCopy copy = null;
-            ConvertVrm(source, ref copy);
+            ConvertVrm(source, clips, ref copy);
             return copy ?? throw new InvalidOperationException("统一导出需要同步 Exporter.Mochiya.cs 和 Vrm 目录，并安装 UniVRM。");
         }
 
@@ -116,15 +116,15 @@ namespace AvatarAnimatorExporter
                 var sources = build.ReadSources(out var descriptor, out var animator);
                 if (output != null && build.HasUnprocessedMA)
                     throw new InvalidOperationException("统一导出检测到未处理的 MA 组件。请检查 NDMF 构建步骤，或使用「仅导出 Bundle」对照原始控制器。");
-                // 先转换静止姿势。HumanPoseHandler 会在烘焙时改变骨骼，不能把采样姿势带进 VRM。
-                using var converted = output == null ? null : PrepareVrm(instance);
-                var rig = converted == null ? null : new RigAudit(instance.transform, converted.SpringPaths);
                 ctx.root = instance.transform;
                 ctx.animator = animator;
                 var layers = sources.GroupBy(s => s.id).Select(group => group.First()).ToList();
 
                 // 先读完图（同时注册 clip），再烘曲线，最后写 JSON
                 var graphs = ReadMergedGraphs(sources, ctx);
+                // 用构建后的动画识别可切换服装。在 HumanPoseHandler 烘焙前保留静止姿势。
+                using var converted = output == null ? null : PrepareVrm(instance, ctx.clips.Values);
+                var rig = converted == null ? null : new RigAudit(instance.transform, converted.SpringPaths);
                 var parameters = ReadParameters(sources);
                 foreach (var p in parameters)
                     if (p.type == "float") ctx.floatParameters.Add(p.name);

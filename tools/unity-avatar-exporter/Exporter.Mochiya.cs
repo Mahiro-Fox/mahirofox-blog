@@ -11,7 +11,8 @@ namespace AvatarAnimatorExporter
 {
     public static partial class Exporter
     {
-        static partial void ConvertVrm(GameObject source, ref IVrmCopy copy) => copy = new VrmCopy(source);
+        static partial void ConvertVrm(GameObject source, IEnumerable<AnimationClip> clips, ref IVrmCopy copy)
+            => copy = new VrmCopy(source, clips);
 
         sealed class VrmCopy : IVrmCopy
         {
@@ -21,7 +22,8 @@ namespace AvatarAnimatorExporter
             public string Report => result.Report;
             public string[][] SpringPaths => result.SpringPaths;
 
-            public VrmCopy(GameObject source) => result = ConvertedAvatar.Convert(source);
+            public VrmCopy(GameObject source, IEnumerable<AnimationClip> clips)
+                => result = ConvertedAvatar.Convert(source, clips);
 
             // 仅临时副本开启 Read/Write，避免重导入原模型导致构建产物的引用失效。
             void PrepareReadableMeshes()

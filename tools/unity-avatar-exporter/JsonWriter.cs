@@ -46,6 +46,15 @@ namespace AvatarAnimatorExporter
             return this;
         }
 
+        // AAO 用相邻的 float 区分状态，阈值不能按普通曲线的六位小数精度写出。
+        public JsonWriter Threshold(float v)
+        {
+            Separator();
+            if (float.IsNaN(v) || float.IsInfinity(v)) v = 0f;
+            sb.Append(((double)v).ToString("R", CultureInfo.InvariantCulture));
+            return this;
+        }
+
         public JsonWriter Value(int v)
         {
             Separator();

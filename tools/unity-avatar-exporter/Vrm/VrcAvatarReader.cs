@@ -34,20 +34,51 @@ namespace Mochiya.AvatarTools.Editor
             var colliders = new Dictionary<Component, VRM10SpringBoneCollider>();
             foreach (var component in components.Where(x => x.GetType().FullName == "VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBoneCollider" && PhysicsActive(c, x))) Collider(c, component, colliders);
             var sources = components.Where(x => x.GetType().FullName == "VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone").ToArray();
-            var active = sources.Where(x => PhysicsActive(c, x)).ToArray();
+            // 常驻链优先，避免可切换预设抢占同一根骨骼。
+            var active = sources.Where(x => PhysicsActive(c, x))
+                .OrderBy(x => !InitiallyActive(c, x)).ToArray();
             if (active.Length != sources.Length)
-                c.Warnings.Add("仅导出当前物理设置，已跳过未激活的 PhysBone 预设。");
+                c.Warnings.Add($"已跳过 {sources.Length - active.Length} 个禁用或动画无法开启的 PhysBone。");
             var roots = new HashSet<Transform>(active.Select(PhysBoneRoot));
             var claimed = new HashSet<Transform>(c.Vrm.SpringBone.Springs.SelectMany(s => s.Joints).Where(j => j != null).Select(j => j.transform));
-            foreach (var component in active) Spring(c, component, colliders, roots, claimed);
+            var springs = c.Vrm.SpringBone.Springs;
+            foreach (var component in active)
+            {
+                var start = springs.Count;
+                Spring(c, component, colliders, roots, claimed);
+                if (InitiallyActive(c, component) || springs.Count == start) continue;
+                var path = AnimationUtility.CalculateTransformPath(component.transform, c.Source.transform);
+                var chains = springs.Skip(start).Select(s => s.Joints[0].transform.name);
+                c.Warnings.Add($"动画可开启的弹簧链 {path} → {string.Join("、", chains)}");
+            }
         }
 
 
-        private static bool PhysicsActive(ConversionContext c, Component component)
+        internal static HashSet<string> ActivatedPaths(IEnumerable<AnimationClip> clips)
+        {
+            var paths = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var clip in clips)
+            foreach (var binding in AnimationUtility.GetCurveBindings(clip))
+            {
+                if (binding.type != typeof(GameObject) || binding.propertyName != "m_IsActive"
+                    || paths.Contains(binding.path)) continue;
+                var curve = AnimationUtility.GetEditorCurve(clip, binding);
+                if (curve != null && curve.keys.Any(key => key.value > 0.5f))
+                    paths.Add(binding.path);
+            }
+            return paths;
+        }
+
+        private static bool InitiallyActive(ConversionContext c, Component component)
+            => PhysicsActive(c, component, false);
+
+        private static bool PhysicsActive(ConversionContext c, Component component, bool allowAnimation = true)
         {
             if (component is Behaviour behaviour && !behaviour.enabled) return false;
             for (var t = component.transform; t != null && t != c.Source.transform; t = t.parent)
-                if (!t.gameObject.activeSelf) return false;
+                if (!t.gameObject.activeSelf && (!allowAnimation ||
+                    !c.ActivatedPaths.Contains(AnimationUtility.CalculateTransformPath(t, c.Source.transform))))
+                    return false;
             return true;
         }
 
@@ -122,13 +153,16 @@ namespace Mochiya.AvatarTools.Editor
             var shape = String(source, "shapeType");
             if (shape != "Sphere" && shape != "Capsule") { c.Warnings.Add($"{source.name} 的 {shape} 碰撞体无法转换为 VRM 球体或胶囊体，已跳过。"); return null; }
             var collider = localRoot.gameObject.AddComponent<VRM10SpringBoneCollider>();
-            collider.ColliderType = shape == "Capsule" ? VRM10SpringBoneColliderTypes.Capsule : VRM10SpringBoneColliderTypes.Sphere;
+            // 袖口用内部碰撞把骨链末端限制在手臂附近，外部碰撞的推力方向相反。
+            var inside = Bool(source, "insideBounds");
+            collider.ColliderType = shape == "Capsule"
+                ? (inside ? VRM10SpringBoneColliderTypes.CapsuleInside : VRM10SpringBoneColliderTypes.Capsule)
+                : (inside ? VRM10SpringBoneColliderTypes.SphereInside : VRM10SpringBoneColliderTypes.Sphere);
             collider.Radius = Mathf.Max(0, Number(source, "radius"));
             var position = Read(source, "position") is Vector3 p ? p : Vector3.zero;
             var rotation = Read(source, "rotation") is Quaternion q ? q : Quaternion.identity;
             var axis = rotation * Vector3.up * Mathf.Max(0, Number(source, "height") / 2 - collider.Radius);
             collider.Offset = shape == "Capsule" ? position - axis : position; collider.Tail = position + axis;
-            if (Bool(source, "insideBounds")) c.Warnings.Add($"{source.name} 的内部碰撞近似为外部碰撞，请核对效果。");
             cache[source] = collider; return collider;
         }
         private static void Spring(ConversionContext c, Component source, Dictionary<Component, VRM10SpringBoneCollider> cache,

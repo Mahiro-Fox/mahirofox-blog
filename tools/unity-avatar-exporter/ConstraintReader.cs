@@ -76,6 +76,15 @@ namespace AvatarAnimatorExporter
                     WriteAffects(w, "affectsPos", so, "AffectsPositionX", "AffectsPositionY", "AffectsPositionZ");
                     WriteAffects(w, "affectsRot", so, "AffectsRotationX", "AffectsRotationY", "AffectsRotationZ");
 
+                    // PositionConstraint 在目标父空间应用一次偏移，不能读取各源的父约束偏移。
+                    if (kind == "position")
+                    {
+                        var offset = so.FindProperty("PositionOffset");
+                        var rest = so.FindProperty("PositionAtRest");
+                        if (offset != null) WriteVector3(w, "positionOffset", offset.vector3Value, true);
+                        if (rest != null) WriteVector3(w, "positionAtRest", rest.vector3Value, true);
+                    }
+
                     // 旋转约束的偏移由所有源共用，不在 ParentRotationOffset 里。
                     if (kind == "rotation")
                     {

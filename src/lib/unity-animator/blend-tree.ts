@@ -53,7 +53,7 @@ function weights1D(
     if (param < low.threshold || param > high.threshold) continue;
     const span = high.threshold - low.threshold;
     // threshold 重合时 Unity 取后者；span 为 0 直接归后者
-    const t = span <= EPS ? 1 : (param - low.threshold) / span;
+    const t = span === 0 ? 1 : (param - low.threshold) / span;
     out[low.index] = 1 - t;
     out[high.index] = t;
     return;
