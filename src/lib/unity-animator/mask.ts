@@ -31,7 +31,12 @@ export function buildMaskFilter(
   const flags = new Uint8Array(table.refs.length);
   for (let i = 0; i < table.refs.length; i++) {
     const ref = table.refs[i];
-    if (ref.ch === 'morph' || ref.ch === 'mat') {
+    if (
+      ref.ch === 'param' ||
+      ref.ch === 'morph' ||
+      ref.ch === 'mat' ||
+      ref.ch === 'materialSlot'
+    ) {
       flags[i] = 1;
       continue;
     }
@@ -68,7 +73,7 @@ export function buildFxHumanoidFilter(
   let blocked = 0;
   for (let i = 0; i < table.refs.length; i++) {
     const ref = table.refs[i];
-    if (ref.ch === 'morph' || ref.ch === 'mat' || ref.ch === 'active') continue;
+    if (ref.ch !== 'rot' && ref.ch !== 'pos' && ref.ch !== 'scale') continue;
     if (humanoid.has(ref.path)) {
       flags[i] = 0;
       blocked += 1;

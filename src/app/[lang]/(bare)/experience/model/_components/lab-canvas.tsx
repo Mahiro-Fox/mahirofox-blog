@@ -12,6 +12,7 @@ import {
   orbitPivot,
   VIEW_DIRECTION,
 } from '@/lib/model/framing';
+import type { ReportLoad } from '@/lib/model/loading';
 import { loadLabInstance, type LabInstance } from '@/lib/model/vrm-instance';
 import type { Animator } from '@/lib/unity-animator/animator';
 import type { ConstraintStats } from '@/lib/unity-animator/constraints';
@@ -69,6 +70,7 @@ export interface LabControls {
 export type LabMode = 'stack' | 'clip';
 
 interface SceneProps {
+  onLoadStage: ReportLoad;
   bundle: AvatarBundle;
   url: string;
   onLoadError?: (message: string) => void;
@@ -79,7 +81,10 @@ interface SceneProps {
   /** 头像缩放（高度 / 原始身高）；1 = 原始大小 */
   modelScale: number;
   onStats: (stats: LabStats) => void;
-  onAnimator?: (animator: Animator | null) => void;
+  onAnimator?: (
+    animator: Animator | null,
+    audit?: LabInstance['audit']
+  ) => void;
   /** 模型原始身高（米），载入后量一次，给「头像高度」滑杆做默认值 */
   onModelHeight?: (height: number) => void;
   onReady?: () => void;
@@ -89,6 +94,7 @@ interface SceneProps {
 function Scene({
   url,
   bundle,
+  onLoadStage,
   onLoadError,
   onModelLoaded,
   ...props
@@ -97,7 +103,7 @@ function Scene({
   useEffect(() => {
     const controller = new AbortController();
     let current: LabInstance | undefined;
-    void loadLabInstance(url, bundle, controller.signal)
+    void loadLabInstance(url, bundle, controller.signal, onLoadStage)
       .then((next) => {
         if (controller.signal.aborted) {
           next.dispose();
@@ -115,7 +121,7 @@ function Scene({
       controller.abort();
       current?.dispose();
     };
-  }, [url, bundle, onLoadError, onModelLoaded]);
+  }, [url, bundle, onLoadError, onModelLoaded, onLoadStage]);
   return instance ? <LoadedScene {...props} instance={instance} /> : null;
 }
 
@@ -132,7 +138,7 @@ function LoadedScene({
   onReady,
 }: Omit<
   SceneProps,
-  'url' | 'bundle' | 'onLoadError' | 'onModelLoaded'
+  'url' | 'bundle' | 'onLoadError' | 'onModelLoaded' | 'onLoadStage'
 > & {
   instance: LabInstance;
 }) {
@@ -154,9 +160,9 @@ function LoadedScene({
   }, [gl3]);
 
   useLayoutEffect(() => {
-    onAnimator?.(animator);
+    onAnimator?.(animator, instance.audit);
     return () => onAnimator?.(null);
-  }, [animator, onAnimator]);
+  }, [animator, instance, onAnimator]);
 
   // 卸载时仅清理自己的引用，避免旧画布清掉刚加载的新实例。
   useEffect(() => {
@@ -258,10 +264,10 @@ function LoadedScene({
     orbitControls.update();
   }, [orbitControls, modelScale]);
 
-  // 首帧预热：材质 / 着色器程序在遮罩后面先编译好，避免第一帧长卡顿。
-  // three 的 compile() 走 traverseVisible，所以不能把 scene 藏起来再编译。
+  // 等上方的机位初始化完成，在不透明遮罩下预热。隐藏 scene 会跳过可见材质的编译。
+  const warmupFrame = useRef<number | null>(null);
   useEffect(() => {
-    if (!scene) return;
+    if (!orbitControls) return;
     let cancelled = false;
     void (async () => {
       try {
@@ -269,14 +275,23 @@ function LoadedScene({
       } catch {
         // 编译失败不阻塞显示，首帧再触发一次懒编译
       }
-      if (!cancelled) onReady?.();
+      if (!cancelled) warmupFrame.current = gl3.info.render.frame;
     })();
     return () => {
       cancelled = true;
+      warmupFrame.current = null;
     };
-  }, [scene, gl3, camera, onReady]);
+  }, [scene, gl3, camera, orbitControls]);
 
   useFrame((_, rawDelta) => {
+    // useFrame 在绘制之前执行，等预热后的画面已实际绘制再撤下遮罩。
+    if (
+      warmupFrame.current !== null &&
+      gl3.info.render.frame > warmupFrame.current
+    ) {
+      warmupFrame.current = null;
+      onReady?.();
+    }
     const delta = Math.min(rawDelta, 0.1);
 
     const stack = mode === 'stack';
@@ -370,6 +385,7 @@ class CanvasBoundary extends Component<
 export function LabCanvas({
   bundle,
   url,
+  onLoadStage,
   clipKey,
   controls,
   mode,
@@ -384,6 +400,7 @@ export function LabCanvas({
 }: {
   bundle: AvatarBundle;
   url: string;
+  onLoadStage: ReportLoad;
   clipKey: string | null;
   controls: LabControls;
   mode: LabMode;
@@ -391,7 +408,10 @@ export function LabCanvas({
   /** 头像缩放（高度 / 原始身高）；1 = 原始大小 */
   modelScale?: number;
   onStats: (stats: LabStats) => void;
-  onAnimator?: (animator: Animator | null) => void;
+  onAnimator?: (
+    animator: Animator | null,
+    audit?: LabInstance['audit']
+  ) => void;
   /** 模型原始身高（米），载入后量一次 */
   onModelHeight?: (height: number) => void;
   onReady?: () => void;
@@ -420,6 +440,7 @@ export function LabCanvas({
         <Scene
           bundle={bundle}
           url={url}
+          onLoadStage={onLoadStage}
           onLoadError={onLoadError}
           clipKey={clipKey}
           controls={controls}

@@ -77,6 +77,89 @@ function morphOf(body: THREE.Mesh) {
 }
 
 describe('多层顺序合成', () => {
+  it('配件覆盖层反复退出时当帧恢复下层塑形、显隐和代理参数', () => {
+    const base = layer('Defaults', 'On', [
+      state('On', { motion: { kind: 'clip', clip: 'base' } }),
+    ]);
+    const overlay = layer(
+      'Overlay',
+      'Off',
+      [false, true].map((on) =>
+        state(on ? 'On' : 'Off', {
+          writeDefaults: true,
+          motion: { kind: 'clip', clip: on ? 'overlay' : 'empty' },
+          transitions: [
+            {
+              to: on ? 'Overlay/Off' : 'Overlay/On',
+              duration: 0,
+              hasExitTime: false,
+              exitTime: 0,
+              conditions: [
+                { param: 'Wear', mode: on ? 'ifNot' : 'if', threshold: 0 },
+              ],
+            },
+          ],
+        })
+      ),
+      { index: 1 }
+    );
+    const outfit = (name: string, value: number) =>
+      clip(name, {
+        curves: [
+          {
+            path: 'BodyMesh',
+            ch: 'morph',
+            target: 'eye_blink',
+            mode: 'linear',
+            t: [0],
+            v: [value],
+          },
+          { path: 'khr_hat', ch: 'active', mode: 'step', t: [0], v: [value] },
+          { path: 'khr_hat', ch: 'renderer', mode: 'step', t: [0], v: [value] },
+          {
+            path: '',
+            ch: 'param',
+            target: 'Proxy',
+            mode: 'linear',
+            t: [0],
+            v: [value],
+          },
+        ],
+      });
+    const bundle = makeBundle({
+      params: [
+        { name: 'Wear', type: 'bool', default: 0 },
+        { name: 'Proxy', type: 'float', default: 1 },
+      ],
+      clips: {
+        base: outfit('base', 0),
+        overlay: outfit('overlay', 1),
+        empty: CLIPS.empty,
+      },
+      layers: [base, overlay],
+    });
+    bundle.version = 12;
+    bundle.defaults.renderer = { khr_hat: true };
+    const { root, body, hat } = sceneWithAvatar();
+    body.morphTargetInfluences![0] = 1;
+    const binder = createBinder(
+      buildNodeIndex(root),
+      createBindingTable(bundle),
+      undefined,
+      undefined,
+      bundle.defaults.renderer
+    );
+    const animator = createAnimator(bundle, binder);
+    for (const value of [0, 1, 0, 1, 0]) {
+      animator.setParam('Wear', value);
+      animator.update(0.016);
+      expect(morphOf(body)).toBe(value);
+      expect(hat.visible).toBe(Boolean(value));
+      expect(hat.layers.mask).toBe(value);
+      expect(animator.params.get('Proxy')).toBe(value);
+    }
+  });
+
   it('上层权重 1 完全盖住下层，而不是两层平均', () => {
     const lower = layer(
       '下',
@@ -384,7 +467,7 @@ describe('多层顺序合成', () => {
 
     animator.setParam('HIT', 0);
     for (let i = 0; i < 10; i++) animator.update(0.016);
-    // 淡出收尾写回默认值一次；之后 Contact 不再写，Face 层下一帧重新露出来
+    // 淡出收尾直接露出 Face 层，后续帧也保持。
     animator.update(0.016);
     expect(morphOf(body)).toBeCloseTo(0.8, 4);
   });

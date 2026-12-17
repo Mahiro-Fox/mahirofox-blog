@@ -20,9 +20,14 @@ import * as THREE from 'three';
 import { compileConstraintGraph } from './constraint-graph';
 import type { BundleConstraint } from './types';
 
+interface SpringSnapshot {
+  matrix: THREE.Matrix4;
+  rotation: THREE.Quaternion;
+}
+
 interface ResolvedSource {
   node: THREE.Object3D;
-  snapshot?: THREE.Matrix4;
+  snapshot?: SpringSnapshot;
   weight: number;
   pos: THREE.Vector3;
   rot: THREE.Quaternion;
@@ -168,7 +173,7 @@ export function createConstraints(
   }
 
   const groups = compileConstraintGraph(entries).map((group) => {
-    const inputs = new Map<THREE.Object3D, THREE.Matrix4>();
+    const inputs = new Map<THREE.Object3D, SpringSnapshot>();
     const targets = new Set(group.items.map((item) => item.target));
     // 弹簧只积分一次。若环内父骨反复带动弹簧源，下一帧的物理会反向纠正，
     // 即使每帧约束都收敛，仍可能形成隔帧振荡。直接受约束的目标仍参与迭代。
@@ -177,7 +182,10 @@ export function createConstraints(
         for (const source of item.sources) {
           const node = source.node;
           if (!springBones.has(node) || targets.has(node)) continue;
-          const snapshot = inputs.get(node) ?? new THREE.Matrix4();
+          const snapshot = inputs.get(node) ?? {
+            matrix: new THREE.Matrix4(),
+            rotation: new THREE.Quaternion(),
+          };
           inputs.set(node, snapshot);
           source.snapshot = snapshot;
         }
@@ -231,20 +239,25 @@ export function createConstraints(
     );
   }
 
-  const translation = new THREE.Vector3();
-  const scale = new THREE.Vector3();
-  function worldRotation(matrix: THREE.Matrix4, out: THREE.Quaternion) {
-    matrix.decompose(translation, out, scale);
+  // 非均匀缩放叠加旋转会在世界矩阵中产生剪切。沿父链组合局部旋转，
+  // 保持 Unity Transform.rotation 的语义，零缩放隐藏挂件时也能取得有效朝向。
+  function worldRotation(node: THREE.Object3D, out: THREE.Quaternion) {
+    out.copy(node.quaternion);
+    for (let p = node.parent; p; p = p.parent) out.premultiply(p.quaternion);
     return out.normalize();
   }
 
   function solve(entry: ResolvedConstraint) {
-    const { target, writesPosition, writesRotation } = entry;
+    const { target, writesRotation } = entry;
+    let writesPosition = entry.writesPosition;
     const parent = target.parent;
     if (parent) {
-      if (writesRotation)
-        worldRotation(parent.matrixWorld, parentQuat).invert();
-      if (writesPosition) parentMatrix.copy(parent.matrixWorld).invert();
+      if (writesRotation) worldRotation(parent, parentQuat).invert();
+      if (writesPosition) {
+        parentMatrix.copy(parent.matrixWorld).invert();
+        // 父空间不可逆时保留局部位置，恢复缩放后再求解。
+        writesPosition = parentMatrix.elements[15] !== 0;
+      }
     } else {
       parentMatrix.identity();
       parentQuat.identity();
@@ -254,9 +267,9 @@ export function createConstraints(
     localPos.set(0, 0, 0);
     for (const source of entry.sources) {
       const weight = entry.weight * source.weight;
-      const world = source.snapshot ?? source.node.matrixWorld;
       if (writesRotation) {
-        worldRotation(world, sourceQuat);
+        if (source.snapshot) sourceQuat.copy(source.snapshot.rotation);
+        else worldRotation(source.node, sourceQuat);
         sourceQuat
           .multiply(entry.rotationOffset ?? source.rot)
           .premultiply(parentQuat);
@@ -266,7 +279,7 @@ export function createConstraints(
       if (writesPosition) {
         sourcePos
           .copy(source.pos)
-          .applyMatrix4(world)
+          .applyMatrix4(source.snapshot?.matrix ?? source.node.matrixWorld)
           .applyMatrix4(parentMatrix);
         localPos.addScaledVector(sourcePos, weight);
       }
@@ -332,7 +345,10 @@ export function createConstraints(
         continue;
       }
       // 上游约束已提交，整组共享本帧的物理输入。其余节点继续读取最新解。
-      for (const [node, snapshot] of inputs) snapshot.copy(node.matrixWorld);
+      for (const [node, snapshot] of inputs) {
+        snapshot.matrix.copy(node.matrixWorld);
+        worldRotation(node, snapshot.rotation);
+      }
       // 按整轮比较，避免同一目标有多条约束时把中间值误判为残差。
       let firstError = 0;
       for (const { node, startPos, startRot } of previous) {

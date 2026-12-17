@@ -95,38 +95,32 @@ namespace AvatarAnimatorExporter
                    rest.StartsWith("HandQ.", StringComparison.Ordinal);
         }
 
-        internal static void Collect(ClipMuscles entry, string muscleName, AnimationCurve curve,
-            ExportContext ctx)
+        internal static bool Collect(ClipMuscles entry, string muscleName, AnimationCurve curve)
         {
             if (muscleName.StartsWith("RootT.", StringComparison.Ordinal))
             {
                 entry.rootT[muscleName.Substring(6)] = curve;
-                return;
+                return true;
             }
 
             if (muscleName.StartsWith("RootQ.", StringComparison.Ordinal))
             {
                 entry.rootQ[muscleName.Substring(6)] = curve;
-                return;
+                return true;
             }
 
             // 手脚 IK 目标，浏览器端不跑 IK，单独计数
             if (IsIkTarget(muscleName))
             {
                 entry.ikTargets.Add(muscleName);
-                return;
+                return false;
             }
 
             EnsureIndex();
-            if (!muscleIndex.TryGetValue(Normalize(muscleName), out var index))
-            {
-                ctx.unsupportedCurves++;
-                if (!ctx.unsupportedProps.ContainsKey(muscleName)) ctx.unsupportedProps[muscleName] = 0;
-                ctx.unsupportedProps[muscleName]++;
-                return;
-            }
+            if (!muscleIndex.TryGetValue(Normalize(muscleName), out var index)) return false;
 
             entry.muscles[index] = curve;
+            return true;
         }
 
         internal void Flush(ExportContext ctx, ClipMuscles entry, List<CurveRec> into)

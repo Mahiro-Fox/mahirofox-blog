@@ -18,7 +18,6 @@ export function curveArity(curve: BundleCurve): number {
 
 /** 找到 `time` 所在区间的左端点下标；超出范围时钳到首尾 */
 function findSegment(times: number[], time: number): number {
-  if (time <= times[0]) return 0;
   const last = times.length - 1;
   if (time >= times[last]) return last;
 
@@ -86,7 +85,8 @@ export function sampleCurve(
     return out;
   }
 
-  if (times.length === 1) {
+  // 曲线可能晚于片段开始，首个关键帧之前保持首值，避免反向外推。
+  if (times.length === 1 || time <= times[0]) {
     for (let i = 0; i < arity; i++) out[i] = curve.v[i] ?? 0;
     if (curve.ch === 'rot') normalizeQuaternion(out, 0);
     return out;
@@ -173,4 +173,7 @@ export const CHANNEL_ORDER: Record<CurveChannel, number> = {
   rot: 3,
   pos: 4,
   scale: 5,
+  param: 6,
+  renderer: 7,
+  materialSlot: 8,
 };

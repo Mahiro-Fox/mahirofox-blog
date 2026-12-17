@@ -10,6 +10,7 @@ namespace AvatarAnimatorExporter
 
     public sealed class LayerGraph
     {
+        public string controllerName;
         public int index;
         public string name;
         public float defaultWeight;
@@ -122,6 +123,7 @@ namespace AvatarAnimatorExporter
     {
         /** Simple1D / SimpleDirectional2D / FreeformDirectional2D / FreeformCartesian2D / Direct */
         public string blendType;
+        public bool normalizeBlendValues;
         public string param;
         public string paramY;
         public List<TreeChild> children = new List<TreeChild>();

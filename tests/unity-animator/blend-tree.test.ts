@@ -202,6 +202,38 @@ describe('嵌套动作', () => {
     expect(result.samples[2].weight).toBeCloseTo(0.2);
     expect(result.samples[2].speed).toBe(0);
   });
+  it('嵌套 Direct 只在开启归一化的子树内分配父权重', () => {
+    const inner = tree(
+      'Direct',
+      [
+        { ...child('a'), directBlendParameter: 'a' },
+        { ...child('b'), directBlendParameter: 'b' },
+      ],
+      { x: '' }
+    );
+    inner.normalizeBlendValues = true;
+    const outer = tree(
+      'Direct',
+      [
+        { ...child('group'), motion: inner, directBlendParameter: 'group' },
+        { ...child('other'), directBlendParameter: 'other' },
+      ],
+      { x: '' }
+    );
+    const params: Record<string, number> = {
+      group: 0.6,
+      a: 1,
+      b: 0.5,
+      other: 1,
+    };
+    expect(weights(sampleTree(outer, (name) => params[name]))).toEqual({
+      a: 0.4,
+      b: 0.2,
+      other: 1,
+    });
+    expect(sampleTree(inner, () => 0).samples).toEqual([]);
+  });
+
   it('Direct 独立控制各叶子，缺少权重参数时报告而不猜测', () => {
     const t = tree(
       'Direct',

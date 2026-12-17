@@ -119,6 +119,48 @@ function setup(
   return { animator: createAnimator(bundle, binder), body, hips };
 }
 
+describe('合并控制器', () => {
+  it('按原始索引独奏同名层，参数曲线按层权重合成并在释放后复位', () => {
+    const first = soloLayer('Relay', 'signal', 0.5);
+    const second = soloLayer('Relay', 'empty');
+    first.index = 2;
+    second.index = 4;
+    const signal = clip('signal', {
+      curves: [
+        {
+          path: '',
+          ch: 'param',
+          target: 'flag',
+          mode: 'linear',
+          t: [0],
+          v: [1],
+        },
+      ],
+    });
+    const bundle = makeBundle({
+      params: [{ name: 'flag', type: 'float', default: 0.2 }],
+      clips: { signal, empty: CLIPS.empty },
+      layers: [first, second],
+    });
+    bundle.version = 11;
+    const { root } = sceneWithAvatar();
+    const binder = createBinder(
+      buildNodeIndex(root),
+      createBindingTable(bundle)
+    );
+    const animator = createAnimator(bundle, binder);
+    animator.update(0.016);
+    expect(animator.params.get('flag')).toBeCloseTo(0.6);
+    expect(animator.setSolo('Relay', 'fx', 4)).toBe(true);
+    animator.update(0.016);
+    expect(animator.snapshot().layers.map((l) => l.weight)).toEqual([0, 1]);
+    expect(animator.params.get('flag')).toBeCloseTo(0.2);
+    binder.applyClipAt(signal, 0);
+    expect(root.position.toArray()).toEqual([0, 0, 0]);
+    expect(root.scale.toArray()).toEqual([1, 1, 1]);
+  });
+});
+
 function morphOf(body: THREE.Mesh) {
   return body.morphTargetInfluences![0];
 }

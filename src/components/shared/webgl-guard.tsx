@@ -16,6 +16,8 @@ interface WebGLGuardProps {
   children: ReactNode;
   /** 不支持或初始化失败时的替代内容，默认不渲染任何东西 */
   fallback?: ReactNode;
+  /** 探测结束前显示的内容，默认沿用 fallback。 */
+  pending?: ReactNode;
 }
 
 /**
@@ -27,13 +29,18 @@ interface WebGLGuardProps {
  *
  * 错误边界只能是类组件（React 限制），业务逻辑仍保持函数式。
  */
-export function WebGLGuard({ children, fallback = null }: WebGLGuardProps) {
-  const [supported, setSupported] = useState(false);
+export function WebGLGuard({
+  children,
+  fallback = null,
+  pending = fallback,
+}: WebGLGuardProps) {
+  const [supported, setSupported] = useState<boolean | null>(null);
 
   useEffect(() => {
     setSupported(supportsWebGL());
   }, []);
 
+  if (supported === null) return <>{pending}</>;
   if (!supported) {
     return <>{fallback}</>;
   }

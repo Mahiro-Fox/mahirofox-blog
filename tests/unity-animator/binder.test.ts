@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { createBinder } from '@/lib/unity-animator/binder';
+import { createBinder, emptyStats } from '@/lib/unity-animator/binder';
 import { createBindingTable } from '@/lib/unity-animator/bindings';
 import { buildNodeIndex } from '@/lib/unity-animator/bundle';
 import type { BundleClip } from '@/lib/unity-animator/types';
@@ -62,6 +62,87 @@ function binderFor(target: BundleClip, root = sceneWithAvatar().root) {
 // 所以这里不再有「镜像 / 不镜像」的分支需要钉。实测依据见 docs §6.6 的骨骼对照表。
 
 describe('绑定器', () => {
+  it('渲染器开关保留多材质网格的相机层，不影响子件和对象激活', () => {
+    const root = new THREE.Group();
+    const coat = new THREE.Group();
+    coat.name = 'Coat';
+    const a = new THREE.Mesh();
+    const b = new THREE.Mesh();
+    b.layers.set(3);
+    const pin = new THREE.Mesh();
+    pin.name = 'Pin';
+    coat.add(a, b, pin);
+    root.add(coat);
+    const toggle = clip('toggle', {
+      curves: [
+        { path: 'Coat', ch: 'active', mode: 'step', t: [0, 1], v: [0, 1] },
+        { path: 'Coat', ch: 'renderer', mode: 'step', t: [0, 2], v: [1, 0] },
+      ],
+    });
+    const table = createBindingTable(makeBundle({ clips: { toggle } }));
+    const binder = createBinder(
+      buildNodeIndex(root),
+      table,
+      undefined,
+      undefined,
+      { Coat: false, 'Coat/Pin': true }
+    );
+    const masks = () => [a.layers.mask, b.layers.mask, pin.layers.mask];
+    expect(masks()).toEqual([0, 0, 1]);
+    for (let i = 0; i < 2; i++) {
+      binder.applyClipAt(toggle, 0);
+      expect(coat.visible).toBe(false);
+      expect(masks()).toEqual([1, 8, 1]);
+      binder.applyClipAt(toggle, 1);
+      expect(coat.visible).toBe(true);
+      binder.applyClipAt(toggle, 2);
+      expect(masks()).toEqual([0, 0, 1]);
+    }
+    binder.applyClipAt(toggle, 0);
+    table.refs.forEach((_, i) => binder.resetBinding(i, emptyStats()));
+    expect(coat.visible).toBe(true);
+    expect(masks()).toEqual([0, 0, 1]);
+  });
+
+  it('按构建后的目标曲线同步身体和服装，保留独立子件的同名形状', () => {
+    const { root, body } = sceneWithAvatar();
+    const cloth = new THREE.Mesh();
+    cloth.name = 'Cloth';
+    const pin = new THREE.Mesh();
+    pin.name = 'Pin';
+    for (const mesh of [body, cloth, pin]) {
+      mesh.morphTargetDictionary = { Fit: 0 };
+      mesh.morphTargetInfluences = [0.9];
+    }
+    body.add(cloth, pin);
+    const paths = ['BodyMesh', 'BodyMesh/Cloth', 'BodyMesh/Pin'];
+    const sync = clip('sync', {
+      curves: paths.slice(0, 2).map((path) => ({
+        path,
+        ch: 'morph' as const,
+        target: 'Fit',
+        mode: 'linear' as const,
+        t: [0, 1],
+        v: [0, 1],
+      })),
+    });
+    const table = createBindingTable(makeBundle({ clips: { sync } }));
+    const binder = createBinder(
+      buildNodeIndex(root),
+      table,
+      undefined,
+      { BodyMesh: { Fit: 0 }, 'BodyMesh/Cloth': { Fit: 0.25 } },
+      Object.fromEntries(paths.map((path) => [path, true]))
+    );
+    const weights = () =>
+      [body, cloth, pin].map((mesh) => mesh.morphTargetInfluences![0]);
+    expect(weights()).toEqual([0, 0.25, 0.9]);
+    binder.applyClipAt(sync, 0.5);
+    expect(weights()).toEqual([0.5, 0.5, 0.9]);
+    table.refs.forEach((_, i) => binder.resetBinding(i, emptyStats()));
+    expect(weights()).toEqual([0, 0.25, 0.9]);
+  });
+
   it('写入 visible / morph / 骨骼 TRS', () => {
     const { root, hat, body, hips } = sceneWithAvatar();
     const binder = binderFor(testClip, root);

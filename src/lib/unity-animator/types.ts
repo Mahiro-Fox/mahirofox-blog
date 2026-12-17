@@ -12,17 +12,36 @@ export interface BundleParam {
   default: number;
 }
 
-/** 曲线通道：位置 / 四元数旋转 / 缩放 / 表情 / 显隐 / 材质属性 */
-export type CurveChannel = 'pos' | 'rot' | 'scale' | 'morph' | 'active' | 'mat';
+/** v11 的 param 写入 Animator 浮点参数，不绑定场景节点。 */
+export type CurveChannel =
+  | 'pos'
+  | 'rot'
+  | 'scale'
+  | 'morph'
+  | 'active'
+  | 'renderer'
+  | 'materialSlot'
+  | 'mat'
+  | 'param';
 
-/** step 用于 m_IsActive；cubic 带 Hermite 切线，只有 pos / scale 会用到 */
+/** 开关与材质没有加法增量，采样、写回和跨层合成必须使用同一规则。 */
+export function supportsAdditive(ch: CurveChannel): boolean {
+  return (
+    ch !== 'active' &&
+    ch !== 'renderer' &&
+    ch !== 'mat' &&
+    ch !== 'materialSlot'
+  );
+}
+
+/** step 用于对象和渲染器开关；cubic 带 Hermite 切线，只有 pos / scale 会用到 */
 export type CurveMode = 'step' | 'linear' | 'cubic';
 
 export interface BundleCurve {
   /** Unity 里相对 Animator 根节点的完整路径，逐段匹配 VRM 节点 */
   path: string;
   ch: CurveChannel;
-  /** blendShape 名或材质属性名 */
+  /** blendShape 名、材质属性名、十进制材质槽号或 Animator 参数名 */
   target?: string;
   mode: CurveMode;
   /** 关键帧时间；`v` 按通道元数展开（rot 为 4、pos/scale 为 3） */
@@ -37,6 +56,13 @@ export interface BundleClip {
   duration: number;
   loop: boolean;
   curves: BundleCurve[];
+  /** 仅供诊断，未进入运行时采样。 */
+  unsupported?: {
+    path: string;
+    component: string;
+    property: string;
+    objectReference: boolean;
+  }[];
 }
 
 export interface TreeChild {
@@ -61,6 +87,8 @@ export type BlendTreeType =
 export interface BlendTreeMotion {
   kind: 'tree';
   blendType: BlendTreeType;
+  /** v11：Direct 树可选择在当前节点内归一化，旧包保持独立权重。 */
+  normalizeBlendValues?: boolean;
   param: string;
   paramY?: string;
   children: TreeChild[];
@@ -185,6 +213,8 @@ export interface LayerMask {
 }
 
 export interface BundleLayer {
+  /** Raw 合并时同一播放层可有多个源控制器。 */
+  controller?: string;
   index: number;
   name: string;
   weight: number;
@@ -260,6 +290,8 @@ export interface BundleStats {
   transitions: number;
   clips: number;
   curves: number;
+  parameterCurves?: number;
+  directTrees?: number;
   unsupportedCurves: number;
   ignoredBehaviours: number;
   humanoidClips: number;
@@ -308,9 +340,9 @@ export interface MenuControl {
   /** 格子上显示的文字（作者写的，不翻译） */
   name: string;
   type: MenuControlType;
-  /** 按钮 / 开关写这个参数 */
+  /** 按钮、开关或子菜单与 Puppet 的临时主参数 */
   param?: string;
-  /** 开关 / 按钮写的值：开关再点一次回 0 */
+  /** 控件激活时写入的值，开关再点一次回 0 */
   value?: number;
   /** 子菜单指向的页 id */
   page?: string;
@@ -340,7 +372,20 @@ export interface BundleMenu {
   params: MenuParam[];
 }
 
+export const BUILD_METRICS = [
+  'components',
+  'layers',
+  'parameters',
+  'pages',
+  'controls',
+  'expressions',
+] as const;
+export type BuildCounts = Record<(typeof BUILD_METRICS)[number], number>;
+
 export interface AvatarBundle {
+  /** v13：数组下标是材质资源 ID，-1 表示 Unity 空引用。 */
+  materials?: string[];
+  build?: { mode: 'Raw' | 'NDMF'; before: BuildCounts; after: BuildCounts };
   version: number;
   avatar: {
     name: string;
@@ -351,19 +396,28 @@ export interface AvatarBundle {
   };
   params: BundleParam[];
   playables: BundlePlayable[];
-  defaults: { active: Record<string, boolean> };
+  defaults: {
+    active: Record<string, boolean>;
+    /** v12 网格渲染器路径及其独立的 enabled 值，包含未挂动画的渲染器。 */
+    renderer?: Record<string, boolean>;
+    materialSlots?: Record<string, number[]>;
+    /** 渲染器路径 → BlendShape 名 → 权重，Unity 的 100 对应 1。 */
+    morph?: Record<string, Record<string, number>>;
+  };
   /** v7：VRChat 约束（动画写完之后求值） */
   constraints?: BundleConstraint[];
   /** v8：口型同步配置（Viseme 参数 → blendshape） */
   lipsync?: BundleLipSync;
   /** v9：功能轮盘；`null` = 这个模型没配菜单 */
   menu?: BundleMenu | null;
+  /** 没有轮盘资产时，单独保留最终 Expression Parameters。 */
+  expressionParams?: MenuParam[];
   clips: Record<string, BundleClip>;
   stats: BundleStats;
 }
 
 /** 当前支持的契约版本；导出器与运行时版本不一致时直接报错，不做静默兼容 */
-export const BUNDLE_VERSION = 10;
+export const BUNDLE_VERSION = 13;
 
 /** 能接受的最老版本（v6 起曲线坐标系与 VRM 对齐）；更老的语义没对齐，直接拒绝 */
 export const MIN_BUNDLE_VERSION = 6;

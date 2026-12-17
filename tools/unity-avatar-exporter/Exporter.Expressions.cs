@@ -37,22 +37,52 @@ namespace AvatarAnimatorExporter
         /// 任何额外能力。菜单资产的字段名按 VRChat SDK3 公开字段反射读取，零编译期依赖；
         /// 图标按用户要求不导出（页面用文字 + emoji）。
         /// </summary>
-        static void WriteMenu(JsonWriter w, MonoBehaviour descriptor)
+        static string WriteMenu(JsonWriter w, MonoBehaviour descriptor)
         {
             w.Key("menu");
             var type = descriptor.GetType();
             var menu = ReadField(type, descriptor, "expressionsMenu");
+            var expressionParams = ReadField(type, descriptor, "expressionParameters");
             if (menu == null)
             {
-                // 没配菜单（`customExpressions` 关着）：网页端退回参数分组面板
                 w.Null();
-                return;
+                // 无轮盘也可能有 MA 生成的表达式参数，保留默认值和保存策略。
+                return expressionParams == null ? "无表达式菜单和参数" :
+                    "无轮盘，" + WriteExpressionParams(w, "expressionParams", expressionParams);
             }
 
-            // 先按 BFS 给页面编号：父页要引用子页的 id，必须整张图先落地
-            var order = new List<object>();
-            var names = new List<string>();
-            var idOf = new Dictionary<int, int>();
+            IndexMenu(menu, out var order, out var names, out var idOf);
+            w.BeginObject()
+                .Key("root").Value("m0")
+                .Key("pages").BeginArray();
+
+            for (var i = 0; i < order.Count; i++)
+            {
+                w.BeginObject()
+                    .Key("id").Value("m" + i)
+                    .Key("name").Value(names[i])
+                    .Key("controls").BeginArray();
+
+                foreach (var control in ControlsOf(order[i]))
+                    WriteMenuControl(w, control, idOf);
+
+                w.EndArray().EndObject();
+            }
+
+            w.EndArray();
+
+            var parameterSummary = WriteExpressionParams(w, "params", expressionParams);
+            w.EndObject();
+            return $"轮盘 {order.Count} 页，{parameterSummary}";
+        }
+
+        // 构建统计和导出共用同一套 BFS，共享子页和循环引用只算一次。
+        static void IndexMenu(object menu, out List<object> order, out List<string> names,
+            out Dictionary<int, int> idOf)
+        {
+            order = new List<object>();
+            names = new List<string>();
+            idOf = new Dictionary<int, int>();
             var pending = new Queue<KeyValuePair<object, string>>();
             pending.Enqueue(new KeyValuePair<object, string>(menu, UnityName(menu)));
 
@@ -75,30 +105,14 @@ namespace AvatarAnimatorExporter
                     pending.Enqueue(new KeyValuePair<object, string>(sub, ControlName(control)));
                 }
             }
+        }
 
-            w.BeginObject()
-                .Key("root").Value("m0")
-                .Key("pages").BeginArray();
-
-            for (var i = 0; i < order.Count; i++)
-            {
-                w.BeginObject()
-                    .Key("id").Value("m" + i)
-                    .Key("name").Value(names[i])
-                    .Key("controls").BeginArray();
-
-                foreach (var control in ControlsOf(order[i]))
-                    WriteMenuControl(w, control, idOf);
-
-                w.EndArray().EndObject();
-            }
-
-            w.EndArray();
-
-            // 菜单自己声明的参数表：类型 / 默认值。控件写的就是这些参数，
-            // 而它们不一定出现在动画控制器里（`FC` 之外的 `Skill`、`Takt` 之类）。
-            w.Key("params").BeginArray();
-            var expressionParams = ReadField(type, descriptor, "expressionParameters");
+        static string WriteExpressionParams(JsonWriter w, string key, object expressionParams)
+        {
+            var count = 0;
+            var saved = 0;
+            var synced = 0;
+            w.Key(key).BeginArray();
             var list = expressionParams == null
                 ? null
                 : ReadField(expressionParams.GetType(), expressionParams, "parameters") as Array;
@@ -106,17 +120,26 @@ namespace AvatarAnimatorExporter
             {
                 foreach (var param in list)
                 {
+                    if (param == null) continue;
                     var paramType = param.GetType();
+                    var name = StringField(paramType, param, "name");
+                    if (string.IsNullOrEmpty(name)) continue;
+                    var save = BoolField(paramType, param, "saved");
+                    var sync = BoolField(paramType, param, "networkSynced");
+                    count++;
+                    if (save) saved++;
+                    if (sync) synced++;
                     w.BeginObject()
-                        .Key("name").Value(StringField(paramType, param, "name"))
+                        .Key("name").Value(name)
                         .Key("type").Value(ParamTypeName(ReadField(paramType, param, "valueType")))
                         .Key("default").Value(NumberField(paramType, param, "defaultValue"))
-                        .Key("saved").Value(BoolField(paramType, param, "saved"))
-                        .Key("synced").Value(BoolField(paramType, param, "networkSynced"))
+                        .Key("saved").Value(save)
+                        .Key("synced").Value(sync)
                         .EndObject();
                 }
             }
-            w.EndArray().EndObject();
+            w.EndArray();
+            return $"表达式参数 {count} 个（保存 {saved}，同步 {synced}）";
         }
 
         static void WriteMenuControl(JsonWriter w, object control, Dictionary<int, int> idOf)
@@ -130,10 +153,9 @@ namespace AvatarAnimatorExporter
                 .Key("name").Value(ControlName(control))
                 .Key("type").Value(kind);
 
-            // 按钮 / 开关 / 摇杆写 `param`；径向滑杆与摇杆真正写的是 `subParameters`
+            // 子菜单与 Puppet 的主参数只在打开期间生效，轴值另写 subParameters。
             if (!string.IsNullOrEmpty(param)) w.Key("param").Value(param);
-            // 按钮 / 开关写 `value`；子菜单与三种滑杆/摇杆不用这个字段（SDK 里就是占位）
-            if (kind != "SubMenu" && kind != "RadialPuppet" && !kind.EndsWith("Puppet"))
+            if (!string.IsNullOrEmpty(param) || kind == "Button" || kind == "Toggle")
                 w.Key("value").Value(NumberField(type, control, "value"));
 
             if (kind == "SubMenu")
@@ -144,21 +166,12 @@ namespace AvatarAnimatorExporter
                     w.Key("page").Value("m" + id);
             }
 
-            if (subParams != null && subParams.Length > 0)
+            if (kind.EndsWith("Puppet") && subParams != null && subParams.Length > 0)
             {
-                // SDK 的 `subParameters` 数组长度固定为 1/2/4，没用到的那几格是空名字
-                var names = new List<string>();
-                foreach (var item in subParams)
-                {
-                    var sub = ParameterName(item);
-                    if (!string.IsNullOrEmpty(sub)) names.Add(sub);
-                }
-                if (names.Count > 0)
-                {
-                    w.Key("subParams").BeginArray();
-                    foreach (var sub in names) w.Value(sub);
-                    w.EndArray();
-                }
+                // 保留空轴的位置，避免未绑定 X 时将 Y 错配给 X。
+                w.Key("subParams").BeginArray();
+                foreach (var item in subParams) w.Value(ParameterName(item));
+                w.EndArray();
             }
 
             w.EndObject();

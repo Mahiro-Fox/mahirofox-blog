@@ -34,6 +34,24 @@ describe('curve 采样', () => {
     expect(sampleScalar(scalar({}), 0.5)).toBeCloseTo(0.5, 6);
   });
 
+  it('延迟开始的眨眼曲线在首帧之前保持首值，之后正常插值', () => {
+    const blink = scalar({ t: [1.5, 1.666667], v: [0, 1] });
+    expect(sampleScalar(blink, 0)).toBe(0);
+    expect(sampleScalar(blink, 1.5)).toBe(0);
+    expect(sampleScalar(blink, 1.5833335)).toBeCloseTo(0.5, 6);
+  });
+
+  it('延迟开始的三次曲线保留非零首值', () => {
+    const curve = scalar({
+      mode: 'cubic',
+      t: [1, 2],
+      v: [0.4, 1],
+      i: [0, 0],
+      o: [0, 0],
+    });
+    expect(sampleScalar(curve, 0)).toBe(0.4);
+  });
+
   it('超出末帧保持末值', () => {
     expect(sampleScalar(scalar({}), 10)).toBe(1);
   });

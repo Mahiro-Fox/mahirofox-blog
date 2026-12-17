@@ -5,11 +5,13 @@
 
 import type * as THREE from 'three';
 import {
+  BUILD_METRICS,
   BUNDLE_VERSION,
   INTERRUPTION_SOURCES,
   MIN_BUNDLE_VERSION,
   type AvatarBundle,
   type BundleCurve,
+  type Motion,
 } from './types';
 
 export class BundleError extends Error {
@@ -83,6 +85,11 @@ function readMotionSettings(playables: unknown[], legacy: boolean) {
     const m = assertRecord(value, path);
     if (m.kind === 'clip' && typeof m.clip === 'string') return;
     if (m.kind !== 'tree') throw new BundleError(path + ' 的动作类型无效');
+    if (
+      m.normalizeBlendValues !== undefined &&
+      typeof m.normalizeBlendValues !== 'boolean'
+    )
+      throw new BundleError(path + '.normalizeBlendValues 无效');
     for (const [i, raw] of array(m.children, path + '.children').entries()) {
       const at = path + '.children[' + i + ']';
       const child = settings(raw, at, { cycleOffset: 0, mirror: false });
@@ -151,6 +158,69 @@ export function parseBundle(raw: unknown): AvatarBundle {
   }
 
   const clips = assertRecord(root.clips, 'bundle.clips');
+  if (root.build !== undefined) {
+    const build = assertRecord(root.build, 'bundle.build');
+    if (build.mode !== 'Raw' && build.mode !== 'NDMF')
+      throw new BundleError('bundle.build.mode 无效');
+    for (const phase of ['before', 'after']) {
+      const counts = assertRecord(build[phase], 'bundle.build.' + phase);
+      for (const key of BUILD_METRICS) {
+        const count = counts[key];
+        if (
+          typeof count !== 'number' ||
+          !Number.isSafeInteger(count) ||
+          count < 0
+        )
+          throw new BundleError(`bundle.build.${phase}.${key} 无效`);
+      }
+    }
+  }
+  const defaults = assertRecord(root.defaults, 'bundle.defaults');
+  const resources = root.materials;
+  function validMaterial(id: unknown) {
+    return (
+      Array.isArray(resources) &&
+      typeof id === 'number' &&
+      Number.isInteger(id) &&
+      id >= -1 &&
+      id < resources.length
+    );
+  }
+  if (version >= 13) {
+    if (
+      !Array.isArray(resources) ||
+      resources.some((name) => typeof name !== 'string')
+    )
+      throw new BundleError('bundle.materials 无效');
+    const slots = assertRecord(
+      defaults.materialSlots,
+      'bundle.defaults.materialSlots'
+    );
+    for (const [path, ids] of Object.entries(slots))
+      if (!Array.isArray(ids) || !ids.every(validMaterial))
+        throw new BundleError(`默认材质槽无效：${path}`);
+  } else if (resources !== undefined || defaults.materialSlots !== undefined) {
+    throw new BundleError('材质引用需要 v13');
+  }
+  for (const key of ['active', 'renderer']) {
+    if (key === 'renderer' && version < 12 && defaults[key] === undefined)
+      continue;
+    const flags = assertRecord(defaults[key], 'bundle.defaults.' + key);
+    for (const [path, value] of Object.entries(flags)) {
+      if (typeof value !== 'boolean')
+        throw new BundleError(`默认开关无效：${key}/${path}`);
+    }
+  }
+  if (defaults.morph !== undefined) {
+    const morph = assertRecord(defaults.morph, 'bundle.defaults.morph');
+    for (const [path, rawWeights] of Object.entries(morph)) {
+      const weights = assertRecord(rawWeights, `bundle.defaults.morph.${path}`);
+      for (const [name, weight] of Object.entries(weights)) {
+        if (!Number.isFinite(weight))
+          throw new BundleError(`默认形状权重无效：${path}/${name}`);
+      }
+    }
+  }
   const playables = root.playables;
   if (!Array.isArray(playables) || playables.length === 0) {
     throw new BundleError('bundle.playables 为空');
@@ -173,14 +243,85 @@ export function parseBundle(raw: unknown): AvatarBundle {
     }
   }
 
+  const floatParams = new Set(
+    Array.isArray(root.params)
+      ? root.params.filter((p) => p?.type === 'float').map((p) => p.name)
+      : []
+  );
   for (const [key, clip] of Object.entries(clips)) {
     const c = assertRecord(clip, `clips.${key}`);
+    if (
+      c.unsupported !== undefined &&
+      (!Array.isArray(c.unsupported) ||
+        c.unsupported.some(
+          (item) =>
+            typeof item?.path !== 'string' ||
+            typeof item.component !== 'string' ||
+            typeof item.property !== 'string' ||
+            typeof item.objectReference !== 'boolean'
+        ))
+    )
+      throw new BundleError(`clips.${key}.unsupported 无效`);
     if (!Array.isArray(c.curves))
       throw new BundleError(`clips.${key}.curves 不是数组`);
+    for (const curve of c.curves) {
+      if (
+        curve?.ch === 'materialSlot' &&
+        (version < 13 ||
+          typeof curve.path !== 'string' ||
+          typeof curve.target !== 'string' ||
+          !/^(0|[1-9]\d*)$/.test(curve.target) ||
+          !Number.isSafeInteger(Number(curve.target)) ||
+          curve.mode !== 'step' ||
+          !Array.isArray(curve.t) ||
+          !curve.t.length ||
+          !curve.t.every(Number.isFinite) ||
+          !Array.isArray(curve.v) ||
+          curve.v.length !== curve.t.length ||
+          !curve.v.every(validMaterial))
+      )
+        throw new BundleError(`clips.${key} 的材质引用无效`);
+      if (
+        curve?.ch === 'renderer' &&
+        (version < 12 ||
+          typeof curve.path !== 'string' ||
+          curve.mode !== 'step')
+      ) {
+        throw new BundleError(`clips.${key} 的渲染器开关无效`);
+      }
+      if (curve?.ch !== 'param') continue;
+      if (
+        version < 11 ||
+        curve.path !== '' ||
+        typeof curve.target !== 'string' ||
+        !floatParams.has(curve.target)
+      )
+        throw new BundleError(
+          `clips.${key} 的 Animator 参数绑定无效：${curve.target}`
+        );
+    }
   }
 
+  function checkExpressionParams(raw: unknown, path: string) {
+    if (raw === undefined) return;
+    if (!Array.isArray(raw)) throw new BundleError(path + ' 必须是数组');
+    for (const [i, item] of raw.entries()) {
+      const key = `${path}[${i}]`;
+      const p = assertRecord(item, key);
+      if (
+        typeof p.name !== 'string' ||
+        (p.type !== 'bool' && p.type !== 'int' && p.type !== 'float') ||
+        !Number.isFinite(p.default) ||
+        (p.saved !== undefined && typeof p.saved !== 'boolean') ||
+        (p.synced !== undefined && typeof p.synced !== 'boolean')
+      )
+        throw new BundleError(key + ' 的表达式参数无效');
+    }
+  }
+  checkExpressionParams(root.expressionParams, 'bundle.expressionParams');
   if (root.menu !== undefined && root.menu !== null) {
     const menu = assertRecord(root.menu, 'bundle.menu');
+    checkExpressionParams(menu.params, 'bundle.menu.params');
     if (typeof menu.root !== 'string')
       throw new BundleError('bundle.menu.root 缺失');
     if (!Array.isArray(menu.pages) || menu.pages.length === 0)
@@ -193,6 +334,15 @@ export function parseBundle(raw: unknown): AvatarBundle {
         const c = assertRecord(control, `bundle.menu.${String(p.id)}`);
         if (typeof c.name !== 'string' || typeof c.type !== 'string')
           throw new BundleError('bundle.menu 控件缺少 name / type');
+        if (
+          (c.param !== undefined && typeof c.param !== 'string') ||
+          (c.page !== undefined && typeof c.page !== 'string') ||
+          (c.value !== undefined && !Number.isFinite(c.value)) ||
+          (c.subParams !== undefined &&
+            (!Array.isArray(c.subParams) ||
+              c.subParams.some((n) => typeof n !== 'string')))
+        )
+          throw new BundleError(`bundle.menu.${p.id} 控件 ${c.name} 参数无效`);
       }
     }
   }
@@ -300,6 +450,17 @@ export function findDanglingRefs(bundle: AvatarBundle): string[] {
   const issues: string[] = [];
   const clipKeys = new Set(Object.keys(bundle.clips));
 
+  function checkMotion(motion: Motion | null, path: string) {
+    if (!motion) return;
+    if (motion.kind === 'clip') {
+      if (!clipKeys.has(motion.clip))
+        issues.push(`${path}: clip ${motion.clip} 不存在`);
+      return;
+    }
+    for (const [i, child] of motion.children.entries())
+      checkMotion(child.motion, `${path}/children[${i}]`);
+  }
+
   for (const playable of bundle.playables) {
     for (const layer of playable.layers) {
       const stateIds = new Set(Object.keys(layer.states));
@@ -327,12 +488,7 @@ export function findDanglingRefs(bundle: AvatarBundle): string[] {
 
       for (const [id, state] of Object.entries(layer.states)) {
         for (const t of state.transitions) checkTransition(t, id);
-        const motion = state.motion;
-        if (motion?.kind === 'clip' && !clipKeys.has(motion.clip)) {
-          issues.push(
-            `${playable.id}/${layer.name}/${id}: clip ${motion.clip} 不存在`
-          );
-        }
+        checkMotion(state.motion, `${playable.id}/${layer.name}/${id}`);
       }
 
       for (const [id, machine] of Object.entries(layer.machines ?? {})) {

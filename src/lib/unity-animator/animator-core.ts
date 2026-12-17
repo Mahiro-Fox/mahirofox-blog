@@ -67,7 +67,7 @@ export interface Animator {
   /** 未实现的行为 / 曲线计数，调试面板用 */
   ignored(): Record<string, number>;
   /** 只看某一层（其余层权重按 0 处理但仍 tick）；`playable` 用于消歧同名层（两个 Idle） */
-  setSolo(layerName: string | null, playable?: string): boolean;
+  setSolo(layerName: string | null, playable?: string, index?: number): boolean;
   solo(): string | null;
   playable(): BundlePlayable | null;
   /** 设置播放层权重，duration 以秒计 */
@@ -157,7 +157,7 @@ export function createAnimatorCore(
 ): Animator {
   const normalizeId = options.normalizeId ?? ((id: string) => id);
   const params = createParams(bundle);
-  const compositor = createCompositor(binder);
+  const compositor = createCompositor(binder, params);
   const sampler = createLayerSampler(binder.table, compositor.base);
 
   const table = binder.table;
@@ -191,6 +191,7 @@ export function createAnimatorCore(
 
   let soloName: string | null = null;
   let soloPlayable: string | null = null;
+  let soloIndex: number | undefined;
   const layerBuffer = createLayerBuffer();
   let composited = 0;
 
@@ -363,6 +364,7 @@ export function createAnimatorCore(
     if (soloName) {
       if (entry.layer.name !== soloName) return 0;
       if (soloPlayable && entry.playable.id !== soloPlayable) return 0;
+      if (soloIndex !== undefined && entry.layer.index !== soloIndex) return 0;
     }
     return entry.weight * entry.playable.weight;
   }
@@ -460,20 +462,23 @@ export function createAnimatorCore(
     ignored() {
       return { ...ignoredCounts };
     },
-    setSolo(layerName, playable) {
+    setSolo(layerName, playable, index) {
       if (layerName === null) {
         soloName = null;
         soloPlayable = null;
+        soloIndex = undefined;
         return true;
       }
       const found = entries.some(
         (entry) =>
           entry.layer.name === layerName &&
-          (!playable || entry.playable.id === playable)
+          (!playable || entry.playable.id === playable) &&
+          (index === undefined || entry.layer.index === index)
       );
       if (found) {
         soloName = layerName;
         soloPlayable = playable ?? null;
+        soloIndex = index;
       }
       return found;
     },

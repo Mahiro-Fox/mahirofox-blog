@@ -12,7 +12,7 @@ namespace AvatarAnimatorExporter
         {
             w.BeginObject()
                 .Key("id").Value(layer.id)
-                .Key("name").Value(layer.controller.name)
+                .Key("name").Value(layer.runtimeController.name)
                 .Key("weight").Value(1f)
                 .Key("blend").Value(IsAdditive(layer.typeCode) ? "additive" : "override")
                 .Key("layers").BeginArray();
@@ -31,6 +31,7 @@ namespace AvatarAnimatorExporter
 
             w.BeginObject()
                 .Key("index").Value(layer.index)
+                .Key("controller").Value(layer.controllerName)
                 .Key("name").Value(layer.name)
                 // 索引 0 是 Unity 的基础层：Inspector 里权重不可编辑、运行时恒为 1，
                 // 控制器资产里保存的 defaultWeight=0 只是这个不可编辑字段的占位值。
@@ -214,6 +215,8 @@ namespace AvatarAnimatorExporter
                 .Key("param").Value(tree.param ?? string.Empty);
 
             if (tree.paramY != null) w.Key("paramY").Value(tree.paramY);
+            if (tree.blendType == "Direct")
+                w.Key("normalizeBlendValues").Value(tree.normalizeBlendValues);
 
             w.Key("children").BeginArray();
             foreach (var child in tree.children)
@@ -252,7 +255,18 @@ namespace AvatarAnimatorExporter
                 foreach (var curve in curves)
                     curve.Write(w);
 
-            w.EndArray().EndObject();
+            w.EndArray();
+            if (ctx.skipped.TryGetValue(key, out var skipped))
+            {
+                w.Key("unsupported").BeginArray();
+                foreach (var binding in skipped)
+                    w.BeginObject().Key("path").Value(binding.path)
+                        .Key("component").Value(binding.type?.Name ?? "")
+                        .Key("property").Value(binding.propertyName)
+                        .Key("objectReference").Value(binding.isPPtrCurve).EndObject();
+                w.EndArray();
+            }
+            w.EndObject();
         }
     }
 }

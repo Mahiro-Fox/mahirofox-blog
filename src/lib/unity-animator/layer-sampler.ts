@@ -4,7 +4,7 @@ import { createAccumulator } from './accumulator';
 import type { BindingTable } from './bindings';
 import { sampleCurve } from './curve';
 import type { Contribution, FrozenPose, ResetRequest } from './state-machine';
-import type { BundleCurve } from './types';
+import { supportsAdditive, type BundleCurve } from './types';
 
 export function createLayerSampler(
   table: BindingTable,
@@ -57,8 +57,7 @@ export function createLayerSampler(
         const curve = item.clip.curves[i];
         const arity = arities[i];
         sampleCurve(curve, item.time, sample, arity);
-        if (additive && curve.ch !== 'active' && curve.ch !== 'mat')
-          delta(curve, arity);
+        if (additive && supportsAdditive(curve.ch)) delta(curve, arity);
         acc.add(index, sample, arity, item.weight);
       }
     }
@@ -67,7 +66,7 @@ export function createLayerSampler(
         for (const index of request.slots) {
           if (filter && !filter[index]) continue;
           const { ch, arity } = table.refs[index];
-          if (additive && ch !== 'active' && ch !== 'mat') {
+          if (additive && supportsAdditive(ch)) {
             // 加法层回到零增量，旋转的零增量是单位四元数。
             sample.fill(0);
             if (ch === 'rot') sample[3] = 1;

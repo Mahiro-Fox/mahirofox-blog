@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  avatarValues,
   axisWrites,
   controlWrites,
   HEIGHT_MAX,
@@ -9,11 +10,11 @@ import {
   heightToUnit,
   indexMenu,
   isControlOn,
-  menuDefaults,
   menuGlyph,
   menuParamType,
   radialFill,
   radialWrites,
+  savedParamValues,
   toggleTarget,
   unitToHeight,
   wheelLayout,
@@ -66,11 +67,12 @@ describe('功能轮盘：eku 的真实菜单', () => {
     ).toEqual(['BreastSize', 'Thigh']);
   });
 
-  it('菜单参数表带类型；eku 的菜单参数控制器里都有，默认值不重复写', () => {
+  it('同名表达式参数采用作者设置的初值，重置时不读快照', () => {
     const index = indexMenu(eku);
     expect(index?.params.get('Skill')?.type).toBe('int');
     expect(index?.params.get('Takt')?.type).toBe('bool');
-    expect(menuDefaults(index, eku)).toEqual({});
+    expect(avatarValues(eku)).toMatchObject({ ContactType: 1, Thigh: 0.5 });
+    expect(avatarValues(eku, { ContactType: 2 }).ContactType).toBe(2);
   });
 
   it('只在菜单里声明的参数也会补默认值（整数取整）', () => {
@@ -84,15 +86,48 @@ describe('功能轮盘：eku 的真实菜单', () => {
         ],
       },
     };
-    expect(menuDefaults(indexMenu(only), only)).toEqual({ MenuOnly: 3 });
+    expect(avatarValues(only).MenuOnly).toBe(3);
   });
 
-  it('参数类型以控制器声明为准，回落到菜单声明', () => {
+  it('最终表达式类型用于轮盘，未声明时回落到控制器', () => {
     const index = indexMenu(eku);
     expect(menuParamType(index, eku, 'FC')).toBe('int');
     expect(menuParamType(index, eku, 'Ear')).toBe('bool');
     expect(menuParamType(index, eku, 'Skill')).toBe('int');
     expect(menuParamType(index, eku, '不存在')).toBe('float');
+  });
+
+  it('只保存 saved 参数，同步标记独立，旧快照不恢复内部参数和手势', () => {
+    const bundle: AvatarBundle = {
+      ...eku,
+      menu: null,
+      expressionParams: [
+        {
+          name: 'Generated/Choice',
+          type: 'int',
+          default: 1,
+          saved: true,
+          synced: false,
+        },
+        { name: 'Ear', type: 'bool', default: 0, saved: false, synced: true },
+      ],
+    };
+    const old = {
+      'Generated/Choice': 2.7,
+      Ear: 1,
+      GestureLeft: 7,
+      GestureLeftWeight: 0,
+      FC: 3,
+    };
+    expect(savedParamValues(bundle, old)).toEqual({ 'Generated/Choice': 3 });
+    expect(avatarValues(bundle, old)).toMatchObject({
+      'Generated/Choice': 3,
+      Ear: 0,
+      GestureLeft: 0,
+      GestureLeftWeight: 1,
+      FC: 0,
+    });
+    expect(avatarValues(bundle)['Generated/Choice']).toBe(1);
   });
 });
 
@@ -130,7 +165,7 @@ describe('功能轮盘：控件语义', () => {
     ).toEqual([{ name: 'Poke', value: 1 }]);
   });
 
-  it('子菜单不写参数', () => {
+  it('子菜单不产生持久写入', () => {
     expect(
       controlWrites({ name: 'Body', type: 'SubMenu', page: 'm1' }, 0, 'float')
     ).toEqual([]);
@@ -164,6 +199,17 @@ describe('功能轮盘：控件语义', () => {
     expect(
       axisWrites(move, 0.6, 0, () => 'int').map((write) => write.value)
     ).toEqual([1, 0]);
+  });
+
+  it('未绑定的轴占位保留，Y 不会被 X 覆盖', () => {
+    expect(
+      axisWrites(
+        { name: 'Move', type: 'TwoAxisPuppet', subParams: ['', 'Y'] },
+        0.9,
+        -0.2,
+        () => 'float'
+      )
+    ).toEqual([{ name: 'Y', value: -0.2 }]);
   });
 
   it('四轴摇杆只点亮指向的那一个方向（上 / 右 / 下 / 左）', () => {

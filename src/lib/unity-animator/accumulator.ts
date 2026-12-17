@@ -23,6 +23,7 @@ export function createAccumulator(table: BindingTable): Accumulator {
   const count = table.refs.length;
   const sum = new Float32Array(count * MAX_ARITY);
   const weights = new Float32Array(count);
+  const strongest = new Float64Array(count);
   const touched = new Int32Array(count);
   const touchedAt = new Uint8Array(count);
   const out = [0, 0, 0, 0];
@@ -39,6 +40,7 @@ export function createAccumulator(table: BindingTable): Accumulator {
       sum[base + 2] = 0;
       sum[base + 3] = 0;
       weights[index] = 0;
+      strongest[index] = 0;
       touchedAt[index] = 0;
     }
     size = 0;
@@ -53,6 +55,15 @@ export function createAccumulator(table: BindingTable): Accumulator {
     }
 
     const base = index * MAX_ARITY;
+    // 引用没有中间值。相同权重时采用后加入的目标片段。
+    if (table.refs[index].ch === 'materialSlot') {
+      if (weight >= strongest[index]) {
+        strongest[index] = weight;
+        sum[base] = values[0];
+      }
+      weights[index] += weight;
+      return;
+    }
     const slotArity = Math.min(MAX_ARITY, Math.max(arity, 1));
 
     // 四元数按半球对齐，避免 0.5/0.5 的两段跨长弧相加后归零
@@ -80,7 +91,7 @@ export function createAccumulator(table: BindingTable): Accumulator {
 
       const base = index * MAX_ARITY;
       const arity = Math.max(1, table.refs[index].arity);
-      const scale = 1 / total;
+      const scale = table.refs[index].ch === 'materialSlot' ? 1 : 1 / total;
       for (let k = 0; k < arity; k++) out[k] = sum[base + k] * scale;
 
       write(index, out, Math.min(1, total));

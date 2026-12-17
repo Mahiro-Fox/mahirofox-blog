@@ -79,6 +79,35 @@ describe('约束依赖图', () => {
     };
   }
 
+  it('非均匀缩放下挂件跟随真实骨骼朝向，零缩放隐藏再恢复不污染位置', () => {
+    const root = node('root');
+    const arm = node('arm', root);
+    arm.scale.set(2, 0.5, 1);
+    arm.rotation.y = 0.4;
+    const hand = node('hand', arm);
+    hand.rotation.z = 0.7;
+    hand.position.set(1, 2, 0);
+    const holder = node('holder', root);
+    holder.rotation.x = -0.3;
+    const prop = node('prop', holder);
+    prop.position.set(0, 1, 0);
+    const runtime = createConstraints(resolveFrom({ prop, hand }), [
+      follow('prop', 'hand', 'parent'),
+    ]);
+    holder.scale.setScalar(0);
+    runtime.apply();
+    expect(prop.position.toArray()).toEqual([0, 1, 0]);
+    holder.scale.set(1, 2, 3);
+    runtime.apply();
+    const rotation = holder.quaternion.clone().multiply(prop.quaternion);
+    const expected = arm.quaternion.clone().multiply(hand.quaternion);
+    expect(rotation.angleTo(expected)).toBeLessThan(1e-6);
+    const position = prop.getWorldPosition(new THREE.Vector3());
+    expect(
+      position.distanceTo(hand.getWorldPosition(new THREE.Vector3()))
+    ).toBeLessThan(1e-6);
+  });
+
   it('逆序长链通过中间子骨传递本帧位置，无环只算一轮', () => {
     const root = node('root');
     const source = node('source', root);

@@ -52,7 +52,7 @@ const siteInfo: SiteInfo = {
       name: '互动体验',
       route: '/experience',
       summary:
-        '基于 Three.js 的沉浸式页面集合，包含照片长廊、Sonic 播放器与极光三个子页面。',
+        '基于 Three.js 的互动体验，包含照片长廊、Sonic 播放器、极光和 VRChat 头像预览。',
     },
     {
       name: '照片长廊',
@@ -69,6 +69,12 @@ const siteInfo: SiteInfo = {
       route: '/experience/sonic',
       summary:
         '3D 音频可视化音乐播放器，支持网易云与 QQ 云音乐搜索、播放与歌单。',
+    },
+    {
+      name: 'VRChat 头像在线预览',
+      route: '/experience/model',
+      summary:
+        '在电脑浏览器里预览 3D 头像，用功能轮盘试穿服装、切换配件。可用手势盘观察表情和动作联动，具体选项因模型而异。按 Alt+D 打开 Unity Animator 调试面板，也可拖入配套的 bundle.json 和 .vrm 文件。',
     },
     { name: '留言墙', route: '/guestbook', summary: '访客留言与互动。' },
     {

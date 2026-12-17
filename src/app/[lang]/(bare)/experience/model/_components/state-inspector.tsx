@@ -21,8 +21,8 @@ export function StateInspector({
 }: {
   playables: LabPlayableStat[];
   layers: LabLayerStat[];
-  solo: { name: string; playable: string } | null;
-  onSolo: (name: string, playable: string) => void;
+  solo: { name: string; playable: string; index: number } | null;
+  onSolo: (name: string, playable: string, index: number) => void;
   onWeight: (id: string, weight: number) => void;
   debug: boolean;
   ignored?: Record<string, number>;
@@ -108,12 +108,12 @@ export function StateInspector({
       {solo && (
         <div className="flex items-center gap-1 text-[10px]">
           <span className="text-amber-600">
-            {t('model.debug.solo')}: {solo.playable}/{solo.name}
+            {t('model.debug.solo')}: {solo.playable}/{solo.index} {solo.name}
           </span>
           <button
             type="button"
             className="underline"
-            onClick={() => onSolo(solo.name, solo.playable)}
+            onClick={() => onSolo(solo.name, solo.playable, solo.index)}
           >
             {t('model.layers.solo_clear')}
           </button>
@@ -132,12 +132,15 @@ export function StateInspector({
               </div>
               {rows.map((layer) => {
                 const isSolo =
-                  solo?.name === layer.name && solo.playable === layer.playable;
+                  solo?.index === layer.index &&
+                  solo.playable === layer.playable;
                 return (
                   <button
                     key={`${layer.playable}/${layer.index}/${layer.name}`}
                     type="button"
-                    onClick={() => onSolo(layer.name, layer.playable)}
+                    onClick={() =>
+                      onSolo(layer.name, layer.playable, layer.index)
+                    }
                     title={`${layer.playable}/${layer.index} ${layer.name}`}
                     className={`flex w-full items-center gap-1 rounded px-1 py-0.5 text-left font-mono text-[10px] ${
                       isSolo

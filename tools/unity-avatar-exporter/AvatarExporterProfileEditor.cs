@@ -15,6 +15,9 @@ namespace AvatarAnimatorExporter
 
         AvatarExporterProfile profile;
         SerializedProperty prefabProp;
+        SerializedProperty modeProp;
+        string validation;
+        bool validationFailed;
         GUIStyle titleStyle;
         GUIStyle subStyle;
 
@@ -22,24 +25,45 @@ namespace AvatarAnimatorExporter
         {
             profile = (AvatarExporterProfile)target;
             prefabProp = serializedObject.FindProperty("prefab");
+            modeProp = serializedObject.FindProperty("mode");
         }
 
         public override void OnInspectorGUI()
         {
             serializedObject.Update();
 
+            EditorGUI.BeginChangeCheck();
             DrawDropZone();
             EditorGUILayout.Space(8);
             EditorGUILayout.PropertyField(prefabProp, new GUIContent("头像 prefab"));
+            EditorGUILayout.PropertyField(modeProp, new GUIContent("导出模式", modeProp.tooltip));
+            if (EditorGUI.EndChangeCheck()) validation = null;
             serializedObject.ApplyModifiedProperties();
 
             var problem = Validate();
             if (problem != null) EditorGUILayout.HelpBox(problem, MessageType.Warning);
 
             EditorGUILayout.Space(6);
-            using (new EditorGUI.DisabledScope(problem != null))
+            using (new EditorGUI.DisabledScope(problem != null || EditorApplication.isPlayingOrWillChangePlaymode))
             {
-                if (GUILayout.Button("导出 bundle", GUILayout.Height(30))) RunExport();
+                if (GUILayout.Button("验证构建（不写 Bundle）"))
+                {
+                    try
+                    {
+                        validation = Exporter.ValidateBuild(profile.ToRequest());
+                        validationFailed = false;
+                    }
+                    catch (Exception e)
+                    {
+                        Debug.LogException(e);
+                        validation = "验证失败：" + e.Message;
+                        validationFailed = true;
+                    }
+                }
+                if (!string.IsNullOrEmpty(validation))
+                    EditorGUILayout.HelpBox(validation, validationFailed ? MessageType.Error : MessageType.Info);
+                if (GUILayout.Button("统一导出 Bundle + VRM + 诊断报告", GUILayout.Height(32))) RunExport(true);
+                if (GUILayout.Button("仅导出 Bundle")) RunExport(false);
             }
 
             if (!string.IsNullOrEmpty(profile.lastPath))
@@ -140,12 +164,14 @@ namespace AvatarAnimatorExporter
             return null;
         }
 
-        void RunExport()
+        void RunExport(bool unified)
         {
+            validation = null;
             string error;
             try
             {
-                error = Exporter.Export(profile.ToRequest());
+                var request = profile.ToRequest();
+                error = unified ? Exporter.ExportUnified(request) : Exporter.Export(request);
             }
             catch (Exception e)
             {

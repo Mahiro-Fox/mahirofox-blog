@@ -93,7 +93,7 @@ namespace AvatarAnimatorExporter
                         throw new InvalidOperationException("需要人形 Animator");
                     animator.enabled = true;
                     if (!root.activeSelf) root.SetActive(true);
-                    animator.runtimeAnimatorController = layer.controller;
+                    animator.runtimeAnimatorController = layer.runtimeController;
                     animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
                     animator.fireEvents = false;
                     animator.applyRootMotion = false;

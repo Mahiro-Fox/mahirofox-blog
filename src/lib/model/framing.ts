@@ -76,7 +76,7 @@ export function measureVisibleBounds(root: THREE.Object3D): THREE.Box3 {
   const part = new THREE.Box3();
   root.traverse((object) => {
     const mesh = object as THREE.Mesh;
-    if (!mesh.isMesh || !mesh.geometry) return;
+    if (!mesh.isMesh || !mesh.geometry || mesh.layers.mask === 0) return;
     if (!isVisibleIn(mesh, root)) return;
     if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
     const geometryBox = mesh.geometry.boundingBox;

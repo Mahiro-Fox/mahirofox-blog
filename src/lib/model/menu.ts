@@ -8,9 +8,10 @@
  * - **Toggle 不是翻转**，是「等于目标值就归零」：`FC` 这种整数参数用同一页的 8 个开关
  *   切换表情，`Skill` 用 6 个开关选技能，翻转语义会让它们互相打架；
  * - **Button 写死值**（表情页的 `Unlock` 就是把 `FC` 写回 0），trigger 参数才写 1；
- * - **径向滑杆 / 摇杆写的是 `subParams`**，`param` 是空的（VRChat 里这两个字段互斥）。
+ * - **径向滑杆 / 摇杆写的是 `subParams`**，可选的主参数只在操作期间激活。
  */
 
+import { avatarParams, initialValue } from '@/lib/unity-animator/params';
 import type {
   AvatarBundle,
   BundleMenu,
@@ -19,6 +20,7 @@ import type {
   MenuParam,
   ParamType,
 } from '@/lib/unity-animator/types';
+import { builtinGroupOf, VRC_RUNTIME_DEFAULTS } from './param-roles';
 
 export interface MenuIndex {
   menu: BundleMenu;
@@ -37,7 +39,7 @@ export interface ParamWrite {
  * VRChat 功能轮盘的分区规则：
  * - 最顶上固定是「返回」；
  * - 其余选项与返回**等分圆周**（2 个选项 → 3 等分，4 个选项 → 5 等分）；
- * - 一页最多 8 个选项（连同返回共 9 等分），多出来的只能去参数面板。
+ * - 一页最多 8 个选项（连同返回共 9 等分），有余项时末格用于翻页。
  */
 export const WHEEL_MAX_OPTIONS = 8;
 
@@ -106,35 +108,49 @@ export function indexMenu(bundle: AvatarBundle): MenuIndex | null {
   return { menu, pages, root: pages.get(menu.root) ?? null, params };
 }
 
-/** 参数类型：动画控制器里声明过就用它，否则用菜单自己声明的（`Skill` 这种只在菜单里） */
+/** 菜单按照表达式类型交互，控制器保留 NDMF 最终生成的类型。 */
 export function menuParamType(
   index: MenuIndex | null,
   bundle: AvatarBundle,
   name: string
 ): ParamType {
   const declared = bundle.params.find((param) => param.name === name);
-  if (declared) return declared.type;
-  return index?.params.get(name)?.type ?? 'float';
+  if (declared?.type === 'trigger') return 'trigger';
+  return index?.params.get(name)?.type ?? declared?.type ?? 'float';
 }
 
-/**
- * 菜单参数的初始值。
- *
- * 动画控制器里没有的参数（菜单独有）也要有值，否则开关永远显示「未选中」；
- * 已有参数一律以 bundle 的默认值为准（两边不一致时控制器才是真相）。
- */
-export function menuDefaults(
-  index: MenuIndex | null,
-  bundle: AvatarBundle
-): Record<string, number> {
-  const values: Record<string, number> = {};
-  if (!index) return values;
-  const known = new Set(bundle.params.map((param) => param.name));
-  for (const param of index.params.values()) {
-    if (known.has(param.name)) continue;
-    values[param.name] =
-      param.type === 'float' ? param.default : Math.round(param.default);
+/** 读写都过滤，旧快照也不能恢复手势、触发器或 MA 内部状态。synced 不决定本地保存。 */
+export function savedParamValues(
+  bundle: AvatarBundle,
+  values: Record<string, number>
+) {
+  const declarations = bundle.menu?.params ?? bundle.expressionParams;
+  const types = new Map(bundle.params.map((p) => [p.name, p.type]));
+  const result: [string, number][] = [];
+  for (const p of declarations ?? bundle.params) {
+    if (declarations && !('saved' in p && p.saved === true)) continue;
+    if (!declarations && builtinGroupOf(p.name)) continue;
+    const type = types.get(p.name) ?? p.type;
+    const value = values[p.name];
+    if (!p.name || type === 'trigger' || !Number.isFinite(value)) continue;
+    result.push([p.name, initialValue(type, initialValue(p.type, value))]);
   }
+  return Object.fromEntries(result);
+}
+
+/** 重置与首屏共用同一份默认值，只有加载时才应用当前模型的快照。 */
+export function avatarValues(
+  bundle: AvatarBundle,
+  snapshot?: Record<string, number> | null
+) {
+  const defaults = Object.fromEntries(
+    avatarParams(bundle).map((p) => [p.name, initialValue(p.type, p.default)])
+  );
+  const values = snapshot
+    ? { ...defaults, ...savedParamValues(bundle, snapshot) }
+    : defaults;
+  for (const [name, value] of Object.entries(VRC_RUNTIME_DEFAULTS))
+    if (Object.hasOwn(values, name)) values[name] = value;
   return values;
 }
 
@@ -208,9 +224,7 @@ export function axisWrites(
       best = i;
     }
   });
-  return names
-    .slice(0, 4)
-    .flatMap((name, i) => put(name, i === best ? 1 : 0));
+  return names.slice(0, 4).flatMap((name, i) => put(name, i === best ? 1 : 0));
 }
 
 /** 参数在菜单里的当前进度（径向滑杆画填充用） */
@@ -219,10 +233,7 @@ export function radialFill(current: number): number {
 }
 
 /** 控件当前是否「选中」（开关：值等于目标值且不为 0） */
-export function isControlOn(
-  control: MenuControl,
-  current: number
-): boolean {
+export function isControlOn(control: MenuControl, current: number): boolean {
   if (control.type !== 'Toggle') return false;
   const value = control.value ?? 1;
   if (Math.abs(value) < 1e-6) return Math.abs(current) < 1e-6;

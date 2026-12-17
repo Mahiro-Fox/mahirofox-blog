@@ -1,7 +1,10 @@
-import { Object3D } from 'three';
+import { Mesh, MeshStandardMaterial, Object3D } from 'three';
 import { describe, expect, it } from 'vitest';
+import { createBinder } from '@/lib/unity-animator/binder';
+import { createBindingTable } from '@/lib/unity-animator/bindings';
 import { buildNodeIndex } from '@/lib/unity-animator/bundle';
 import { auditAnimator } from '@/lib/unity-animator/diagnostics/audit';
+import { auditCompatibility } from '@/lib/unity-animator/diagnostics/compatibility';
 import {
   comparePose,
   poseCapture,
@@ -16,6 +19,140 @@ function skeleton() {
   root.add(hand);
   return buildNodeIndex(root);
 }
+
+describe('兼容性诊断', () => {
+  it('共享片段只检查一次，保留混合树和直接引用的层、状态及源控制器', () => {
+    const index = skeleton();
+    const mesh = new Mesh(undefined, new MeshStandardMaterial());
+    mesh.morphTargetDictionary = { Fit: 0 };
+    mesh.morphTargetInfluences = [0.25];
+    index.nodes.set('Body', mesh);
+    index.duplicates.push('Hand');
+    const motion = { kind: 'clip' as const, clip: 'fit' };
+    const bundle = makeBundle({
+      clips: {
+        fit: clip('fit', {
+          curves: [
+            {
+              path: 'Body',
+              ch: 'morph',
+              target: 'Fit',
+              mode: 'linear',
+              t: [0],
+              v: [1],
+            },
+            {
+              path: 'Body',
+              ch: 'morph',
+              target: 'MissingFit',
+              mode: 'linear',
+              t: [0],
+              v: [1],
+            },
+            {
+              path: 'Body',
+              ch: 'mat',
+              target: '_Color',
+              mode: 'linear',
+              t: [0],
+              v: [1, 1, 1, 1],
+            },
+            {
+              path: 'Body',
+              ch: 'mat',
+              target: '_Unknown',
+              mode: 'linear',
+              t: [0],
+              v: [1],
+            },
+            { path: 'Hand', ch: 'active', mode: 'step', t: [0], v: [1] },
+            { path: 'Hat', ch: 'renderer', mode: 'step', t: [0], v: [1] },
+            {
+              path: '',
+              ch: 'param',
+              target: 'proxy',
+              mode: 'linear',
+              t: [0],
+              v: [1],
+            },
+          ],
+          unsupported: [
+            {
+              path: 'Body',
+              component: 'SkinnedMeshRenderer',
+              property: 'm_Materials.Array.data[0]',
+              objectReference: true,
+            },
+          ],
+        }),
+      },
+      layers: [
+        layer(
+          'Outfit',
+          'Idle',
+          [
+            state('Idle', { motion }),
+            state('Tree', {
+              motion: {
+                kind: 'tree',
+                blendType: 'Simple1D',
+                param: 'Fit',
+                children: [{ threshold: 0, pos: [0, 0], speed: 1, motion }],
+              },
+            }),
+          ],
+          { controller: 'Merged', index: 4 }
+        ),
+      ],
+    });
+    const { issues } = auditCompatibility(
+      bundle,
+      index,
+      createBinder(index, createBindingTable(bundle))
+    );
+    expect(issues.map((i) => i.kind)).toEqual([
+      'morph',
+      'mat',
+      'ambiguous',
+      'missing',
+      'objectReference',
+    ]);
+    expect(issues[0].sources).toEqual([
+      'fx / Merged / [4] Outfit / Outfit/Idle',
+      'fx / Merged / [4] Outfit / Outfit/Tree',
+    ]);
+    expect(mesh.morphTargetInfluences).toEqual([0.25]);
+  });
+
+  it('核对主参数、非空轴及子页，菜单独有的声明和空轴可以保留', () => {
+    const bundle = makeBundle({});
+    bundle.menu = {
+      root: 'm0',
+      params: [{ name: 'x', default: 0, type: 'float' }],
+      pages: [
+        {
+          id: 'm0',
+          name: 'Menu',
+          controls: [
+            { name: 'Eye', type: 'TwoAxisPuppet', subParams: ['x', ''] },
+            {
+              name: 'Missing',
+              type: 'RadialPuppet',
+              param: 'Gate',
+              subParams: ['Size'],
+            },
+            { name: 'Sub', type: 'SubMenu', page: 'm1' },
+          ],
+        },
+      ],
+    };
+    const { issues } = auditCompatibility(bundle, skeleton(), {
+      hasTarget: () => true,
+      materialIssue: () => undefined,
+    });
+    expect(issues.map((i) => i.target)).toEqual(['Gate', 'Size', 'm1']);
+  });
+});
 
 describe('控制器姿势对照', () => {
   it('四元数反号等价，缺失、歧义与无效值不计入已对照', () => {

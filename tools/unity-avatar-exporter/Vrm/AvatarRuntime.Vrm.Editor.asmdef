@@ -1,0 +1,14 @@
+{
+  "name": "AvatarRuntime.Vrm.Editor",
+  "rootNamespace": "Mochiya.AvatarTools.Editor",
+  "references": [
+    "UniGLTF",
+    "UniGLTF.Utils",
+    "UniGLTF.Editor",
+    "VRM10",
+    "VRM10.Editor",
+    "VrmLib"
+  ],
+  "includePlatforms": ["Editor"],
+  "autoReferenced": true
+}

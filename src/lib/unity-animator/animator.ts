@@ -9,6 +9,7 @@ import type { Binder } from './binder';
 import { createConstraints } from './constraints';
 import { createLipSync } from './lipsync';
 import { buildFxHumanoidFilter } from './mask';
+import { avatarParams } from './params';
 import type { AvatarBundle } from './types';
 import { runVrcBehaviours } from './vrc-behaviours';
 
@@ -109,33 +110,37 @@ export function createAnimator(
     );
   }
 
-  return createAnimatorCore({ ...bundle, playables }, binder, {
-    playableId: options.playableId,
-    primaryId: 'fx',
-    initialWeight: (item) => PLAYABLE_DEFAULT_WEIGHT[item.id] ?? 1,
-    normalizeId: playableIdOf,
-    filter: (id) => (id === 'fx' ? fxFilter : null),
-    onEnter: runVrcBehaviours,
-    allowWeight(context, id, weight) {
-      if (id !== 'action' || weight <= 0 || !gatedOff(context)) return true;
-      context.report('actionGate');
-      return false;
-    },
-    beforeUpdate(context) {
-      const action = context.playable('action');
-      if (
-        action &&
-        action.weight > 0 &&
-        action.weight === action.goal &&
-        gatedOff(context)
-      )
-        context.setPlayableWeight('action', 0, 0.5);
-    },
-    afterPose(params, stats, delta) {
-      lipSync(params, stats);
-      options.beforeConstraints?.(delta);
-      constraints.apply();
-    },
-    constraintStats: () => constraints.stats(),
-  });
+  return createAnimatorCore(
+    { ...bundle, params: avatarParams(bundle), playables },
+    binder,
+    {
+      playableId: options.playableId,
+      primaryId: 'fx',
+      initialWeight: (item) => PLAYABLE_DEFAULT_WEIGHT[item.id] ?? 1,
+      normalizeId: playableIdOf,
+      filter: (id) => (id === 'fx' ? fxFilter : null),
+      onEnter: runVrcBehaviours,
+      allowWeight(context, id, weight) {
+        if (id !== 'action' || weight <= 0 || !gatedOff(context)) return true;
+        context.report('actionGate');
+        return false;
+      },
+      beforeUpdate(context) {
+        const action = context.playable('action');
+        if (
+          action &&
+          action.weight > 0 &&
+          action.weight === action.goal &&
+          gatedOff(context)
+        )
+          context.setPlayableWeight('action', 0, 0.5);
+      },
+      afterPose(params, stats, delta) {
+        lipSync(params, stats);
+        options.beforeConstraints?.(delta);
+        constraints.apply();
+      },
+      constraintStats: () => constraints.stats(),
+    }
+  );
 }

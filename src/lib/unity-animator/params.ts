@@ -5,7 +5,7 @@
  * 被某条转移消费后立刻复位（Unity 语义：触发器在转移被采纳时清掉）。
  */
 
-import type { AvatarBundle, ParamType } from './types';
+import type { AvatarBundle, BundleParam, ParamType } from './types';
 
 export interface ParamStore {
   get(name: string): number;
@@ -20,10 +20,26 @@ export interface ParamStore {
   snapshot(): Record<string, number>;
 }
 
-function initialValue(type: ParamType, value: number): number {
+export function initialValue(type: ParamType, value: number): number {
   if (type === 'bool' || type === 'trigger') return value ? 1 : 0;
   if (type === 'int') return Math.round(value);
   return value;
+}
+
+/** NDMF 可能将 bool/int 提升成 float。保留控制器类型，按表达式声明解释菜单初值。 */
+export function avatarParams(bundle: AvatarBundle): BundleParam[] {
+  const params = new Map(bundle.params.map((p) => [p.name, p]));
+  for (const p of bundle.menu?.params ?? bundle.expressionParams ?? []) {
+    if (!p.name) continue;
+    const declared = params.get(p.name);
+    if (declared?.type === 'trigger') continue;
+    params.set(p.name, {
+      name: p.name,
+      type: declared?.type ?? p.type,
+      default: initialValue(p.type, p.default),
+    });
+  }
+  return [...params.values()];
 }
 
 export function createParams(bundle: AvatarBundle): ParamStore {

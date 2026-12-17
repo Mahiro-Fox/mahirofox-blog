@@ -26,12 +26,21 @@ import {
   type CachedModelAssets,
   type ParamSnapshotTarget,
 } from '@/lib/model/idb';
-import { indexMenu, menuDefaults, type ParamWrite } from '@/lib/model/menu';
+import {
+  trackModelDownload,
+  type ModelDownload,
+  type ModelLoadState,
+} from '@/lib/model/loading';
+import {
+  avatarValues,
+  indexMenu,
+  savedParamValues,
+  type ParamWrite,
+} from '@/lib/model/menu';
 import {
   analyzeParamUsage,
   isUnusedParam,
   suggestQuickParams,
-  VRC_RUNTIME_DEFAULTS,
 } from '@/lib/model/param-roles';
 import {
   readQuickPins,
@@ -39,6 +48,7 @@ import {
   writeQuickPins,
 } from '@/lib/model/quick-pins';
 import type { ViewerModel } from '@/lib/model/viewer-model-types';
+import type { LabInstance } from '@/lib/model/vrm-instance';
 import { isMobileDevice } from '@/lib/shared/device';
 import type { Animator } from '@/lib/unity-animator/animator';
 import {
@@ -46,17 +56,20 @@ import {
   parseBundle,
   summarize,
 } from '@/lib/unity-animator/bundle';
+import { avatarParams } from '@/lib/unity-animator/params';
 import type {
   AvatarBundle,
   BundleClip,
   BundleParam,
-  ParamType,
 } from '@/lib/unity-animator/types';
 import { BUNDLE_VERSION } from '@/lib/unity-animator/types';
 import { AssetLoader } from './_components/asset-loader';
+import { CompatibilityPanel } from './_components/compatibility-panel';
 import { ExpressionWheel } from './_components/expression-wheel';
 import { GesturePad, type GestureParam } from './_components/gesture-pad';
 import type { LabControls, LabMode, LabStats } from './_components/lab-canvas';
+import { ModelGuide } from './_components/model-guide';
+import { ModelLoading } from './_components/model-loading';
 import { ParamPanel, QuickPanel } from './_components/param-panel';
 import { StateInspector } from './_components/state-inspector';
 
@@ -73,6 +86,7 @@ const LabCanvas = dynamic(
 );
 
 const DEBUG_KEY = 'mahiro:model:debug';
+const GUIDE_KEY = 'mahiro:model:guide-seen';
 
 /** 调试面板开关记在本地：关心它的人只想开一次 */
 function persistDebug(on: boolean) {
@@ -83,48 +97,11 @@ function persistDebug(on: boolean) {
   }
 }
 
-function defaultValue(type: ParamType, raw: number): number {
-  if (type === 'bool' || type === 'trigger') return raw ? 1 : 0;
-  if (type === 'int') return Math.round(raw);
-  return raw;
-}
-
-/** 纯默认值：bundle 默认值 + 运行时注入 + 菜单独有参数（「重置模型」用，不读快照） */
-function defaultValues(bundle: AvatarBundle): Record<string, number> {
-  const values: Record<string, number> = {};
-  for (const param of bundle.params) {
-    values[param.name] = defaultValue(param.type, param.default);
-  }
-  for (const [name, value] of Object.entries(VRC_RUNTIME_DEFAULTS)) {
-    if (name in values) values[name] = value;
-  }
-  Object.assign(values, menuDefaults(indexMenu(bundle), bundle));
-  return values;
-}
-
-/** 初始参数：bundle 默认值 + 运行时注入 + 该模型/bundle 的参数快照 */
 async function initialValues(
   bundle: AvatarBundle,
   target: ParamSnapshotTarget | null
-): Promise<Record<string, number>> {
-  const values: Record<string, number> = {};
-  for (const param of bundle.params) {
-    values[param.name] = defaultValue(param.type, param.default);
-  }
-
-  if (target) {
-    const snapshot = await readParamSnapshot(target);
-    if (snapshot) {
-      for (const [name, value] of Object.entries(snapshot)) {
-        if (name in values && Number.isFinite(value)) values[name] = value;
-      }
-    }
-  }
-
-  for (const [name, value] of Object.entries(VRC_RUNTIME_DEFAULTS)) {
-    if (name in values) values[name] = value;
-  }
-  return values;
+) {
+  return avatarValues(bundle, target ? await readParamSnapshot(target) : null);
 }
 
 function toVrmBlob(vrm: Blob | ArrayBuffer): Blob {
@@ -150,6 +127,21 @@ type LoadError = {
   message: string;
 };
 
+type ModelEntry = ViewerModel & { development?: true };
+
+/** 开发时可直接打开未录入后台的 public/avatar/<id> 目录。 */
+function developmentModel(): ModelEntry | null {
+  const id = new URLSearchParams(window.location.search).get('avatar');
+  if (!id || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id)) return null;
+  return {
+    id,
+    name: id,
+    bundleUrl: `/avatar/${id}/${id}.bundle.json`,
+    url: `/avatar/${id}/${id}.vrm`,
+    development: true,
+  };
+}
+
 export function Model() {
   const t = useT();
   const [bundle, setBundle] = useState<AvatarBundle | null>(null);
@@ -166,14 +158,18 @@ export function Model() {
   const [baseHeight, setBaseHeight] = useState<number | null>(null);
   /** 当前头像高度（米）；null = 还没量出来 */
   const [height, setHeight] = useState<number | null>(null);
-  const [solo, setSolo] = useState<{ name: string; playable: string } | null>(
-    null
-  );
+  const [solo, setSolo] = useState<{
+    name: string;
+    playable: string;
+    index: number;
+  } | null>(null);
   // 播放层权重滑块的本地值：stats 每 400ms 才回来一次，直接绑 stats 会顿
   const [weights, setWeights] = useState<Record<string, number> | null>(null);
   // 调试面板（参数表 / 状态检查器 / 帧统计）默认收起：不懂 Unity 的人看这些只有噪音
   const [debug, setDebug] = useState(false);
   const [wheelOpen, setWheelOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const guideChecked = useRef(false);
   // 画布容器尺寸：够宽够高时轮盘贴右下角按钮展开，窄屏回退居中弹窗
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const [canvasBox, setCanvasBox] = useState({ w: 0, h: 0 });
@@ -188,9 +184,12 @@ export function Model() {
   const [clipQuery, setClipQuery] = useState('');
   const [dropActive, setDropActive] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadState, setLoadState] = useState<ModelLoadState>({
+    stage: 'bundle',
+  });
   // 常用区自选：null = 用按用法推断的结果；数组 = 用户自己定的（空数组也算）
   const [quickPins, setQuickPins] = useState<string[] | null>(null);
-  const [models, setModels] = useState<ViewerModel[]>([]);
+  const [models, setModels] = useState<ModelEntry[]>([]);
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
@@ -199,10 +198,12 @@ export function Model() {
   // 播放时间放在可变对象里：每帧读写不触发 React 重渲染
   const controls = useRef<LabControls>({ playing: true, time: 0 });
   const animatorRef = useRef<Animator | null>(null);
+  const [audit, setAudit] = useState<LabInstance['audit']>();
   // 旧 Canvas 的清理可能晚于新 Canvas 挂载，回调只接受当前实例。
   const generation = useRef(0);
   const restartCanvas = useCallback(() => {
     animatorRef.current = null;
+    setAudit(undefined);
     controls.current.time = 0;
     setStats(null);
     setIgnored({});
@@ -216,6 +217,7 @@ export function Model() {
   const pendingLoad = useRef<AbortController | null>(null);
   const startLoad = useCallback(() => {
     pendingLoad.current?.abort();
+    setLoadState({ stage: 'bundle' });
     const controller = new AbortController();
     pendingLoad.current = controller;
     return controller.signal;
@@ -258,6 +260,7 @@ export function Model() {
   } | null>(null);
   // 重挂画布时同步缓存 / 重试回调所属代，避免解析完成前重置丢掉写入或恢复能力
   const remountCanvas = useCallback(() => {
+    setLoadState({ stage: 'read' });
     const pending = pendingCacheRef.current;
     const retry = cacheRetryRef.current;
     const next = restartCanvas();
@@ -266,7 +269,10 @@ export function Model() {
   }, [restartCanvas]);
 
   useEffect(() => {
+    const save = () => void flushSnapshot();
+    window.addEventListener('pagehide', save);
     return () => {
+      window.removeEventListener('pagehide', save);
       pendingLoad.current?.abort();
       void flushSnapshot();
       if (vrmUrlRef.current) {
@@ -349,10 +355,6 @@ export function Model() {
       const initial = await initialValues(next, options.target);
       if (signal.aborted) return false;
 
-      // 菜单独有的参数（`Skill` 这种只在菜单里声明、控制器里没有的）也要有初始值，
-      // 否则对应的格子永远显示未选中
-      Object.assign(initial, menuDefaults(indexMenu(next), next));
-
       const vrmUrl = options.vrmBlob
         ? URL.createObjectURL(options.vrmBlob)
         : null;
@@ -366,6 +368,7 @@ export function Model() {
       snapshotTargetRef.current = options.target;
       pendingSnapshotRef.current = null;
       setValues(initial);
+      setLoadState({ stage: 'read' });
       setBundle(next);
       setCached(fromCache);
       setError(null);
@@ -387,7 +390,9 @@ export function Model() {
       );
       // 常用区跟着模型走：存过就按存的（过期的名字由 sanitize 过滤），没存过用推断
       const stored = readQuickPins(next.avatar.name);
-      setQuickPins(stored ? sanitizeQuickPins(stored, next.params) : null);
+      setQuickPins(
+        stored ? sanitizeQuickPins(stored, avatarParams(next)) : null
+      );
       return true;
     },
     [flushSnapshot, restartCanvas]
@@ -403,7 +408,8 @@ export function Model() {
     setModelsLoading(true);
     setModelsError(null);
     try {
-      const list = await getPublicViewerModels();
+      const local = developmentModel();
+      const list = local ? [local] : await getPublicViewerModels();
       if (requestId !== modelsRequest.current) return;
       if (!list) {
         setModels([]);
@@ -440,7 +446,7 @@ export function Model() {
    * 解析成功后把 bundle 原文与 VRM 二进制原子写回 IndexedDB。
    */
   const loadRemoteModel = useCallback(
-    async (model: ViewerModel, bypassCache = false) => {
+    async (model: ModelEntry, bypassCache = false) => {
       const signal = startLoad();
       void flushSnapshot();
       pendingCacheRef.current = null;
@@ -476,12 +482,14 @@ export function Model() {
 
       const id = model.id;
       const version = model.assetsVersion ?? 0;
-      const vrmUrl = withAssetVersion(model.url, version);
-      const fetchUrl = withAssetVersion(bundleUrl, version);
+      const dev =
+        new URLSearchParams(window.location.search).get('dev') === 'true';
 
-      const cachedEntry = bypassCache
-        ? null
-        : await readCachedModel(id, version);
+      const vrmUrl = dev ? model.url : withAssetVersion(model.url, version);
+      const fetchUrl = dev ? bundleUrl : withAssetVersion(bundleUrl, version);
+
+      const cachedEntry =
+        dev || bypassCache ? null : await readCachedModel(id, version);
       if (signal.aborted) return;
       if (cachedEntry) {
         try {
@@ -508,37 +516,60 @@ export function Model() {
       const abortFetch = () => fetchController.abort();
       signal.addEventListener('abort', abortFetch, { once: true });
       try {
-        const [resBundle, resVrm] = await Promise.all([
-          fetch(fetchUrl, {
-            cache: 'no-cache',
+        // 两个请求并行。VRM 先开始传输时也要展示进度，保留动画包尚未就绪的提示。
+        let bundleReady = false;
+        let progress: ModelDownload = {
+          stage: 'download',
+          received: 0,
+          total: null,
+        };
+        const fetchBundle = async () => {
+          const response = await fetch(fetchUrl, {
+            cache: dev ? 'no-store' : 'no-cache',
             signal: fetchController.signal,
-          }),
-          fetch(vrmUrl, { signal: fetchController.signal }),
+          });
+          if (!response.ok)
+            throw new Error(`bundle 请求失败：${response.status}`);
+          const text = await response.text();
+          fetchController.signal.throwIfAborted();
+          const parsed = parseBundle(JSON.parse(text));
+          parsed.avatar.vrm = vrmUrl;
+          bundleReady = true;
+          setLoadState(progress);
+          return { text, parsed, sha1: await sha1Hex(text) };
+        };
+        const fetchModel = async () => {
+          const response = await fetch(vrmUrl, {
+            cache: dev ? 'no-store' : 'default',
+            signal: fetchController.signal,
+          });
+          if (!response.ok) throw new Error(`VRM 请求失败：${response.status}`);
+          return trackModelDownload(
+            response,
+            fetchController.signal,
+            (next) => {
+              progress = next;
+              setLoadState(
+                bundleReady ? next : { ...next, bundlePending: true }
+              );
+            }
+          ).blob();
+        };
+        const [{ text, parsed, sha1 }, vrmBlob] = await Promise.all([
+          fetchBundle(),
+          fetchModel(),
         ]);
-        if (!resBundle.ok) {
-          fetchController.abort();
-          throw new Error(`bundle 请求失败：${resBundle.status}`);
-        }
-        if (!resVrm.ok) {
-          fetchController.abort();
-          throw new Error(`VRM 请求失败：${resVrm.status}`);
-        }
-        const [text, vrmBlob] = await Promise.all([
-          resBundle.text(),
-          resVrm.blob(),
-        ]);
         if (signal.aborted) return;
-        const sha1 = await sha1Hex(text);
-        if (signal.aborted) return;
-        const parsed = parseBundle(JSON.parse(text));
-        parsed.avatar.vrm = vrmUrl;
-        if (signal.aborted) return;
+        setLoadState({ stage: 'read' });
         const target: ParamSnapshotTarget | null = sha1
-          ? { scope: 'remote', id, sha1 }
+          ? dev
+            ? { scope: 'local', sha1 }
+            : { scope: 'remote', id, sha1 }
           : null;
-        const cacheToWrite: CachedModelAssets | null = sha1
-          ? { id, version, sha1, text, vrm: vrmBlob, savedAt: Date.now() }
-          : null;
+        const cacheToWrite: CachedModelAssets | null =
+          !dev && sha1
+            ? { id, version, sha1, text, vrm: vrmBlob, savedAt: Date.now() }
+            : null;
         const installed = await installBundle(parsed, false, signal, {
           target,
           vrmBlob,
@@ -575,6 +606,7 @@ export function Model() {
       setValues({});
       setError(null);
       setLoading(true);
+      setLoadState({ stage: 'bundle' });
       setSource('default');
       setFileName(null);
       setAssetWarning(null);
@@ -598,7 +630,10 @@ export function Model() {
     if (!bundle) return;
     const target = snapshotTargetRef.current;
     if (!target || Object.keys(values).length === 0) return;
-    pendingSnapshotRef.current = { target, values };
+    pendingSnapshotRef.current = {
+      target,
+      values: savedParamValues(bundle, values),
+    };
     if (snapshotTimerRef.current) clearTimeout(snapshotTimerRef.current);
     snapshotTimerRef.current = setTimeout(() => {
       void flushSnapshot();
@@ -616,15 +651,15 @@ export function Model() {
     () => (bundle ? findDanglingRefs(bundle) : []),
     [bundle]
   );
-  const params = useMemo(() => bundle?.params ?? [], [bundle]);
+  const params = useMemo(() => (bundle ? avatarParams(bundle) : []), [bundle]);
 
   /** 功能轮盘：菜单页面表；没有菜单（v9 之前导出 / 没配）时整块不渲染 */
   const menu = useMemo(() => (bundle ? indexMenu(bundle) : null), [bundle]);
 
   // 参数用法 / 常用区推荐：只依赖 bundle 内容，换模型自动适配
   const usage = useMemo(
-    () => (bundle ? analyzeParamUsage(bundle) : null),
-    [bundle]
+    () => (bundle ? analyzeParamUsage({ ...bundle, params }) : null),
+    [bundle, params]
   );
   const suggestion = useMemo(
     () =>
@@ -722,11 +757,41 @@ export function Model() {
     },
     [canvasKey]
   );
+  const handleGuideChange = useCallback((open: boolean) => {
+    if (open) {
+      setWheelOpen(false);
+      guideChecked.current = true;
+      try {
+        window.localStorage.setItem(GUIDE_KEY, '1');
+      } catch {
+        // 无法持久化时，本次访问内仍只自动显示一次。
+      }
+    }
+    setGuideOpen(open);
+  }, []);
+
   const handleReady = useCallback(() => {
-    if (generation.current === canvasKey) setReady(true);
-  }, [canvasKey]);
+    if (generation.current !== canvasKey) return;
+    setReady(true);
+    // 模型加载失败不消耗首次提示，切换头像和重置画布不重复弹窗。
+    if (guideChecked.current) return;
+    guideChecked.current = true;
+    try {
+      if (window.localStorage.getItem(GUIDE_KEY) === '1') return;
+    } catch {
+      // 浏览器禁止读取本地存储时按首次访问处理。
+    }
+    handleGuideChange(true);
+  }, [canvasKey, handleGuideChange]);
+  const handleLoadStage = useCallback(
+    (state: ModelLoadState) => {
+      if (generation.current === canvasKey) setLoadState(state);
+    },
+    [canvasKey]
+  );
   const handleModelParsed = useCallback(() => {
     if (generation.current !== canvasKey) return;
+    setLoadState({ stage: 'warmup' });
     cacheRetryRef.current = null;
     const pending = pendingCacheRef.current;
     if (!pending || pending.generation !== canvasKey) return;
@@ -751,9 +816,10 @@ export function Model() {
 
   // 动画器晚于参数面板创建：挂上时先把当前参数值灌进去
   const handleAnimator = useCallback(
-    (next: Animator | null) => {
+    (next: Animator | null, inspect?: LabInstance['audit']) => {
       if (generation.current !== canvasKey) return;
       animatorRef.current = next;
+      setAudit(() => inspect);
       if (!next) return;
       setIgnored(next.ignored());
       for (const [name, value] of Object.entries(valuesRef.current)) {
@@ -780,6 +846,32 @@ export function Model() {
     }
     valuesRef.current = next;
     setValues(next);
+    // 轮盘连续点击不能等下一次调试快照才看到刚写入的值。
+    setStats(
+      (prev) =>
+        prev && {
+          ...prev,
+          params: {
+            ...prev.params,
+            ...Object.fromEntries(writes.map((w) => [w.name, w.value])),
+          },
+        }
+    );
+  }, []);
+
+  // 临时主参数只作用于当前动画实例，退出轮盘或切换模型时不写入持久快照。
+  const holdMenuParam = useCallback((name: string, value: number) => {
+    const animator = animatorRef.current;
+    animator?.setParam(name, value);
+    const held = animator?.params.get(name);
+    return () => {
+      if (
+        animator &&
+        animator === animatorRef.current &&
+        animator.params.get(name) === held
+      )
+        animator.setParam(name, 0);
+    };
   }, []);
 
   /** 画布量到模型原始身高：默认高度 = 原始身高 */
@@ -807,15 +899,21 @@ export function Model() {
    */
   const resetAvatar = useCallback(() => {
     if (!bundle) return;
-    const defaults = defaultValues(bundle);
+    const defaults = avatarValues(bundle);
     setError(null);
     valuesRef.current = defaults;
     setValues(defaults);
+    const target = snapshotTargetRef.current;
+    if (target) {
+      pendingSnapshotRef.current = { target, values: {} };
+      void flushSnapshot();
+    }
+    setWheelOpen(false);
     setSolo(null);
     setWeights(null);
     setHeight(baseHeight);
     remountCanvas();
-  }, [baseHeight, bundle, remountCanvas]);
+  }, [baseHeight, bundle, flushSnapshot, remountCanvas]);
 
   const modelScale =
     baseHeight && height && baseHeight > 0 ? height / baseHeight : 1;
@@ -828,19 +926,23 @@ export function Model() {
       const merged = next
         ? [...base, name]
         : base.filter((item) => item !== name);
-      const sanitized = sanitizeQuickPins(merged, bundle.params);
+      const sanitized = sanitizeQuickPins(merged, params);
       setQuickPins(sanitized);
       writeQuickPins(bundle.avatar.name, sanitized);
     },
-    [bundle, quickPins, suggestion]
+    [bundle, params, quickPins, suggestion]
   );
 
   const toggleSolo = useCallback(
-    (name: string, playable: string) => {
-      const same = solo?.name === name && solo?.playable === playable;
-      const target = same ? null : { name, playable };
+    (name: string, playable: string, index: number) => {
+      const same = solo?.index === index && solo.playable === playable;
+      const target = same ? null : { name, playable, index };
       setSolo(target);
-      animatorRef.current?.setSolo(target ? name : null, target?.playable);
+      animatorRef.current?.setSolo(
+        target?.name ?? null,
+        target?.playable,
+        target?.index
+      );
     },
     [solo]
   );
@@ -867,7 +969,14 @@ export function Model() {
   /** 本地文件：bundle.json 必需，.vrm 可选（给了就替换 bundle 里的路径） */
   const handleFiles = useCallback(
     async (files: File[]) => {
-      const jsonFile = files.find((file) => /\.json$/i.test(file.name));
+      // 统一导出的三个文件可以一起拖入，诊断报告不能当作动画包解析。
+      const jsonFile =
+        files.find((file) => /\.bundle\.json$/i.test(file.name)) ??
+        files.find(
+          (file) =>
+            /\.json$/i.test(file.name) &&
+            !/\.diagnostics\.json$/i.test(file.name)
+        );
       const vrmFile = files.find((file) => /\.(vrm|glb)$/i.test(file.name));
       if (!jsonFile) {
         setError({
@@ -881,6 +990,7 @@ export function Model() {
       cacheRetryRef.current = null;
       const signal = startLoad();
       setLoading(true);
+      setError(null);
       try {
         const text = await jsonFile.text();
         if (signal.aborted) return;
@@ -959,6 +1069,12 @@ export function Model() {
   };
 
   const wheelDocked = canvasBox.w >= 760 && canvasBox.h >= 420;
+  const currentLoad: ModelLoadState = modelsLoading
+    ? { stage: 'catalog' }
+    : loadState;
+  const modelLoading = (!ready || loading) && !error && (
+    <ModelLoading state={currentLoad} />
+  );
   // 轮盘边长：留出 crumbs、入口按钮与一点空隙
   const wheelSize = Math.round(
     Math.max(300, Math.min(420, canvasBox.w - 24, canvasBox.h - 104))
@@ -1078,7 +1194,9 @@ export function Model() {
                     </div>
                     {activeModel && (
                       <p className="text-muted-foreground truncate font-mono text-[10px]">
-                        {activeModel.id} · v{activeModel.assetsVersion ?? 0}
+                        {activeModel.development
+                          ? activeModel.bundleUrl
+                          : `${activeModel.id} · v${activeModel.assetsVersion ?? 0}`}
                       </p>
                     )}
                   </div>
@@ -1088,6 +1206,7 @@ export function Model() {
 
             {bundle ? (
               <WebGLGuard
+                pending={modelLoading}
                 fallback={
                   <div className="grid h-full place-items-center p-6 text-center">
                     <div className="space-y-1">
@@ -1114,48 +1233,34 @@ export function Model() {
                   onAnimator={handleAnimator}
                   onModelHeight={handleModelHeight}
                   onReady={handleReady}
+                  onLoadStage={handleLoadStage}
                   onModelLoaded={handleModelParsed}
                   onLoadError={handleLoadError}
                 />
+                {modelLoading}
               </WebGLGuard>
+            ) : loading || modelsLoading ? (
+              modelLoading
             ) : (
               <div className="flex h-full flex-col items-center justify-center gap-1 p-6 text-center text-sm">
                 <span className="text-muted-foreground">
-                  {modelsLoading
-                    ? t('model.models.loading')
-                    : modelsError
-                      ? modelsError
-                      : models.length === 0
-                        ? t('model.models.empty')
-                        : loading
-                          ? t('model.loading.bundle')
-                          : t('model.error.bundle')}
+                  {modelsError ??
+                    (models.length === 0
+                      ? t('model.models.empty')
+                      : t('model.error.bundle'))}
                 </span>
-                {!loading && !modelsLoading && error && (
+                {error && (
                   <span className="text-destructive max-w-md text-[11px] leading-relaxed">
                     {error.message}
                   </span>
                 )}
-                {!loading && !modelsLoading && (
-                  <button
-                    type="button"
-                    onClick={handleReloadAssets}
-                    className="border-border hover:bg-muted mt-1 rounded-md border px-2 py-1 text-[11px]"
-                  >
-                    {t('model.error.retry')}
-                  </button>
-                )}
-              </div>
-            )}
-
-            {bundle && !ready && !error && (
-              <div className="bg-background/70 absolute inset-0 grid place-items-center backdrop-blur-[1px]">
-                <div className="text-center">
-                  <p className="text-xs">{t('model.loading.model')}</p>
-                  <p className="text-muted-foreground mt-1 text-[10px]">
-                    {t('model.loading.hint')}
-                  </p>
-                </div>
+                <button
+                  type="button"
+                  onClick={handleReloadAssets}
+                  className="border-border hover:bg-muted mt-1 rounded-md border px-2 py-1 text-[11px]"
+                >
+                  {t('model.error.retry')}
+                </button>
               </div>
             )}
 
@@ -1177,7 +1282,7 @@ export function Model() {
               </div>
             )}
 
-            {/* 工具条：默认只露「功能轮盘」；调试面板是给懂 Unity 的人看的，收在 ⚙ 后面 */}
+            {/* 调试面板默认收起，可通过齿轮或 Alt+D 打开。 */}
             <div className="absolute top-2 right-2 flex items-center gap-1">
               <button
                 type="button"
@@ -1200,16 +1305,19 @@ export function Model() {
               </button>
             </div>
 
-            {menu && (
-              <button
-                type="button"
-                onClick={() => setWheelOpen((open) => !open)}
-                className="border-border bg-background/85 hover:bg-muted absolute right-14 bottom-2 z-30 flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs shadow-sm backdrop-blur-[2px]"
-              >
-                <span aria-hidden>◉</span>
-                {t('model.wheel.open')}
-              </button>
-            )}
+            <div className="absolute right-14 bottom-2 z-30 flex items-center gap-2">
+              <ModelGuide open={guideOpen} onOpenChange={handleGuideChange} />
+              {menu && (
+                <button
+                  type="button"
+                  onClick={() => setWheelOpen((open) => !open)}
+                  className="border-border bg-background/85 hover:bg-muted flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs shadow-sm backdrop-blur-[2px]"
+                >
+                  <span aria-hidden>◉</span>
+                  {t('model.wheel.open')}
+                </button>
+              )}
+            </div>
 
             {wheelOpen && menu && bundle && wheelDocked && (
               <ExpressionWheel
@@ -1221,6 +1329,7 @@ export function Model() {
                 height={height}
                 baseHeight={baseHeight}
                 onWrite={writeMenuParams}
+                onHold={holdMenuParam}
                 onHeightChange={handleHeightChange}
                 onResetAvatar={resetAvatar}
                 onResetHeight={resetHeight}
@@ -1301,11 +1410,16 @@ export function Model() {
                 </p>
               </div>
 
-              {!bundle && (
-                <p className="text-destructive text-[11px] leading-relaxed">
-                  {error?.message ?? t('model.loading.bundle')}
-                </p>
-              )}
+              {!bundle &&
+                (error || modelsError || loading || modelsLoading) && (
+                  <p
+                    className={`text-[11px] leading-relaxed ${error || modelsError ? 'text-destructive' : 'text-muted-foreground'}`}
+                  >
+                    {error?.message ??
+                      modelsError ??
+                      t(`model.loading.${currentLoad.stage}`)}
+                  </p>
+                )}
 
               {bundle && (
                 <>
@@ -1342,6 +1456,10 @@ export function Model() {
                       <div>状态 {summary.states}</div>
                       <div>clip {summary.clips}</div>
                     </dl>
+                  )}
+
+                  {audit && (
+                    <CompatibilityPanel key={canvasKey} audit={audit} />
                   )}
 
                   {mode === 'stack' ? (
@@ -1546,6 +1664,7 @@ export function Model() {
           height={height}
           baseHeight={baseHeight}
           onWrite={writeMenuParams}
+          onHold={holdMenuParam}
           onHeightChange={handleHeightChange}
           onResetAvatar={resetAvatar}
           onResetHeight={resetHeight}

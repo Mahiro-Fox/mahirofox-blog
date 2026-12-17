@@ -48,14 +48,29 @@ namespace AvatarAnimatorExporter
                         continue;
                     }
 
-                    var targetPath = AnimationUtility.CalculateTransformPath(t, root);
+                    // 约束可以挂在独立的控制对象上。优先使用构建后重定向的目标。
+                    var target = so.FindProperty("TargetTransform")?.objectReferenceValue as Transform;
+                    if (target == null) target = t;
+                    if (!target.IsChildOf(root))
+                    {
+                        ctx.unsupportedConstraints++;
+                        ctx.constraintIssues.Add((AnimationUtility.CalculateTransformPath(t, root), $"{kind} 目标在头像外：{target.name}"));
+                        continue;
+                    }
+                    var targetPath = AnimationUtility.CalculateTransformPath(target, root);
+                    ctx.constraintPaths.Add((targetPath, kind + " target"));
+                    if (kind == "aim" || kind == "scale")
+                        ctx.constraintIssues.Add((targetPath, $"网页尚未求解 {kind} 约束"));
+                    if (so.FindProperty("SolveInLocalSpace")?.boolValue == true ||
+                        so.FindProperty("FreezeToWorld")?.boolValue == true)
+                        ctx.constraintIssues.Add((targetPath, $"{kind} 局部空间求解或世界冻结尚未还原"));
                     var isActive = so.FindProperty("IsActive");
                     var weight = so.FindProperty("GlobalWeight");
 
                     w.BeginObject()
                         .Key("target").Value(targetPath)
                         .Key("kind").Value(kind)
-                        .Key("active").Value(isActive == null || isActive.boolValue)
+                        .Key("active").Value((isActive == null || isActive.boolValue) && (!(component is Behaviour behaviour) || behaviour.enabled))
                         .Key("weight").Value(weight == null ? 1f : weight.floatValue);
 
                     WriteAffects(w, "affectsPos", so, "AffectsPositionX", "AffectsPositionY", "AffectsPositionZ");
@@ -89,6 +104,11 @@ namespace AvatarAnimatorExporter
                             ? null
                             : transformProp.objectReferenceValue as Transform;
                         if (source == null) continue;
+                        if (!source.IsChildOf(root))
+                        {
+                            ctx.constraintIssues.Add((targetPath, $"{kind} 源 [{i}] 在头像外：{source.name}"));
+                            continue;
+                        }
 
                         var sourceWeight = so.FindProperty($"Sources.source{i}.Weight");
                         var posProp = so.FindProperty($"Sources.source{i}.ParentPositionOffset");
@@ -98,8 +118,10 @@ namespace AvatarAnimatorExporter
                         var offsetEuler = rotProp == null ? Vector3.zero : rotProp.vector3Value;
                         var offsetRot = Quaternion.Euler(offsetEuler);
 
+                        var sourcePath = AnimationUtility.CalculateTransformPath(source, root);
+                        ctx.constraintPaths.Add((sourcePath, kind + " source → " + targetPath));
                         w.BeginObject()
-                            .Key("path").Value(AnimationUtility.CalculateTransformPath(source, root))
+                            .Key("path").Value(sourcePath)
                             .Key("weight").Value(sourceWeight == null ? 1f : sourceWeight.floatValue);
                         WriteVector3(w, "pos", VrmAxis.Position(offsetPos), false);
                         WriteQuaternion(w, "rot", VrmAxis.Rotation(offsetRot));

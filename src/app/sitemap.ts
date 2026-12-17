@@ -97,6 +97,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     '/experience/passage',
     '/experience/sonic',
     '/experience/aurora',
+    '/experience/model',
     '/guestbook',
     '/image',
     '/image/compressor',

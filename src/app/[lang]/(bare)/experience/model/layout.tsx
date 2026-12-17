@@ -9,7 +9,7 @@ export const generateMetadata = async ({
   const dictionary = await getDictionary(lang, 'experience/model');
   return {
     title: dictionary['model.title'],
-    description: dictionary['model.subtitle.stack'],
+    description: dictionary['model.description'],
     keywords: dictionary['model.keywords'],
   };
 };

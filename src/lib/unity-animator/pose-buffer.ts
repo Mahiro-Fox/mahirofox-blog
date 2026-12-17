@@ -21,6 +21,7 @@ export function createPoseBuffer(
   const touched = new Int32Array(count);
   const previous = new Int32Array(count);
   const scratch = [0, 0, 0, 0];
+  const hasSwaps = table.refs.some((ref) => ref.ch === 'materialSlot');
   let size = 0,
     previousSize = 0;
   for (let i = 0; i < count; i++) {
@@ -31,6 +32,19 @@ export function createPoseBuffer(
 
   function base(index: number, out: number[]) {
     if (!valid[index]) return false;
+    // 上层退出时让下层当前帧的配件和塑形结果透出。MA 的底层默认曲线
+    // 可能与穿好衣服时的静态值相反，写回静态值会闪一帧并误触发代理参数。
+    if (written[index]) {
+      const ch = table.refs[index].ch;
+      if (
+        ch === 'active' ||
+        ch === 'renderer' ||
+        ch === 'materialSlot' ||
+        ch === 'morph' ||
+        ch === 'param'
+      )
+        return false;
+    }
     const offset = index * 4;
     for (let k = 0; k < 4; k++) out[k] = rest[offset + k];
     return true;
@@ -93,11 +107,18 @@ export function createPoseBuffer(
   }
 
   function visit(write: (index: number, value: number[]) => void) {
-    for (let i = 0; i < size; i++) {
-      const index = touched[i];
-      for (let k = 0; k < 4; k++) scratch[k] = values[index * 4 + k];
-      write(index, scratch);
-    }
+    // 材质开关先于同帧的材质属性曲线生效。
+    for (let pass = hasSwaps ? 0 : 1; pass <= 1; pass++)
+      for (let i = 0; i < size; i++) {
+        const index = touched[i];
+        if (
+          hasSwaps &&
+          (table.refs[index].ch === 'materialSlot') !== (pass === 0)
+        )
+          continue;
+        for (let k = 0; k < 4; k++) scratch[k] = values[index * 4 + k];
+        write(index, scratch);
+      }
   }
 
   return {

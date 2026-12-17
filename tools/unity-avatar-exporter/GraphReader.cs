@@ -94,6 +94,15 @@ namespace AvatarAnimatorExporter
             for (var i = 0; i < layers.Length; i++)
             {
                 var layer = layers[i];
+                // 同步层共用源状态机，但各层的有效片段和行为可以覆盖。
+                var machineIndex = i;
+                for (var depth = 0; layers[machineIndex].syncedLayerIndex >= 0; depth++)
+                {
+                    machineIndex = layers[machineIndex].syncedLayerIndex;
+                    if (machineIndex >= layers.Length || depth >= layers.Length)
+                        throw new InvalidOperationException($"控制器 {controller.name} 的同步层 {i} 引用无效");
+                }
+                var rootMachine = layers[machineIndex].stateMachine;
                 var graph = new LayerGraph
                 {
                     index = i,
@@ -141,12 +150,13 @@ namespace AvatarAnimatorExporter
                 var machinePairs = new List<KeyValuePair<AnimatorStateMachine, MachineRec>>();
                 var rootRec = new MachineRec { id = layer.name, name = layer.name, parent = null };
                 graph.machines.Add(rootRec);
-                machinePairs.Add(new KeyValuePair<AnimatorStateMachine, MachineRec>(layer.stateMachine, rootRec));
+                machinePairs.Add(new KeyValuePair<AnimatorStateMachine, MachineRec>(rootMachine, rootRec));
 
-                CollectStates(layer.stateMachine, layer.name, rootRec, ids, used, machinePairs, graph, ctx);
+                CollectStates(rootMachine, layer.name, rootRec, ids, used, machinePairs, graph, ctx,
+                    machineIndex == i ? null : controller);
 
                 graph.rootMachine = rootRec.id;
-                rootRec.defaultState = DefaultStateId(layer.stateMachine, ids);
+                rootRec.defaultState = DefaultStateId(rootMachine, ids);
                 graph.entryId = rootRec.defaultState;
 
                 var byId = new Dictionary<string, StateRec>();
@@ -209,7 +219,7 @@ namespace AvatarAnimatorExporter
         static void CollectStates(AnimatorStateMachine machine, string prefix, MachineRec machineRec,
             Dictionary<AnimatorState, string> ids, HashSet<string> used,
             List<KeyValuePair<AnimatorStateMachine, MachineRec>> machinePairs, LayerGraph graph,
-            ExportContext ctx)
+            ExportContext ctx, AnimatorController syncedController)
         {
             foreach (var cs in machine.states)
             {
@@ -219,6 +229,10 @@ namespace AvatarAnimatorExporter
                 while (!used.Add(unique)) unique = baseId + "#" + n++;
 
                 ids[cs.state] = unique;
+                var motion = syncedController == null ? cs.state.motion :
+                    syncedController.GetStateEffectiveMotion(cs.state, graph.index);
+                var behaviours = syncedController == null ? cs.state.behaviours :
+                    syncedController.GetStateEffectiveBehaviours(cs.state, graph.index);
                 graph.states.Add(new StateRec
                 {
                     id = unique,
@@ -232,10 +246,10 @@ namespace AvatarAnimatorExporter
                     cycleOffset = cs.state.cycleOffset,
                     cycleOffsetParam = cs.state.cycleOffsetParameterActive ? cs.state.cycleOffsetParameter : null,
                     writeDefaults = cs.state.writeDefaultValues,
-                    clipKey = GraphReader.MotionToClipKey(cs.state.motion, ctx),
-                    tree = GraphReader.MotionToTree(cs.state.motion, ctx),
+                    clipKey = MotionToClipKey(motion, ctx),
+                    tree = MotionToTree(motion, ctx),
                     transitions = new List<TransitionRec>(),
-                    behaviours = ReadBehaviours(cs.state, graph),
+                    behaviours = ReadBehaviours(behaviours),
                 });
             }
 
@@ -256,7 +270,7 @@ namespace AvatarAnimatorExporter
                 machinePairs.Add(new KeyValuePair<AnimatorStateMachine, MachineRec>(cm.stateMachine, childRec));
 
                 CollectStates(cm.stateMachine, prefix + "/" + cm.stateMachine.name, childRec, ids, used,
-                    machinePairs, graph, ctx);
+                    machinePairs, graph, ctx, syncedController);
                 childRec.defaultState = DefaultStateId(cm.stateMachine, ids);
             }
         }
@@ -358,10 +372,10 @@ namespace AvatarAnimatorExporter
             }
         }
 
-        static List<BehaviourRec> ReadBehaviours(AnimatorState state, LayerGraph graph)
+        static List<BehaviourRec> ReadBehaviours(StateMachineBehaviour[] behaviours)
         {
             var list = new List<BehaviourRec>();
-            foreach (var behaviour in state.behaviours)
+            foreach (var behaviour in behaviours)
             {
                 if (behaviour == null) continue;
                 var name = behaviour.GetType().Name;
@@ -471,6 +485,13 @@ namespace AvatarAnimatorExporter
                 param = tree.blendParameter,
                 paramY = is1D ? null : tree.blendParameterY,
             };
+
+            if (tree.blendType == BlendTreeType.Direct)
+            {
+                ctx.directTreeCount++;
+                using (var serialized = new SerializedObject(tree))
+                    rec.normalizeBlendValues = serialized.FindProperty("m_NormalizedBlendValues")?.boolValue ?? false;
+            }
 
             foreach (var child in tree.children)
             {

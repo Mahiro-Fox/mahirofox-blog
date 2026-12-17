@@ -352,7 +352,7 @@ export function createTreeSampler(tree: BlendTreeMotion) {
       weights.fill(0);
       evaluate(param);
       let total = 1;
-      if (blendType !== 'Direct') {
+      if (blendType !== 'Direct' || node.normalizeBlendValues) {
         total = 0;
         for (let i = 0; i < branches.length; i++)
           if (branches[i]) total += weights[i];

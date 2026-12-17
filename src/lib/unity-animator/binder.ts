@@ -16,7 +16,12 @@ import * as THREE from 'three';
 import type { BindingTable } from './bindings';
 import { resolveNode, type NodeIndex } from './bundle';
 import { sampleCurve } from './curve';
-import type { BundleClip } from './types';
+import {
+  createMaterialSlots,
+  type MaterialResources,
+  type SlotIssue,
+} from './material-slots';
+import type { AvatarBundle, BundleClip } from './types';
 
 export interface ApplyStats {
   applied: number;
@@ -54,6 +59,12 @@ function numericProperty(value: unknown): number[] | null {
 }
 
 export interface Binder {
+  dispose(): void;
+  materialIssue(
+    path: string,
+    target: string,
+    id: number
+  ): SlotIssue | undefined;
   table: BindingTable;
   applyResolved(
     index: number,
@@ -72,6 +83,12 @@ export interface Binder {
   base(index: number, out: number[]): boolean;
   /** 静态姿势时把某个槽位写回静止值（writeDefaults 用） */
   resetBinding(index: number, stats: ApplyStats): void;
+  /** 诊断复用实际网格边界，不写入材质或形状。 */
+  hasTarget(
+    path: string,
+    channel: 'renderer' | 'morph' | 'mat',
+    target?: string
+  ): boolean;
 }
 
 export type MorphBinding = {
@@ -107,7 +124,10 @@ export function applyActiveDefaults(
 export function createBinder(
   index: NodeIndex,
   table: BindingTable,
-  onRotation?: (node: THREE.Object3D) => void
+  onRotation?: (node: THREE.Object3D) => void,
+  morphDefaults?: AvatarBundle['defaults']['morph'],
+  rendererDefaults?: AvatarBundle['defaults']['renderer'],
+  resources?: MaterialResources
 ): Binder {
   const refs = table.refs;
   const count = refs.length;
@@ -129,8 +149,23 @@ export function createBinder(
     return nodeCache.get(path) ?? null;
   }
 
-  // 同一节点下的所有形状和材质共用一次网格遍历。
+  // 一个 Unity 渲染器可拆成多个 glTF primitive。遇到另一渲染器时停止，
+  // 避免父件的开关、同名形状或材质写入独立子件。
   const objects = refs.map((ref) => node(ref.path));
+  const renderers = new Map<THREE.Object3D, boolean>();
+  for (const [path, enabled] of Object.entries(rendererDefaults ?? {})) {
+    const object = node(path);
+    if (object) renderers.set(object, enabled);
+  }
+  for (let i = 0; i < count; i++) {
+    const object = objects[i];
+    if (
+      (refs[i].ch === 'renderer' || refs[i].ch === 'materialSlot') &&
+      object &&
+      !renderers.has(object)
+    )
+      renderers.set(object, true);
+  }
   const meshCache = new WeakMap<THREE.Object3D, THREE.Mesh[]>();
   const materialCache = new WeakMap<THREE.Object3D, LilToonLike[]>();
   function meshesUnder(object: THREE.Object3D): THREE.Mesh[] {
@@ -138,30 +173,62 @@ export function createBinder(
     if (cached) return cached;
     const meshes: THREE.Mesh[] = [];
     meshCache.set(object, meshes);
-    object.traverse((child) => {
+    function visit(child: THREE.Object3D) {
+      if (child !== object && renderers.has(child) && renderers.has(object))
+        return;
       const mesh = child as THREE.Mesh;
       if (mesh.isMesh) meshes.push(mesh);
-    });
+      for (const next of child.children) visit(next);
+    }
+    visit(object);
     return meshes;
   }
 
-  function findMorph(object: THREE.Object3D | null, name: string) {
+  // visible 控制整棵子树。仅禁用渲染器时清空网格的相机层，保留子件和原始层掩码。
+  const masks = new WeakMap<THREE.Mesh, number>();
+  function setRenderer(object: THREE.Object3D, enabled: boolean) {
+    for (const mesh of meshesUnder(object)) {
+      if (!masks.has(mesh)) masks.set(mesh, mesh.layers.mask);
+      mesh.layers.mask = enabled ? masks.get(mesh)! : 0;
+    }
+  }
+  for (const [object, enabled] of renderers)
+    if (!enabled) setRenderer(object, false);
+
+  function findMorph(
+    object: THREE.Object3D | null,
+    name: string,
+    global = false
+  ) {
     const bindings: MorphBinding[] = [];
-    if (object)
-      for (const mesh of meshesUnder(object)) {
+    if (object) {
+      function collect(mesh: THREE.Mesh) {
         const target = mesh.morphTargetDictionary?.[name];
         const influences = mesh.morphTargetInfluences;
         if (target !== undefined && influences)
           bindings.push({ influences, index: target });
       }
+      if (global) object.traverse((child) => collect(child as THREE.Mesh));
+      else for (const mesh of meshesUnder(object)) collect(mesh);
+    }
     return bindings;
+  }
+
+  // 先恢复预制体塑形，再抓取静止值。没有动画曲线的形状也需要初始化。
+  for (const [path, weights] of Object.entries(morphDefaults ?? {})) {
+    const object = node(path);
+    for (const [name, weight] of Object.entries(weights)) {
+      for (const sink of findMorph(object, name)) {
+        sink.influences[sink.index] = weight;
+      }
+    }
   }
 
   // 优先使用导出曲线的精确路径。仅口型使用的名称才回退到整个模型。
   function morphSinks(name: string): MorphBinding[] {
     let sinks = morphSinkCache.get(name);
     if (!sinks) {
-      sinks = findMorph(node(''), name);
+      sinks = findMorph(node(''), name, true);
       morphSinkCache.set(name, sinks);
     }
     return sinks;
@@ -181,6 +248,20 @@ export function createBinder(
     return list;
   }
 
+  const slots = resources
+    ? createMaterialSlots(
+        index.nodes.get('')!,
+        table,
+        resources,
+        (path) => (index.duplicates.includes(path) ? null : node(path)),
+        meshesUnder,
+        findMaterials
+      )
+    : undefined;
+  const hasSwaps = refs.some((ref) => ref.ch === 'materialSlot');
+  const swaps = refs.map((ref) =>
+    ref.ch === 'materialSlot' ? slots?.get(ref.path, ref.target!) : undefined
+  );
   for (let i = 0; i < count; i++) {
     const ref = refs[i];
     if (ref.ch === 'morph') {
@@ -199,6 +280,7 @@ export function createBinder(
     if (baseReady[i]) return true;
     const ref = refs[i];
     const base = i * MAX_ARITY;
+    if (ref.ch === 'param') return false;
 
     if (ref.ch === 'rot' || ref.ch === 'pos' || ref.ch === 'scale') {
       const object = objects[i];
@@ -217,6 +299,14 @@ export function createBinder(
         bases[base + 1] = object.scale.y;
         bases[base + 2] = object.scale.z;
       }
+    } else if (ref.ch === 'materialSlot') {
+      const slot = swaps[i];
+      if (!slot) return false;
+      bases[base] = slot.rest;
+    } else if (ref.ch === 'renderer') {
+      const object = objects[i];
+      if (!object || !meshesUnder(object).length) return false;
+      bases[base] = renderers.get(object) ? 1 : 0;
     } else if (ref.ch === 'active') {
       const object = objects[i];
       if (!object) return false;
@@ -288,14 +378,15 @@ export function createBinder(
     stats.applied++;
   }
 
-  function applyActive(
+  function applyVisibility(
     i: number,
     values: number[],
     weight: number,
     stats: ApplyStats
   ) {
     const object = objects[i];
-    if (!object) {
+    const renderer = refs[i].ch === 'renderer';
+    if (!object || (renderer && !meshesUnder(object).length)) {
       stats.missingNode++;
       return;
     }
@@ -304,7 +395,8 @@ export function createBinder(
       const base = bases[i * MAX_ARITY];
       value = base + (value - base) * weight;
     }
-    object.visible = value > 0.5;
+    if (renderer) setRenderer(object, value > 0.5);
+    else object.visible = value > 0.5;
     stats.applied++;
   }
 
@@ -384,6 +476,16 @@ export function createBinder(
   ) {
     if (index < 0 || index >= count) return;
     const channel = refs[index].ch;
+    // 单片段预览不驱动 Animator 参数，也不能把参数当作根节点变换。
+    if (channel === 'param') return;
+    if (channel === 'materialSlot') {
+      const slot = swaps[index];
+      if (!objects[index]) stats.missingNode++;
+      else if (!slot || !slot.apply(weight >= 0.5 ? values[0] : slot.rest))
+        stats.missingMaterial++;
+      else stats.applied++;
+      return;
+    }
     if (channel === 'morph') {
       applyMorph(index, values, weight, stats);
       return;
@@ -392,8 +494,8 @@ export function createBinder(
       applyMaterial(index, values, weight, stats);
       return;
     }
-    if (channel === 'active') {
-      applyActive(index, values, weight, stats);
+    if (channel === 'active' || channel === 'renderer') {
+      applyVisibility(index, values, weight, stats);
       return;
     }
     applyTransform(index, values, weight, stats);
@@ -417,17 +519,21 @@ export function createBinder(
     const stats = emptyStats();
 
     const compiled = table.compiled(clip);
-    for (let i = 0; i < clip.curves.length; i++) {
-      const curve = clip.curves[i];
-      const index = compiled ? compiled.slots[i] : table.indexOf(curve);
-      if (index < 0) {
-        stats.missingNode++;
-        continue;
-      }
+    // 槽位先于数值属性写入，避免切换帧仍在修改上一份材质。
+    for (let pass = hasSwaps ? 0 : 1; pass <= 1; pass++)
+      for (let i = 0; i < clip.curves.length; i++) {
+        const curve = clip.curves[i];
+        if (hasSwaps && (curve.ch === 'materialSlot') !== (pass === 0))
+          continue;
+        const index = compiled ? compiled.slots[i] : table.indexOf(curve);
+        if (index < 0) {
+          stats.missingNode++;
+          continue;
+        }
 
-      sampleCurve(curve, time, scratch, compiled?.arities[i]);
-      applyResolved(index, scratch, 1, stats);
-    }
+        sampleCurve(curve, time, scratch, compiled?.arities[i]);
+        applyResolved(index, scratch, 1, stats);
+      }
 
     return stats;
   }
@@ -437,6 +543,23 @@ export function createBinder(
 
   return {
     table,
+    dispose: () => slots?.dispose(),
+    materialIssue(path, target, id) {
+      const slot = slots?.get(path, target);
+      return slot ? slot.issue(id) : 'slotMissing';
+    },
+    hasTarget(path, channel, target = '') {
+      const object = node(path);
+      if (!object) return false;
+      if (channel === 'renderer') return meshesUnder(object).length > 0;
+      if (channel === 'morph') return findMorph(object, target).length > 0;
+      return findMaterials(object).some((material) =>
+        material.setProperty
+          ? !material.getProperty || material.getProperty(target) !== undefined
+          : target === '_Color' &&
+            material instanceof THREE.MeshStandardMaterial
+      );
+    },
     applyResolved,
     applyClipAt,
     node,

@@ -32,6 +32,7 @@ import {
   radialFill,
   radialWrites,
   unitToHeight,
+  WHEEL_MAX_OPTIONS,
   wheelLayout,
   wheelSlotAt,
   type MenuIndex,
@@ -51,6 +52,7 @@ const QUICK_PAGE_ID = '__quick__';
 
 type WheelSlot =
   | { kind: 'back' }
+  | { kind: 'more' }
   | { kind: 'quick' }
   | { kind: 'control'; control: MenuControl }
   | { kind: 'height' }
@@ -108,6 +110,7 @@ export function ExpressionWheel({
   height,
   baseHeight,
   onWrite,
+  onHold,
   onHeightChange,
   onResetAvatar,
   onResetHeight,
@@ -124,6 +127,7 @@ export function ExpressionWheel({
   /** 模型原始身高（米），决定高度滑杆的默认显示 */
   baseHeight: number | null;
   onWrite: (writes: ParamWrite[]) => void;
+  onHold: (name: string, value: number) => () => void;
   onHeightChange: (next: number) => void;
   onResetAvatar: () => void;
   onResetHeight: () => void;
@@ -136,7 +140,9 @@ export function ExpressionWheel({
   const docked = mode === 'docked';
   const t = useT();
   const rootId = index.root?.id ?? index.menu.root;
-  const [stack, setStack] = useState<string[]>([rootId]);
+  const [stack, setStack] = useState<
+    { id: string; offset: number; control?: MenuControl }[]
+  >([{ id: rootId, offset: 0 }]);
   const [hoverSlot, setHoverSlot] = useState<number | null>(null);
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
   const [preview, setPreview] = useState<Record<string, number>>({});
@@ -153,7 +159,7 @@ export function ExpressionWheel({
     startY: number;
   } | null>(null);
 
-  const pageId = stack[stack.length - 1];
+  const { id: pageId, offset } = stack[stack.length - 1];
   const quickPage = pageId === QUICK_PAGE_ID;
   const page = quickPage ? null : (index.pages.get(pageId) ?? index.root);
   const quickLabel = t('model.wheel.quickActions');
@@ -175,20 +181,22 @@ export function ExpressionWheel({
     return pageId === rootId ? [{ kind: 'quick' }, ...controls] : controls;
   }, [page, pageId, quickPage, rootId]);
 
-  const layout = useMemo(() => wheelLayout(options.length), [options.length]);
-  const slots = useMemo<WheelSlot[]>(
-    () => [{ kind: 'back' }, ...options.slice(0, layout.shown)],
-    [layout.shown, options]
-  );
-  const step = layout.step;
+  const slots = useMemo<WheelSlot[]>(() => {
+    const visible = options.slice(offset, offset + WHEEL_MAX_OPTIONS);
+    // 根页插入基础选项后，原来的第八个控件仍应可达。
+    if (offset + visible.length < options.length)
+      visible[visible.length - 1] = { kind: 'more' };
+    return [{ kind: 'back' }, ...visible];
+  }, [options, offset]);
   const optionCount = slots.length - 1;
+  const step = wheelLayout(optionCount).step;
 
   // 换页后指针还在旧位置，旧扇区下标会错位高亮；清掉等下一次 pointermove 重算
   useEffect(() => {
     setHoverSlot(null);
     setPreview({});
     setHeightPreview(null);
-  }, [pageId]);
+  }, [pageId, offset]);
 
   const typeOf = useCallback(
     (name: string) => menuParamType(index, bundle, name),
@@ -206,12 +214,27 @@ export function ExpressionWheel({
     noticeTimer.current = setTimeout(() => setNotice(null), 2200);
   }, []);
 
-  useEffect(
-    () => () => {
+  // 进入子菜单或拖动 Puppet 时激活主参数，返回、关闭和取消拖动时释放。
+  useEffect(() => {
+    const held = new Map<string, number>();
+    for (const { control } of stack)
+      if (control?.param) held.set(control.param, control.value ?? 1);
+    const drag = dragSlot == null ? null : dragRef.current?.control;
+    if (drag?.param) held.set(drag.param, drag.value ?? 1);
+    const release = [...held].map(([name, value]) => onHold(name, value));
+    return () => {
+      for (const end of release) end();
+    };
+  }, [dragSlot, onHold, stack]);
+
+  const buttons = useRef(new Map<string, () => void>());
+  useEffect(() => {
+    const pending = buttons.current;
+    return () => {
       if (noticeTimer.current) clearTimeout(noticeTimer.current);
-    },
-    []
-  );
+      for (const end of pending.values()) end();
+    };
+  }, []);
 
   const activate = useCallback(
     (slot: WheelSlot) => {
@@ -221,13 +244,38 @@ export function ExpressionWheel({
           else onClose();
           return;
         case 'quick':
-          setStack((prev) => [...prev, QUICK_PAGE_ID]);
+          setStack((prev) => [...prev, { id: QUICK_PAGE_ID, offset: 0 }]);
+          return;
+        case 'more':
+          setStack((prev) => [
+            ...prev,
+            { id: pageId, offset: offset + WHEEL_MAX_OPTIONS - 1 },
+          ]);
           return;
         case 'control': {
           const control = slot.control;
           if (control.type === 'SubMenu') {
-            if (control.page && index.pages.has(control.page))
-              setStack((prev) => [...prev, control.page as string]);
+            const id = control.page;
+            if (id && index.pages.has(id))
+              setStack((prev) => [...prev, { id, offset: 0, control }]);
+            return;
+          }
+          const name = control.param;
+          if (
+            control.type === 'Button' &&
+            name &&
+            (control.value ?? 1) !== 0 &&
+            typeOf(name) !== 'trigger'
+          ) {
+            buttons.current.get(name)?.();
+            const release = onHold(name, control.value ?? 1);
+            const end = () => {
+              clearTimeout(timer);
+              buttons.current.delete(name);
+              release();
+            };
+            const timer = setTimeout(end, 200);
+            buttons.current.set(name, end);
             return;
           }
           onWrite(
@@ -259,6 +307,9 @@ export function ExpressionWheel({
       onResetAvatar,
       onResetHeight,
       onWrite,
+      onHold,
+      offset,
+      pageId,
       showNotice,
       stack.length,
       t,
@@ -380,10 +431,12 @@ export function ExpressionWheel({
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', up);
+    window.addEventListener('blur', up);
     return () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
+      window.removeEventListener('blur', up);
     };
   }, [dragSlot, onHeightChange, onWrite, pointerUnit, typeOf]);
 
@@ -407,7 +460,7 @@ export function ExpressionWheel({
   const crumbs = useMemo(
     () =>
       stack
-        .map((id) =>
+        .map(({ id }) =>
           id === QUICK_PAGE_ID ? quickLabel : (index.pages.get(id)?.name ?? id)
         )
         .filter((name, i, list) => name && list.indexOf(name) === i),
@@ -427,6 +480,8 @@ export function ExpressionWheel({
     switch (slot.kind) {
       case 'back':
         return { glyph: '↩', glyphSize: 26, label: t('model.wheel.back') };
+      case 'more':
+        return { glyph: '→', glyphSize: 26, label: t('model.wheel.more') };
       case 'quick':
         return { glyph: '⚡', glyphSize: 24, label: quickLabel };
       case 'height': {
@@ -643,13 +698,6 @@ export function ExpressionWheel({
           role="status"
         >
           {notice}
-        </p>
-      )}
-      {layout.overflow > 0 && (
-        <p
-          className={`text-muted-foreground text-[10px] ${docked ? 'bg-background/85 rounded-md px-2 py-0.5' : ''}`}
-        >
-          {t('model.wheel.overflow', { count: layout.overflow })}
         </p>
       )}
     </div>

@@ -104,6 +104,42 @@ function minimalBundle(over: Partial<AvatarBundle> = {}): AvatarBundle {
 }
 
 describe('bundle 解析', () => {
+  it('v13 材质槽只接受离散曲线和有效资源编号，允许空引用', () => {
+    const raw = parseBundle(minimalBundle());
+    raw.version = 13;
+    raw.materials = ['Hat'];
+    raw.defaults.renderer = { khr_hat: true };
+    raw.defaults.materialSlots = { khr_hat: [0] };
+    const curve = raw.clips.c_hat_on.curves[0];
+    curve.ch = 'materialSlot';
+    curve.target = '0';
+    curve.v = [-1];
+    expect(parseBundle(raw).materials).toEqual(['Hat']);
+    curve.v = [1];
+    expect(() => parseBundle(raw)).toThrow(/材质引用/);
+    curve.v = [0];
+    curve.mode = 'linear';
+    expect(() => parseBundle(raw)).toThrow(/材质引用/);
+  });
+
+  it('v12 独立校验渲染器默认值和离散开关', () => {
+    const raw = parseBundle(minimalBundle());
+    raw.version = 12;
+    raw.defaults.renderer = { khr_hat: false };
+    const curve = raw.clips.c_hat_on.curves[0];
+    curve.ch = 'renderer';
+    expect(parseBundle(raw).defaults.renderer?.khr_hat).toBe(false);
+    expect(() => parseBundle({ ...raw, version: 11 })).toThrow(/渲染器/);
+    curve.mode = 'linear';
+    expect(() => parseBundle(raw)).toThrow(/渲染器/);
+    expect(() =>
+      parseBundle({
+        ...raw,
+        defaults: { active: {}, renderer: { khr_hat: 1 } },
+      })
+    ).toThrow(/默认开关/);
+  });
+
   it('v9 转移按秒兼容，补齐状态和子机器的缺省值', () => {
     const raw = minimalBundle({ version: 9 });
     const layer = raw.playables[0].layers[0];

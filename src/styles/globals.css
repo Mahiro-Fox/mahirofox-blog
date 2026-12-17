@@ -43,6 +43,15 @@
   --color-brand-pinterest: var(--brand-pinterest);
   --color-brand-x: var(--brand-x);
   --animate-marquee: marquee var(--duration) infinite linear;
+  --animate-progress: progress-slide 1.35s ease-in-out infinite;
+  @keyframes progress-slide {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(300%);
+    }
+  }
   --animate-marquee-vertical: marquee-vertical var(--duration) linear infinite;
   @keyframes marquee {
     from {

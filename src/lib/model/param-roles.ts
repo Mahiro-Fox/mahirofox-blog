@@ -236,8 +236,13 @@ export function analyzeParamUsage(
           const clip = bundle.clips[clipKey];
           if (!clip) return;
           for (const curve of clip.curves) {
-            if (curve.ch === 'active') result.active.add(curve.path);
-            else if (curve.ch === 'morph' || curve.ch === 'mat')
+            if (curve.ch === 'active' || curve.ch === 'renderer')
+              result.active.add(curve.path);
+            else if (
+              curve.ch === 'morph' ||
+              curve.ch === 'mat' ||
+              curve.ch === 'materialSlot'
+            )
               result.driven.add(`${curve.path}|${curve.target ?? ''}`);
           }
         });

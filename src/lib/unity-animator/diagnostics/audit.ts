@@ -8,7 +8,6 @@ export function auditAnimator(bundle: AvatarBundle, index: NodeIndex) {
   const reverse: string[] = [];
   const loopExit: string[] = [];
   const unsupportedTrees = new Set<string>();
-  const missingClips = new Set<string>();
   let treeCount = 0;
   let nestedCount = 0;
   let writeDefaults = 0;
@@ -35,11 +34,7 @@ export function auditAnimator(bundle: AvatarBundle, index: NodeIndex) {
   }
   function visit(motion: Motion | null, path: string, depth: number) {
     if (!motion) return;
-    if (motion.kind === 'clip') {
-      if (depth && !bundle.clips[motion.clip])
-        missingClips.add(path + ' → ' + motion.clip);
-      return;
-    }
+    if (motion.kind === 'clip') return;
     treeCount++;
     if (depth) {
       nestedCount++;
@@ -106,7 +101,7 @@ export function auditAnimator(bundle: AvatarBundle, index: NodeIndex) {
     reverse,
     loopExit,
     unsupportedTrees: [...unsupportedTrees],
-    dangling: [...findDanglingRefs(bundle), ...missingClips],
+    dangling: findDanglingRefs(bundle),
     missingPaths: [...paths].filter((p) => !index.nodes.has(p)),
     duplicates: index.duplicates,
     unsupportedConstraints: [
