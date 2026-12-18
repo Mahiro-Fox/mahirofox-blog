@@ -26,6 +26,8 @@ import {
   type CachedModelAssets,
   type ParamSnapshotTarget,
 } from '@/lib/model/idb';
+import type { InteractionDebug } from '@/lib/model/interaction-debug';
+import type { InteractionMode } from '@/lib/model/interaction-input';
 import {
   trackModelDownload,
   type ModelDownload,
@@ -67,6 +69,7 @@ import { AssetLoader } from './_components/asset-loader';
 import { CompatibilityPanel } from './_components/compatibility-panel';
 import { ExpressionWheel } from './_components/expression-wheel';
 import { GesturePad, type GestureParam } from './_components/gesture-pad';
+import { InteractionPanel } from './_components/interaction-panel';
 import type { LabControls, LabMode, LabStats } from './_components/lab-canvas';
 import { ModelGuide } from './_components/model-guide';
 import { ModelLoading } from './_components/model-loading';
@@ -167,7 +170,14 @@ export function Model() {
   const [weights, setWeights] = useState<Record<string, number> | null>(null);
   // 调试面板（参数表 / 状态检查器 / 帧统计）默认收起：不懂 Unity 的人看这些只有噪音
   const [debug, setDebug] = useState(false);
+  const [interactionDebug, setInteractionDebug] =
+    useState<InteractionDebug | null>(null);
   const [wheelOpen, setWheelOpen] = useState(false);
+  const [interactionMode, setInteractionMode] = useState<InteractionMode>({
+    contacts: false,
+    drag: false,
+    tag: '',
+  });
   const [guideOpen, setGuideOpen] = useState(false);
   const guideChecked = useRef(false);
   // 画布容器尺寸：够宽够高时轮盘贴右下角按钮展开，窄屏回退居中弹窗
@@ -202,6 +212,7 @@ export function Model() {
   // 旧 Canvas 的清理可能晚于新 Canvas 挂载，回调只接受当前实例。
   const generation = useRef(0);
   const restartCanvas = useCallback(() => {
+    setInteractionMode({ contacts: false, drag: false, tag: '' });
     animatorRef.current = null;
     setAudit(undefined);
     controls.current.time = 0;
@@ -653,7 +664,7 @@ export function Model() {
   );
   const params = useMemo(() => (bundle ? avatarParams(bundle) : []), [bundle]);
 
-  /** 功能轮盘：菜单页面表；没有菜单（v9 之前导出 / 没配）时整块不渲染 */
+  /** 仅含交互配置的头像也可以打开基础选项。 */
   const menu = useMemo(() => (bundle ? indexMenu(bundle) : null), [bundle]);
 
   // 参数用法 / 常用区推荐：只依赖 bundle 内容，换模型自动适配
@@ -1221,6 +1232,10 @@ export function Model() {
                 }
               >
                 <LabCanvas
+                  interactionDebug={
+                    debug && mode === 'stack' ? interactionDebug : null
+                  }
+                  interactionMode={interactionMode}
                   key={`${canvasKey}:${source}`}
                   bundle={bundle}
                   url={bundle.avatar.vrm}
@@ -1321,6 +1336,8 @@ export function Model() {
 
             {wheelOpen && menu && bundle && wheelDocked && (
               <ExpressionWheel
+                interactionMode={mode === 'stack' ? interactionMode : null}
+                onInteractionMode={setInteractionMode}
                 mode="docked"
                 size={wheelSize}
                 bundle={bundle}
@@ -1458,6 +1475,14 @@ export function Model() {
                     </dl>
                   )}
 
+                  {audit && mode === 'stack' && (
+                    <InteractionPanel
+                      key={'interaction-' + canvasKey}
+                      mode={interactionMode}
+                      available={!!bundle.interactions}
+                      onDebug={setInteractionDebug}
+                    />
+                  )}
                   {audit && (
                     <CompatibilityPanel key={canvasKey} audit={audit} />
                   )}
@@ -1657,6 +1682,8 @@ export function Model() {
 
       {wheelOpen && menu && bundle && !wheelDocked && (
         <ExpressionWheel
+          interactionMode={mode === 'stack' ? interactionMode : null}
+          onInteractionMode={setInteractionMode}
           mode="modal"
           bundle={bundle}
           index={menu}

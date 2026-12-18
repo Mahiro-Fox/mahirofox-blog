@@ -7,11 +7,11 @@
 - **M0～M5 已完成**。支持 Unity 导出、五层播放栈、约束、功能轮盘和调试面板。
 - **M6.0～M6.8 已实现**。已重构姿势对照、人形烘焙、状态机、混合、约束、VRM 调度和绑定缓存。M6.8 性能收益待实测。
 - **M7.0～M7.6.1 手测通过，M7.7 已实现，待 Unity 联调**。Salt 初始眼部扭曲已修复，曲线首键之前保持首值。
-- **M6.9 Kaguya 专项仍排最后**。先对照原控制器，再在副本上评估 AFK、镜像和嵌套树简化，验证参数与视觉行为等价。
+- **M8.0～M8.4 手测通过，M8.5 已实现，待手测**。下一步为 M8.6 Kaguya 适配。
 
-## 2. M7 Modular Avatar 兼容性
+## 2.1 M7 Modular Avatar 兼容性
 
-M7.0 按 Modular Avatar 1.18.7 和 NDMF 1.14.8 的接口实现。M7.8 待开发。Raw 手动合并仅覆盖部分 Merge Animator 场景，见 §5。
+M7.0 按 Modular Avatar 1.18.7 和 NDMF 1.14.8 的接口实现。Raw 手动合并仅覆盖部分 Merge Animator 场景，见 §5。
 
 在临时头像副本上调用 NDMF 的 VRChat 构建流程，从处理后的 Avatar Descriptor 读取控制器、菜单和参数。浏览器继续消费 Bundle 与 VRM。先验证现有 VRM 的绑定，再让两份资产从同一副本导出。
 
@@ -26,7 +26,6 @@ M7.0 按 Modular Avatar 1.18.7 和 NDMF 1.14.8 的接口实现。M7.8 待开发�
 | M7.6 统一导出 | P1 | 共用一次 NDMF 构建，生成匹配的 Bundle、VRM 和诊断报告，生成失败保留旧配对。 |
 | M7.6.1 导出器独立化 | P1 | 内置头像转换、VRM 1.0 和 lilToon 序列化源码。直接注册动画材质，移除 Mochiya 插件依赖、临时 MaterialSetter 和 VRM 二次改写。 |
 | M7.7 骨架与物理 | P1 | 对照 Merge Armature、Bone Proxy、Scale Adjuster 处理后的节点路径、蒙皮、缩放、约束和弹簧。验证衣服跟随、挂件位置及 AFK 往返。 |
-| M7.8 多模型回归 | P1 | 用 Chibi_Eku、Eku、Koharu、Kipfel、Chocolat 对照 Unity。覆盖新旧包、无 MA 工程、切换与重载，记录插件版本、性能、已知差异和未支持项。 |
 
 ### 导出模式与验收边界
 
@@ -88,18 +87,57 @@ M7.0 按 Modular Avatar 1.18.7 和 NDMF 1.14.8 的接口实现。M7.8 待开发�
 - Chibi_Eku 反复换装、抬手、进入并退出 AFK，核对袖口跟随、挂件位置和耳尾回弹。Salt 或 Plum 检查显式 `TargetTransform` 的约束。网页求解 Parent、Position 和 Rotation，Aim、Scale、局部求解与世界冻结仍有兼容性提示。
 - 单独在测试副本被蒙皮引用的前臂骨上添加 MA Scale Adjuster，设为 (1.1, 1, 0.9)。对照 Unity 检查缩放和旋转，`rig.scaleProxies` 应显示相同缩放和非零 `skinSlots`。Scale Adjuster 通过蒙皮代理生效，独立于 VRC Scale Constraint。
 
+## 2.2 M8 交互系统
+
+在功能轮盘的「基础选项」中提供交互模式，可分别开关 Clickable Contacts 和动骨拖拽。暂不实现 Pose Avatar。旧 Bundle 缺少交互数据时保留原有播放和相机操作。
+
+| 阶段 | 交付与验收 |
+| --- | --- |
+| M8.0 交互数据导出 | 从构建副本导出 Contact Receiver 的节点、形状、偏移、标签、启用状态、接收类型和参数，以及 PhysBone 的骨骼链、抓取权限、半径、拖动系数、角度限制和参数名。核对 VRM 节点映射。 |
+| M8.1 交互模式 | 接入轮盘开关和鼠标射线拾取。命中可交互区域时接管左键，拖动空白处仍可旋转相机。松手、失焦、关闭模式或切换模型时释放输入。 |
+| M8.2 Clickable Contacts | 支持 Constant 持续触发、OnEnter 单次触发、Proximity 深度映射。按接收器配置写入 Animator 参数。用 Chibi_Eku 验证点击头部触发 `Head_Contact`，移开或松手后恢复。 |
+| M8.3 动骨拖拽 | 拾取允许抓取的耳朵、尾巴和头发等骨骼链。将鼠标移动映射到三维目标，保持骨段长度并遵守角度限制，禁止抓取的骨骼不响应。 |
+| M8.4 物理与动画交接 | 协调 Animator、拖拽和弹簧求解，更新抓取相关参数。验证手势动画期间拖动耳尾，松手后自然回弹，无跳变或残留偏移。 |
+| M8.5 交互诊断 | 调试面板可视化接触区域、可抓取骨段和当前命中目标，显示参数变化及路径缺失、歧义和未支持配置。 |
+| M8.6 Kaguya 适配 | 先对照原控制器定位差异，再在副本上评估 AFK、镜像和嵌套 BlendTree 的简化方案。对照相同输入下的状态转移、参数与画面，确认行为等价。 |
+
+### M8.0 统一导出验收
+
+- 完整同步导出器（含 `Exporter.Interactions.cs` 和 `Vrm/`），用 Auto 或 NDMF 统一导出 Chibi_Eku。检查 v14 的 `interactions.contacts` 中 `Head_Contact` 为 Proximity，含 Hand、Finger 标签，允许他人、不允许自己。
+- 检查 `interactions.physBones` 中耳尾链的关节顺序、抓取权限和半径。对照诊断报告的 `interactions`、`rig` 和 `issues`，排查缺失、歧义、未映射及弹簧顺序不一致。
+- 网页加载新包和旧包。Chibi_Eku 右手归零，左手依次切换 2、4、7、0，确认微笑、眨眼、抬耳摇尾和恢复。
+
+### M8.1～M8.2 鼠标接触验收
+
+- 在播放栈模式打开「功能轮盘 → 基础选项 → 交互模式 → 点击接触」，关闭轮盘。鼠标作为他人，默认不限标签，可点「接触标签」循环筛选。只在按下时命中有效区域才接管左键。空白旋转、右键平移和滚轮缩放应保持正常。
+- Chibi_Eku 关闭 AFK，按住头部，观察 `Head_Contact` 随射线靠近中心升高。超过 0.1 时，`ContactType` 取 1 或 2 分别进入 Relax 或 Angry。移开、松开、失焦、关闭模式、切到单片段或重置后检查无残留。
+- `src/lib/model/clickable-contacts.ts` 按接收器体积拾取，不做网格遮挡、速度或人脸模拟。Constant 持续输入，OnEnter 每次进入输入一帧，Proximity 按深度输入。同参数取最大值，仅覆盖 Animator 的读取，不写入保存快照。
+
+### M8.3～M8.4 动骨拖拽验收
+
+- 沿用 Chibi_Eku 的 v14 统一导出。在「基础选项 → 交互模式」开启「动骨拖拽」，关轮盘后从侧面拖耳朵、头发，从背后拖尾巴。左手切到 7 重试，松手后应回到当前抬耳摇尾动作。再切回 0，确认没有残留旋转。
+- 同时开启点击接触，重叠位置单击触发表情，移动超过 4 个 CSS 像素改为抓取。验证空白拖动、失焦、关闭交互、重置和切换模型。旧包及禁止抓取的链不接管相机。
+- `interaction-input.ts` 共用指针捕获。`bone-drag.ts` 按实际 VRM 父子骨段拾取，沿视平面移动目标，CCD 只改变旋转。用当帧姿势作为角度限制参考，显示时叠加偏移、下帧求值前还原。
+- 拖动和释放共用逐节角弹簧，参考 VRM 刚度、阻力和链上深度，独立于原弹簧积分状态。对比拖住尾巴中段停稳后松手和快速横甩松手，检查末段滞后、过冲、衰减及回弹中再次抓取的连续性。
+- 有 PhysBone 参数前缀且 Animator 声明对应参数时，抓取临时写入 `_IsGrabbed`、`_Angle`（最大附加转角除以 180°），固定骨长下 `_Stretch`、`_Squish` 为 0。释放时恢复底值。Chibi_Eku 无此参数前缀。
+
+### M8.5 交互诊断验收
+
+- Chibi_Eku v14 在播放栈模式打开齿轮 → 交互诊断。分别开关青色接触区域和紫色可抓取骨段。轮盘交互关闭时仅预览，悬停显示白色，开启后按住头部或拖动尾巴时命中区域变橙。检查节点路径、`Head_Contact` 实时值及释放前后的对照。
+- 左手 7 时检查线框跟随耳尾。收起面板后线框消失，鼠标操作仍按轮盘设置生效。兼容性报告支持筛选与导出交互路径、参数、未匹配动骨链和未支持配置。旧包应提示缺少交互数据。
+
 ## 3. 架构与边界
 
 - Unity 导出器读取头像，在副本上处理构建与烘焙。禁止修改源 Prefab、控制器和动画资产。
 - 网页只加载 `bundle.json` 与 VRM。页面通过 Animator 接口驱动参数和播放，不直接操作状态机内部数据。
 - CI 和网页运行时不依赖 Unity。本阶段不改 Go 后端、数据库或 R2 路径，不包含部署。
 
-## 4. 数据契约：`bundle.json` v13
+## 4. 数据契约：`bundle.json` v14
 
 路径：`public/avatar/<slug>/bundle.json`（本地测试用）。
 字段名与 `src/lib/unity-animator/types.ts` 一一对应，改字段必须同步改导出器的序列化代码。
 
-运行时接受 `v6–v13`（`MIN_BUNDLE_VERSION = 6`）。v7 的 `constraints` 缺省补 `[]`，
+运行时接受 `v6–v14`（`MIN_BUNDLE_VERSION = 6`）。v7 的 `constraints` 缺省补 `[]`，
 v8 的 `timeParam` / `lipsync` 缺省分别是 `null` / `{ mode: 'None', visemes: [] }`；
 v9 的 `menu` 缺省 `null`（无菜单的 bundle 不显示轮盘入口，退回参数分组面板）。
 v11 新增根节点浮点参数曲线 `ch=param` 和 Direct 的 `normalizeBlendValues`。参数曲线参与层混合和 Write Defaults，提交后供下一帧状态机读取，不写场景变换。单片段预览跳过参数写入。旧包需重新导出才能补齐缺失曲线。
@@ -109,6 +147,11 @@ v12 新增 `defaults.renderer`（MeshRenderer 和 SkinnedMeshRenderer 路径 →
 M7.4 向 v12 添加可选诊断字段 `build.mode/before/after`、`layer.controller` 和 `clip.unsupported`。旧包仍可检查已有绑定，无法还原导出时丢弃的曲线。
 
 v13 用 `materials` 的下标标识材质，`-1` 表示空引用。`defaults.materialSlots` 按渲染器路径保存槽位数组。`materialSlot` 的 `target` 是从 0 开始的十进制槽号字符串，`v` 为资源编号。层内选择权重最高的引用，同权重取后者，层间覆盖权重达到 0.5 时切换。
+
+v14 的可选字段 `interactions` 由 `interactions.ts` 校验。组件宿主 `path` 与实际 `root` 均相对头像根，空串指头像本身。`enabled` 为组件开关，`active` 为初始层级激活状态。局部偏移和四元数已换算到 VRM 坐标系。
+
+- `contacts[]` 记录形状、接收类型、标签、权限和参数。`physBones[].allowGrabbing` 保留 SDK 枚举字符串 False / True / Other，Other 时读取 `grabFilter`。
+- `physBones[].chains[].spring` 是 VRMC_springBone 弹簧数组下标。`joints` 按 VRM 顺序保存路径，按转换时的深度比例 `ratio` 烘焙半径与角度限制，角度单位为度。合成末端只含路径和 `endpoint: true`。仅 Bundle 或未转换的组件没有对应链，禁止按名称推断。
 
 v10 的新增字段见下表。v6–v9 加载时补齐兼容值，原始单位和旧曲线中的烘焙误差只能通过重新导出恢复。
 
@@ -723,4 +766,4 @@ pnpm avatar:diagnose koharu --reference D:/captures/koharu.poses.json
 - **姿势对照**。基准 v1 以 60 Hz 回放独立 Base 和 Gesture 控制器，默认告警阈值为 1° 和 1 mm。缺少基准时仅做结构诊断。FX、换装、约束及物理需另行验收。
 - **交互回归**。核对默认站姿、左右手 0～7、松手恢复、配件互不干扰、权重淡入、表情与眨眼口型、AFK 往返、单片段切换和调试状态。复核 AvatarMask 对形状与材质的影响、镜像动作及未支持约束。
 - **性能对照**。目标为中端独显 60 fps、集显至少 30 fps、参数响应小于 100 ms。固定环境对比 M6.7 与 M6.8，Koharu 待机和行走各预热 10 秒，再录制 15 秒，重复三次取中位数，比较 `updateStack` 耗时、长帧、分配量和 GC。
-- **范围外**。Unity IK Pass、AnimationEvent、Timeline、TrackingControl、LocomotionControl、接触事件、音频和抛掷系统暂不实现。弹簧由 three-vrm 调度，VRC PhysBone 参数驱动另行评估。
+- **范围外**。Unity IK Pass、AnimationEvent、Timeline、TrackingControl、LocomotionControl、音频和抛掷系统暂不实现。M8 的接触交互限于鼠标触发接收器，暂不模拟头像间的自动碰撞。

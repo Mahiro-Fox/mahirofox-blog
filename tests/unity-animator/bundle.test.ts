@@ -104,6 +104,66 @@ function minimalBundle(over: Partial<AvatarBundle> = {}): AvatarBundle {
 }
 
 describe('bundle 解析', () => {
+  it('v14 允许省略交互，校验合成端点和弹簧归属', () => {
+    const raw = parseBundle(minimalBundle());
+    raw.version = 14;
+    raw.materials = [];
+    raw.defaults.renderer = {};
+    raw.defaults.materialSlots = {};
+    expect(parseBundle(raw).interactions).toBeUndefined();
+    const limits = {
+      maxAngleX: 45,
+      maxAngleZ: 30,
+      limitRotation: [0, 0, 0, 1] as [number, number, number, number],
+    };
+    raw.interactions = {
+      contacts: [],
+      physBones: [
+        {
+          ...limits,
+          path: 'PB',
+          root: 'Tail',
+          enabled: true,
+          active: true,
+          parameter: '',
+          radius: 0.03,
+          limitType: 'Polar',
+          multiChildType: 'First',
+          endpointPosition: [0, 0.1, 0],
+          ignoreTransforms: [],
+          ignoreOtherPhysBones: true,
+          allowGrabbing: 'Other',
+          grabFilter: { allowSelf: false, allowOthers: true },
+          grabMovement: 0.5,
+          snapToHand: false,
+          chains: [
+            {
+              spring: 3,
+              joints: [
+                { ...limits, path: 'Tail', ratio: 0, radius: 0.03 },
+                { path: 'Tail/Tail End', endpoint: true },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const { chains } = raw.interactions.physBones[0];
+    expect(parseBundle(raw).interactions?.physBones[0].chains).toEqual(chains);
+    const [bone] = raw.interactions.physBones;
+    expect(() =>
+      parseBundle({
+        ...raw,
+        interactions: {
+          contacts: [],
+          physBones: [bone, bone],
+        },
+      })
+    ).toThrow(/chains.0.spring/);
+    raw.interactions.physBones[0].chains[0].joints.reverse();
+    expect(() => parseBundle(raw)).toThrow(/joints/);
+  });
+
   it('v13 材质槽只接受离散曲线和有效资源编号，允许空引用', () => {
     const raw = parseBundle(minimalBundle());
     raw.version = 13;

@@ -21,6 +21,7 @@ namespace AvatarAnimatorExporter
             string meshFolder, meshFolderGuid;
             public string Report => result.Report;
             public string[][] SpringPaths => result.SpringPaths;
+            public Dictionary<int, (Component source, float[] ratios)> SpringSources => result.SpringSources;
 
             public VrmCopy(GameObject source, IEnumerable<AnimationClip> clips)
                 => result = ConvertedAvatar.Convert(source, clips);

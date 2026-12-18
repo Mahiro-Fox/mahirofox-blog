@@ -1,6 +1,8 @@
+import type { Object3D } from 'three';
 import type { Binder } from '../binder';
 import type { NodeIndex } from '../bundle';
 import type { SlotIssue } from '../material-slots';
+import { avatarParams } from '../params';
 import type { AvatarBundle, Motion } from '../types';
 
 export type IssueKind =
@@ -13,6 +15,11 @@ export type IssueKind =
   | 'mat'
   | 'renderer'
   | 'unsupported'
+  | 'interactionMissing'
+  | 'interactionAmbiguous'
+  | 'interactionParam'
+  | 'interactionUnsupported'
+  | 'interactionChain'
   | 'objectReference'
   | 'clip';
 export interface CompatibilityIssue {
@@ -27,7 +34,8 @@ export interface CompatibilityIssue {
 export function auditCompatibility(
   bundle: AvatarBundle,
   index: NodeIndex,
-  binder: Pick<Binder, 'hasTarget' | 'materialIssue'>
+  binder: Pick<Binder, 'hasTarget' | 'materialIssue'>,
+  springs?: ReadonlyMap<Object3D, { child: Object3D | null }>
 ) {
   const issues: CompatibilityIssue[] = [];
   const owners = new Map<string, Set<string>>();
@@ -159,6 +167,85 @@ export function auditCompatibility(
   for (const c of bundle.constraints ?? []) {
     check(c.target, c.kind);
     for (const s of c.sources) check(s.path, c.kind, c.target);
+  }
+  if (bundle.interactions) {
+    const params = new Set(avatarParams(bundle).map((p) => p.name));
+    function interactionNode(path: string, target: string) {
+      referenced.add(path);
+      if (duplicates.has(path))
+        issues.push({ kind: 'interactionAmbiguous', path, target });
+      else if (!index.nodes.has(path))
+        issues.push({ kind: 'interactionMissing', path, target });
+      else return index.nodes.get(path);
+    }
+    for (const [i, c] of bundle.interactions.contacts.entries()) {
+      const name = `Contact[${i}] / ${c.parameter || '∅'}`;
+      interactionNode(c.path, name);
+      if (c.root !== c.path) interactionNode(c.root, name + ' / root');
+      if (!c.parameter || !params.has(c.parameter))
+        issues.push({ kind: 'interactionParam', path: c.path, target: name });
+      if (c.useFaceProximity)
+        issues.push({
+          kind: 'interactionUnsupported',
+          path: c.path,
+          target: name + ' / useFaceProximity',
+        });
+      if (c.receiverType === 'OnEnter' && c.minVelocity > 0)
+        issues.push({
+          kind: 'interactionUnsupported',
+          path: c.path,
+          target: name + ' / minVelocity',
+        });
+      if (c.shapeType === 'Box' ? c.size.some((n) => !n) : !c.radius)
+        issues.push({
+          kind: 'interactionUnsupported',
+          path: c.path,
+          target: name + ' / ' + c.shapeType,
+        });
+    }
+    for (const [i, p] of bundle.interactions.physBones.entries()) {
+      const name = `PhysBone[${i}]`;
+      interactionNode(p.path, name);
+      if (p.root !== p.path) interactionNode(p.root, name + ' / root');
+      if (p.enabled && p.active && !p.chains.length)
+        issues.push({ kind: 'interactionChain', path: p.root, target: name });
+      if (p.multiChildType === 'Average')
+        issues.push({
+          kind: 'interactionUnsupported',
+          path: p.root,
+          target: name + ' / multiChildType: Average',
+        });
+      if (
+        p.parameter &&
+        !['_IsGrabbed', '_Angle', '_Stretch', '_Squish'].some((s) =>
+          params.has(p.parameter + s)
+        )
+      )
+        issues.push({
+          kind: 'interactionParam',
+          path: p.path,
+          target: name + ' / ' + p.parameter,
+        });
+      for (const chain of p.chains) {
+        const label = name + ' / spring[' + chain.spring + ']';
+        const nodes = chain.joints.map((j) => interactionNode(j.path, label));
+        for (let j = 0; j < nodes.length - 1; j++) {
+          const bone = nodes[j],
+            tip = nodes[j + 1];
+          if (
+            bone &&
+            tip &&
+            (tip.parent !== bone ||
+              (springs && springs.get(bone)?.child !== tip))
+          )
+            issues.push({
+              kind: 'interactionChain',
+              path: chain.joints[j].path,
+              target: label + ' → ' + tip.name,
+            });
+        }
+      }
+    }
   }
   for (const path of duplicates)
     if (!referenced.has(path))

@@ -12,6 +12,10 @@ export function createVrmScheduler(
   written: Set<Object3D>
 ) {
   const manager = vrm?.springBoneManager;
+  // 在摘除刚性锚点和动画跟随链之前记录完整映射，供兼容性诊断核对。
+  const springSegments = new Map(
+    [...(manager?.joints ?? [])].map((j) => [j.bone, j])
+  );
   dropRigidSpringRoots(manager);
   const followers = manager
     ? attachAnimatedSprings(manager, binder, paths)
@@ -71,5 +75,13 @@ export function createVrmScheduler(
     suspended.clear();
     written.clear();
   }
-  return { begin, updateSkeleton, finish, reset, dispose, springBones };
+  return {
+    begin,
+    updateSkeleton,
+    finish,
+    reset,
+    dispose,
+    springBones,
+    springSegments,
+  };
 }

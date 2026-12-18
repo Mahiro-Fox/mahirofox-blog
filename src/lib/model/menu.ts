@@ -11,6 +11,7 @@
  * - **径向滑杆 / 摇杆写的是 `subParams`**，可选的主参数只在操作期间激活。
  */
 
+import type { BundleInteractions } from '@/lib/unity-animator/interactions';
 import { avatarParams, initialValue } from '@/lib/unity-animator/params';
 import type {
   AvatarBundle,
@@ -98,8 +99,26 @@ export function unitToHeight(unit: number): number {
   return HEIGHT_MIN + clamped * (HEIGHT_MAX - HEIGHT_MIN);
 }
 
+export function canGrab(config: BundleInteractions['physBones'][number]) {
+  return (
+    config.enabled &&
+    config.chains.length > 0 &&
+    (config.allowGrabbing === 'True' ||
+      (config.allowGrabbing === 'Other' && config.grabFilter.allowOthers))
+  );
+}
+
 export function indexMenu(bundle: AvatarBundle): MenuIndex | null {
-  const menu = bundle.menu;
+  const menu =
+    bundle.menu ??
+    (bundle.interactions?.contacts.length ||
+    bundle.interactions?.physBones.some((p) => p.chains.length)
+      ? {
+          root: '__root__',
+          pages: [{ id: '__root__', name: '', controls: [] }],
+          params: [],
+        }
+      : null);
   if (!menu || menu.pages.length === 0) return null;
   const pages = new Map<string, MenuPage>();
   for (const page of menu.pages) pages.set(page.id, page);

@@ -41,7 +41,7 @@ namespace AvatarAnimatorExporter
             }
 
             public string Diagnose(string conversion, AvatarBuild build, ExportContext ctx,
-                Dictionary<string, GraphData> graphs, RigAudit rig)
+                Dictionary<string, GraphData> graphs, RigAudit rig, InteractionExport interactions)
             {
                 var vrm = new VrmDocument(Vrm, rig);
                 var owners = ClipOwners(graphs);
@@ -49,6 +49,7 @@ namespace AvatarAnimatorExporter
                 build.WriteComparison(w, rig);
                 rig.CheckConstraints(ctx, vrm);
                 rig.Write(w);
+                interactions.Diagnose(w, vrm);
                 w.Key("vrmConversion").Value(conversion)
                     .Key("files").BeginArray();
                 foreach (var file in new[] { Bundle, Vrm })
@@ -57,6 +58,7 @@ namespace AvatarAnimatorExporter
                 w.EndArray().Key("issues").BeginArray();
 
                 var count = 0;
+                foreach (var issue in interactions.Issues) Issue(issue.kind, issue.path, issue.target);
                 void Issue(string kind, string path, string target, string clip = null)
                 {
                     count++;

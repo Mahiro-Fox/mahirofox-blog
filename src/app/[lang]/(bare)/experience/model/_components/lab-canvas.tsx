@@ -4,14 +4,31 @@ import { enableLilToon } from '@mochiya/three-liltoon';
 import { OrbitControls } from '@react-three/drei';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { Component, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  Component,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { ReactNode } from 'react';
+import { createBoneDrag } from '@/lib/model/bone-drag';
+import { bindContacts } from '@/lib/model/clickable-contacts';
 import {
   frameDistance,
   measureVisibleBounds,
   orbitPivot,
   VIEW_DIRECTION,
 } from '@/lib/model/framing';
+import {
+  createInteractionDebug,
+  type InteractionDebug,
+} from '@/lib/model/interaction-debug';
+import {
+  connectInteractions,
+  type InteractionMode,
+} from '@/lib/model/interaction-input';
 import type { ReportLoad } from '@/lib/model/loading';
 import { loadLabInstance, type LabInstance } from '@/lib/model/vrm-instance';
 import type { Animator } from '@/lib/unity-animator/animator';
@@ -70,6 +87,8 @@ export interface LabControls {
 export type LabMode = 'stack' | 'clip';
 
 interface SceneProps {
+  interactionDebug: InteractionDebug | null;
+  interactionMode: InteractionMode;
   onLoadStage: ReportLoad;
   bundle: AvatarBundle;
   url: string;
@@ -126,6 +145,8 @@ function Scene({
 }
 
 function LoadedScene({
+  interactionDebug,
+  interactionMode,
   instance,
   clipKey,
   controls,
@@ -146,6 +167,64 @@ function LoadedScene({
   const clip = clipKey ? (bundle.clips[clipKey] ?? null) : null;
   const gl3 = useThree((state) => state.gl);
   const camera = useThree((state) => state.camera);
+  const input = useRef<ReturnType<typeof connectInteractions> | null>(null);
+  const world = useThree((state) => state.scene);
+  const overlay = useRef<ReturnType<typeof createInteractionDebug> | null>(
+    null
+  );
+  const needsBindings =
+    mode === 'stack' &&
+    (!!interactionDebug || interactionMode.contacts || interactionMode.drag);
+  const bindings = useMemo(() => {
+    if (!needsBindings || !bundle.interactions) return null;
+    const contacts = bindContacts(
+      bundle.interactions.contacts,
+      instance.index,
+      animator.params,
+      interactionMode.tag,
+      bundle.defaults.active
+    );
+    const drag = createBoneDrag(
+      bundle.interactions.physBones,
+      instance.index,
+      instance.springSegments,
+      animator.params,
+      bundle.defaults.active
+    );
+    return { contacts, drag };
+  }, [needsBindings, instance, animator, bundle, interactionMode.tag]);
+  useLayoutEffect(() => {
+    if (!bindings || (!interactionMode.contacts && !interactionMode.drag))
+      return;
+    const session = connectInteractions(
+      gl3.domElement,
+      camera,
+      interactionMode.contacts ? bindings.contacts : null,
+      interactionMode.drag ? bindings.drag : null
+    );
+    input.current = session;
+    return () => {
+      input.current = null;
+      session.dispose();
+    };
+  }, [bindings, camera, interactionMode, gl3]);
+  useLayoutEffect(() => {
+    if (!interactionDebug || !bindings) return;
+    const view = createInteractionDebug(
+      gl3.domElement,
+      camera,
+      interactionDebug,
+      bindings.contacts,
+      bindings.drag,
+      animator.params
+    );
+    world.add(view.lines);
+    overlay.current = view;
+    return () => {
+      overlay.current = null;
+      view.dispose();
+    };
+  }, [interactionDebug, bindings, camera, world, gl3, animator]);
   // OrbitControls 在 Canvas 里用 makeDefault 注册，这里拿到实例以便定初始机位时同步 target
   const orbitControls = useThree((state) => state.controls) as unknown as {
     target: THREE.Vector3;
@@ -298,13 +377,16 @@ function LoadedScene({
     if (!stack && clip && controls.playing && clip.duration > 0) {
       controls.time = (controls.time + delta) % clip.duration;
     }
+    input.current?.update();
     const stats = stack
       ? instance.updateStack(delta, humanoidUpdate)
       : instance.updateClip(delta, humanoidUpdate, clip, controls.time);
+    input.current?.finish(delta);
 
     // 每帧推进动画，只有上报时才复制参数和各层状态。
     const clock = reportRef.current;
     const now = performance.now();
+    overlay.current?.update(now);
     if (clock.time < 0) {
       clock.time = now;
       return;
@@ -383,6 +465,8 @@ class CanvasBoundary extends Component<
 }
 
 export function LabCanvas({
+  interactionDebug,
+  interactionMode,
   bundle,
   url,
   onLoadStage,
@@ -398,6 +482,8 @@ export function LabCanvas({
   onModelLoaded,
   onLoadError,
 }: {
+  interactionDebug: InteractionDebug | null;
+  interactionMode: InteractionMode;
   bundle: AvatarBundle;
   url: string;
   onLoadStage: ReportLoad;
@@ -438,6 +524,8 @@ export function LabCanvas({
           color="#c8d8ff"
         />
         <Scene
+          interactionDebug={interactionDebug}
+          interactionMode={interactionMode}
           bundle={bundle}
           url={url}
           onLoadStage={onLoadStage}

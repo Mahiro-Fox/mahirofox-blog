@@ -7,7 +7,7 @@
  * - 最顶上固定是「返回」，其余选项与返回**等分圆周**（2 个选项 → 3 等分，4 个 → 5 等分），
  *   一页最多 8 个选项（连返回共 9 等分）；
  * - 根页第一个选项是内置的「基础选项」（Quick Actions），里面是
- *   头像高度 / 重置模型 / 重置高度 / 释放姿势 四个内置动作；
+ *   提供模型重置、交互模式和高度调整；
  * - 鼠标是指针处跟随的圆圈，指到哪个扇区就高亮哪个，点击触发。
  *
  * 名字与层级来自 `bundle.menu`（作者画的），内置动作文案来自 locale；
@@ -22,8 +22,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { useT } from '@/i18n/dictionary-provider';
+import type { InteractionMode } from '@/lib/model/interaction-input';
 import {
   axisWrites,
+  canGrab,
   controlWrites,
   heightToUnit,
   isControlOn,
@@ -49,6 +51,7 @@ const HEIGHT_FALLBACK_METERS = 1.5;
 
 /** 内置「基础选项」页的保留 id（不会与 bundle 的页 id 冲突） */
 const QUICK_PAGE_ID = '__quick__';
+const INTERACTION_PAGE_ID = '__interaction__';
 
 type WheelSlot =
   | { kind: 'back' }
@@ -58,7 +61,10 @@ type WheelSlot =
   | { kind: 'height' }
   | { kind: 'resetAvatar' }
   | { kind: 'resetHeight' }
-  | { kind: 'releasePoses' };
+  | { kind: 'interaction' }
+  | { kind: 'drag' }
+  | { kind: 'contacts' }
+  | { kind: 'tag' };
 
 function polar(radius: number, degrees: number): [number, number] {
   const rad = (degrees * Math.PI) / 180;
@@ -104,6 +110,8 @@ function clip(text: string, max = 12): string {
 }
 
 export function ExpressionWheel({
+  interactionMode,
+  onInteractionMode,
   bundle,
   index,
   values,
@@ -118,6 +126,8 @@ export function ExpressionWheel({
   mode = 'modal',
   size,
 }: {
+  interactionMode: InteractionMode | null;
+  onInteractionMode: (mode: InteractionMode) => void;
   bundle: AvatarBundle;
   index: MenuIndex;
   /** 参数当前值（动画器为准），扇区高亮与滑杆填充都读它 */
@@ -163,13 +173,30 @@ export function ExpressionWheel({
   const quickPage = pageId === QUICK_PAGE_ID;
   const page = quickPage ? null : (index.pages.get(pageId) ?? index.root);
   const quickLabel = t('model.wheel.quickActions');
+  const interactionLabel = t('model.wheel.interaction');
+  const hasDrag = bundle.interactions?.physBones.some(canGrab) ?? false;
+  const receivers = useMemo(
+    () =>
+      bundle.interactions?.contacts.filter(
+        (c) => c.enabled && c.allowOthers && c.parameter
+      ) ?? [],
+    [bundle]
+  );
+  const tags = useMemo(
+    () => [
+      '',
+      ...new Set(receivers.flatMap((c) => c.collisionTags).filter(Boolean)),
+    ],
+    [receivers]
+  );
 
   const options = useMemo<WheelSlot[]>(() => {
+    if (pageId === INTERACTION_PAGE_ID)
+      return [{ kind: 'drag' }, { kind: 'contacts' }, { kind: 'tag' }];
     if (quickPage)
-      // 与 VRChat 基础选项页同序：返回（顶部）→ 重置模型 → 释放姿势 → 重置高度 → 头像高度
       return [
         { kind: 'resetAvatar' },
-        { kind: 'releasePoses' },
+        { kind: 'interaction' },
         { kind: 'resetHeight' },
         { kind: 'height' },
       ];
@@ -295,13 +322,66 @@ export function ExpressionWheel({
         case 'resetHeight':
           onResetHeight();
           return;
-        case 'releasePoses':
-          showNotice(t('model.wheel.releasePosesHint'));
+        case 'interaction':
+          if (!interactionMode) showNotice(t('model.wheel.stackOnly'));
+          else if (!receivers.length && !hasDrag)
+            showNotice(t('model.wheel.noInteractions'));
+          else
+            setStack((prev) => [
+              ...prev,
+              { id: INTERACTION_PAGE_ID, offset: 0 },
+            ]);
+          return;
+        case 'drag':
+          if (!hasDrag) showNotice(t('model.wheel.noDrag'));
+          else if (interactionMode) {
+            onInteractionMode({
+              ...interactionMode,
+              drag: !interactionMode.drag,
+            });
+            showNotice(
+              t(
+                interactionMode.drag
+                  ? 'model.wheel.dragOff'
+                  : 'model.wheel.dragOn'
+              )
+            );
+          }
+          return;
+        case 'contacts':
+          if (!receivers.length) return showNotice(t('model.wheel.noContacts'));
+          if (interactionMode) {
+            onInteractionMode({
+              ...interactionMode,
+              contacts: !interactionMode.contacts,
+            });
+            showNotice(
+              t(
+                interactionMode.contacts
+                  ? 'model.wheel.contactsOff'
+                  : 'model.wheel.contactsOn'
+              )
+            );
+          }
+          return;
+        case 'tag':
+          if (!receivers.length) return showNotice(t('model.wheel.noContacts'));
+          if (interactionMode) {
+            const tag =
+              tags[(tags.indexOf(interactionMode.tag) + 1) % tags.length];
+            onInteractionMode({ ...interactionMode, tag });
+            showNotice(tag || t('model.wheel.allTags'));
+          }
           return;
       }
     },
     [
       current,
+      interactionMode,
+      hasDrag,
+      onInteractionMode,
+      receivers,
+      tags,
       index,
       onClose,
       onResetAvatar,
@@ -461,13 +541,21 @@ export function ExpressionWheel({
     () =>
       stack
         .map(({ id }) =>
-          id === QUICK_PAGE_ID ? quickLabel : (index.pages.get(id)?.name ?? id)
+          id === QUICK_PAGE_ID
+            ? quickLabel
+            : id === INTERACTION_PAGE_ID
+              ? interactionLabel
+              : (index.pages.get(id)?.name ?? id)
         )
         .filter((name, i, list) => name && list.indexOf(name) === i),
-    [index, quickLabel, stack]
+    [index, quickLabel, interactionLabel, stack]
   );
 
-  const pageTitle = quickPage ? quickLabel : (page?.name ?? '');
+  const pageTitle = quickPage
+    ? quickLabel
+    : pageId === INTERACTION_PAGE_ID
+      ? interactionLabel
+      : (page?.name ?? '');
 
   // docked 形态渲染得更小（约 420px vs 660px）：字号按比例放大，标签相应截短，
   // 否则字会缩到 ~10px、或者长标签压到相邻扇区上
@@ -504,13 +592,37 @@ export function ExpressionWheel({
           glyphSize: 22,
           label: t('model.wheel.resetHeight'),
         };
-      case 'releasePoses':
+      case 'interaction':
         return {
-          glyph: '🧘',
+          glyph: '🖱️',
           glyphSize: 22,
-          label: t('model.wheel.releasePoses'),
-          tooltip: t('model.wheel.releasePosesHint'),
-          muted: true,
+          label: interactionLabel,
+          tooltip: interactionLabel,
+          muted: !interactionMode || (!receivers.length && !hasDrag),
+        };
+      case 'drag':
+        return {
+          glyph: interactionMode?.drag ? '☑' : '☐',
+          glyphSize: 24,
+          label: t('model.wheel.drag'),
+          tooltip: t('model.wheel.dragOn'),
+          muted: !hasDrag,
+        };
+      case 'contacts':
+        return {
+          muted: !receivers.length,
+          glyph: interactionMode?.contacts ? '☑' : '☐',
+          glyphSize: 24,
+          label: t('model.wheel.contacts'),
+          tooltip: t('model.wheel.contactsOn'),
+        };
+      case 'tag':
+        return {
+          muted: !receivers.length,
+          glyph: t('model.wheel.tag'),
+          glyphSize: 14,
+          label: interactionMode?.tag || t('model.wheel.allTags'),
+          tooltip: t('model.wheel.tagHint'),
         };
       case 'control': {
         const control = slot.control;
@@ -561,7 +673,9 @@ export function ExpressionWheel({
             const active = hoverSlot === slotIndex || dragSlot === slotIndex;
             const control = slot.kind === 'control' ? slot.control : null;
             const on =
-              control != null && isControlOn(control, current(control.param));
+              (slot.kind === 'drag' && interactionMode?.drag) ||
+              (slot.kind === 'contacts' && interactionMode?.contacts) ||
+              (control != null && isControlOn(control, current(control.param)));
             const radial =
               control?.type === 'RadialPuppet'
                 ? (preview[control.name] ??

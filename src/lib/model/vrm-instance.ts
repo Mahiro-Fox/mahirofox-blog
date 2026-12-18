@@ -116,7 +116,10 @@ function bindInstance(
   }
   return {
     scene,
-    audit: () => auditCompatibility(source, index, binder),
+    index,
+    springSegments: scheduler.springSegments,
+    audit: () =>
+      auditCompatibility(source, index, binder, scheduler.springSegments),
     vrm,
     binder,
     animator,

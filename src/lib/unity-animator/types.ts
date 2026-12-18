@@ -386,6 +386,8 @@ export const BUILD_METRICS = [
 export type BuildCounts = Record<(typeof BUILD_METRICS)[number], number>;
 
 export interface AvatarBundle {
+  /** v14：交互区域和实际导出的 VRM 弹簧链。 */
+  interactions?: import('./interactions').BundleInteractions;
   /** v13：数组下标是材质资源 ID，-1 表示 Unity 空引用。 */
   materials?: string[];
   build?: { mode: 'Raw' | 'NDMF'; before: BuildCounts; after: BuildCounts };
@@ -420,7 +422,7 @@ export interface AvatarBundle {
 }
 
 /** 当前支持的契约版本；导出器与运行时版本不一致时直接报错，不做静默兼容 */
-export const BUNDLE_VERSION = 13;
+export const BUNDLE_VERSION = 14;
 
 /** 能接受的最老版本（v6 起曲线坐标系与 VRM 对齐）；更老的语义没对齐，直接拒绝 */
 export const MIN_BUNDLE_VERSION = 6;

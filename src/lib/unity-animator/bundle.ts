@@ -4,6 +4,7 @@
  */
 
 import type * as THREE from 'three';
+import { interactionSchema } from './interactions';
 import {
   BUILD_METRICS,
   BUNDLE_VERSION,
@@ -155,6 +156,17 @@ export function parseBundle(raw: unknown): AvatarBundle {
   const avatar = assertRecord(root.avatar, 'bundle.avatar');
   if (typeof avatar.vrm !== 'string' || !avatar.vrm) {
     throw new BundleError('bundle.avatar.vrm 缺失');
+  }
+
+  if (root.interactions !== undefined) {
+    if (version < 14) throw new BundleError('交互配置需要 v14');
+    const result = interactionSchema.safeParse(root.interactions);
+    if (!result.success) {
+      const issue = result.error.issues[0];
+      const path = ['bundle', 'interactions', ...issue.path].join('.');
+      throw new BundleError(`${path} 交互配置无效`);
+    }
+    root.interactions = result.data;
   }
 
   const clips = assertRecord(root.clips, 'bundle.clips');

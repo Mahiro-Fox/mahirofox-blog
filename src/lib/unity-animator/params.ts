@@ -10,6 +10,8 @@ import type { AvatarBundle, BundleParam, ParamType } from './types';
 export interface ParamStore {
   get(name: string): number;
   set(name: string, value: number): void;
+  /** 鼠标输入只覆盖读取，释放时保留面板和动画驱动的底值。 */
+  setTransient(name: string, value: number | undefined): void;
   add(name: string, delta: number): void;
   toggle(name: string): void;
   /** trigger 专用；非 trigger 参数调用无效果 */
@@ -45,6 +47,7 @@ export function avatarParams(bundle: AvatarBundle): BundleParam[] {
 export function createParams(bundle: AvatarBundle): ParamStore {
   const types = new Map<string, ParamType>();
   const values = new Map<string, number>();
+  const transient = new Map<string, number>();
   const defaults = new Map<string, number>();
 
   for (const param of bundle.params) {
@@ -64,9 +67,14 @@ export function createParams(bundle: AvatarBundle): ParamStore {
 
   return {
     get(name) {
-      return values.get(name) ?? 0;
+      return transient.get(name) ?? values.get(name) ?? 0;
     },
     set,
+    setTransient(name, value) {
+      const type = types.get(name);
+      if (value === undefined) transient.delete(name);
+      else if (type) transient.set(name, initialValue(type, value));
+    },
     add(name, delta) {
       set(name, (values.get(name) ?? 0) + delta);
     },
@@ -74,7 +82,9 @@ export function createParams(bundle: AvatarBundle): ParamStore {
       set(name, (values.get(name) ?? 0) > 0 ? 0 : 1);
     },
     consumeTrigger(name) {
-      if (types.get(name) === 'trigger') values.set(name, 0);
+      if (types.get(name) !== 'trigger') return;
+      if (transient.has(name)) transient.set(name, 0);
+      else values.set(name, 0);
     },
     typeOf(name) {
       return types.get(name);
@@ -83,10 +93,13 @@ export function createParams(bundle: AvatarBundle): ParamStore {
       return [...types.keys()];
     },
     reset() {
+      transient.clear();
       for (const [name, value] of defaults) values.set(name, value);
     },
     snapshot() {
-      return Object.fromEntries(values);
+      const result = Object.fromEntries(values);
+      for (const [name, value] of transient) result[name] = value;
+      return result;
     },
   };
 }

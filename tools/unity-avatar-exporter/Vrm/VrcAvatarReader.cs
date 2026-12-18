@@ -214,12 +214,14 @@ namespace Mochiya.AvatarTools.Editor
             foreach (var path in paths)
             {
                 var spring = new Vrm10InstanceSpringBone.Spring(source.name + "/" + paths.IndexOf(path));
+                var ratios = new float[path.Count];
                 if (group.Colliders.Count > 0) spring.ColliderGroups.Add(group);
                 for (var i = 0; i < path.Count; i++)
                 {
                     var local = c.Local(path[i]);
                     var joint = local.GetComponent<VRM10SpringBoneJoint>() ?? local.gameObject.AddComponent<VRM10SpringBoneJoint>();
                     var ratio = maxDepth > 0 ? (float)depths[path[i]] / maxDepth : 0;
+                    ratios[i] = ratio;
                     float Value(string name, float fallback = 0)
                     {
                         var curve = Read(source, name + "Curve") as AnimationCurve;
@@ -246,6 +248,8 @@ namespace Mochiya.AvatarTools.Editor
                 if (spring.Joints.Count > 1)
                 {
                     foreach (var joint in spring.Joints) claimed.Add(joint.transform);
+                    // 仅记录实际写入的链。合成端点没有对应的源关节。
+                    c.SpringSources.Add(c.Vrm.SpringBone.Springs.Count, (source, ratios));
                     c.Vrm.SpringBone.Springs.Add(spring);
                 }
                 else c.Warnings.Add($"{source.name} 的 {leaf.name} 缺少弹簧段，请添加子骨骼或设置 Endpoint Position。");

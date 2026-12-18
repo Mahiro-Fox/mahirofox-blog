@@ -32,6 +32,7 @@ namespace AvatarAnimatorExporter
         {
             string Report { get; }
             string[][] SpringPaths { get; }
+            Dictionary<int, (Component source, float[] ratios)> SpringSources { get; }
             void Export(string path, ExportContext ctx, RigAudit rig);
         }
 
@@ -124,7 +125,13 @@ namespace AvatarAnimatorExporter
                 var graphs = ReadMergedGraphs(sources, ctx);
                 // 用构建后的动画识别可切换服装。在 HumanPoseHandler 烘焙前保留静止姿势。
                 using var converted = output == null ? null : PrepareVrm(instance, ctx.clips.Values);
-                var rig = converted == null ? null : new RigAudit(instance.transform, converted.SpringPaths);
+                var chains = converted?.SpringPaths;
+                var rig = converted == null ? null : new RigAudit(instance.transform, chains);
+                var interactions = new InteractionExport(instance.transform, converted, chains);
+                // 在任何动画采样之前读取组件开关、形状和曲线，避免混入最后一帧的值。
+                var w = new JsonWriter().BeginObject();
+                w.Key("version").Value(14);
+                interactions.Write(w, ctx);
                 var parameters = ReadParameters(sources);
                 foreach (var p in parameters)
                     if (p.type == "float") ctx.floatParameters.Add(p.name);
@@ -145,8 +152,7 @@ namespace AvatarAnimatorExporter
                 var defaultsSource = build.Processed || output != null ? instance : prefab;
                 EdgeCases.Resolve(defaultsSource, ctx);
 
-                var w = new JsonWriter();
-                w.BeginObject();
+                // v14：接触接收器、PhysBone 抓取设置和实际弹簧链。
                 // v13：材质资源、渲染器槽位和材质引用曲线。
                 // v12：分别保存对象激活和网格渲染器启用状态。
                 // v11：Animator 浮点参数曲线和 Direct 树的归一化开关。
@@ -157,7 +163,6 @@ namespace AvatarAnimatorExporter
                 // v6：曲线值与 VRM 同坐标系（Unity 左手系 → glTF 右手系，在序列化处统一换算）
                 // v3：子状态机（entries / anyState / exits）+ exit 转移 + state.machine
                 // v2：mask 增加 humanoid 展开后的骨骼路径、BlendTree 增加 blendType
-                w.Key("version").Value(13);
                 build.WriteComparison(w);
                 var avatarName = Path.GetFileNameWithoutExtension(prefabPath);
                 w.Key("avatar").BeginObject()
@@ -290,8 +295,9 @@ namespace AvatarAnimatorExporter
                     converted.Export(output.Vrm, ctx, rig);
                     EditorUtility.DisplayProgressBar("Avatar Runtime", "核对 VRM 与 Bundle", 0.96f);
                     File.WriteAllText(output.Bundle, json);
-                    summary += "\n" + output.Diagnose(converted.Report, build, ctx, graphs, rig);
+                    summary += "\n" + output.Diagnose(converted.Report, build, ctx, graphs, rig, interactions);
                 }
+                summary += "\n" + interactions.Summary;
             }
             catch (InvalidOperationException e)
             {

@@ -17,6 +17,7 @@ namespace Mochiya.AvatarTools.Editor
         public Dictionary<Object, Object> Map;
         public List<string> Warnings;
         public HashSet<string> ActivatedPaths;
+        public Dictionary<int, (Component source, float[] ratios)> SpringSources;
         public Transform Local(Transform node) =>
             node != null && Map.TryGetValue(node, out var value) ? value as Transform : null;
     }
@@ -27,6 +28,8 @@ namespace Mochiya.AvatarTools.Editor
         readonly List<string> warnings = new List<string>();
         public GameObject Root { get; private set; }
         public string Report => string.Join("\n", warnings);
+        public Dictionary<int, (Component source, float[] ratios)> SpringSources { get; } =
+            new Dictionary<int, (Component, float[])>();
         public string[][] SpringPaths => Root.GetComponent<Vrm10Instance>().SpringBone.Springs
             .Select(s => s.Joints.Select(j => AnimationUtility.CalculateTransformPath(j.transform, Root.transform)).ToArray())
             .ToArray();
@@ -148,7 +151,8 @@ namespace Mochiya.AvatarTools.Editor
                 VrcAvatarReader.Convert(new ConversionContext {
                     Source = source, Asset = duplicate, Vrm = instance, Map = map,
                     Allocated = allocated, Warnings = result.warnings,
-                    ActivatedPaths = VrcAvatarReader.ActivatedPaths(clips)
+                    ActivatedPaths = VrcAvatarReader.ActivatedPaths(clips),
+                    SpringSources = result.SpringSources
                 }, source.GetComponentsInChildren<Component>(true).Where(x => x != null).ToArray());
                 finalizeVrmPaths?.Invoke();
                 duplicate.hideFlags = HideFlags.HideInHierarchy | HideFlags.DontSave;
