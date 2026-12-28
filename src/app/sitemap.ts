@@ -5,6 +5,7 @@ import { unstable_cache } from 'next/cache';
 import { getPublicBlogs } from '@/actions/admin/blog-actions';
 import { getPublicGalleries } from '@/actions/admin/gallery-actions';
 import { getPublicMovies } from '@/actions/admin/movie-actions';
+import { publishedTags, sitemapEntries } from '@/lib/seo/sitemap';
 
 // 路由本身声明为动态,保证构建时绝不执行
 export const dynamic = 'force-dynamic';
@@ -46,45 +47,38 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const { blogPosts, galleryItems, movieItems, allTags } =
     await getCachedSitemapData();
 
-  // 博客页
-  const blogPages: MetadataRoute.Sitemap = blogPosts.map((post) => ({
-    url: `${baseUrl}/blog/${post.slug}`,
-    lastModified: post.lastUpdated,
-    priority: 0.9,
-    changeFrequency: 'weekly',
-  }));
+  const blogPages = blogPosts.flatMap((post) =>
+    sitemapEntries(
+      baseUrl,
+      `/blog/${encodeURIComponent(post.slug)}`,
+      0.9,
+      post.lastUpdated
+    )
+  );
+  const galleryPages = galleryItems.flatMap((gallery) =>
+    sitemapEntries(
+      baseUrl,
+      `/gallery/${encodeURIComponent(gallery.slug)}`,
+      0.9,
+      gallery.lastUpdated
+    )
+  );
+  const moviePages = movieItems.flatMap((movie) =>
+    sitemapEntries(
+      baseUrl,
+      `/movies/${encodeURIComponent(movie.id)}`,
+      0.7,
+      movie.updated_at
+    )
+  );
 
-  // 图库页
-  const galleryPages: MetadataRoute.Sitemap = galleryItems.map((gallery) => ({
-    url: `${baseUrl}/gallery/${gallery.slug}`,
-    lastModified: gallery.lastUpdated,
-    priority: 0.9,
-    changeFrequency: 'weekly',
-  }));
-
-  // 标签页
-  const tagPages: MetadataRoute.Sitemap = [];
-  if (allTags) {
-    Object.entries(allTags).forEach(([type, tags]) => {
-      Object.entries(tags).forEach(([key, value]) => {
-        tagPages.push({
-          url: `${baseUrl}/tag/${type}/${key}`,
-          lastModified: value.lastUpdated,
-          priority: 0.8,
-          changeFrequency: 'weekly',
-        });
-      });
-    });
-  }
-
-  // 电影页
-  const moviePages: MetadataRoute.Sitemap = movieItems.map((movie) => ({
-    url: `${baseUrl}/movies/${movie.id}`,
-    lastModified: movie.updated_at,
-    priority: 0.7,
-    changeFrequency: 'weekly',
-  }));
-
+  // 标签定义的更新时间不代表列表内容的更新时间，聚合页省略 lastmod。
+  const tagPages = (['blog', 'gallery'] as const).flatMap((type) => {
+    const items = type === 'blog' ? blogPosts : galleryItems;
+    return publishedTags(items, allTags?.[type] ?? {}).flatMap((id) =>
+      sitemapEntries(baseUrl, `/tag/${type}/${encodeURIComponent(id)}`, 0.8)
+    );
+  });
   // 静态页
   const staticRoutes = [
     '/',
@@ -108,12 +102,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     '/photos',
     '/videos',
   ];
-  const staticPages: MetadataRoute.Sitemap = staticRoutes.map((route) => ({
-    url: `${baseUrl}${route}`,
-    lastModified: new Date(),
-    priority: 1,
-    changeFrequency: 'weekly',
-  }));
+  const staticPages = staticRoutes.flatMap((route) =>
+    sitemapEntries(baseUrl, route, 1)
+  );
 
   return [
     ...staticPages,

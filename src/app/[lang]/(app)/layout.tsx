@@ -1,5 +1,6 @@
 import { ShaderBackground } from '@/app/[lang]/(app)/_components/shader-background';
 import { APP_URL, siteConfig } from '@/config';
+import { headers } from 'next/headers';
 import { Suspense } from 'react';
 import { AuthModalProvider } from '@/components/auth/auth-modal-provider';
 import { FloatActions } from '@/components/layout/float-actions';
@@ -12,6 +13,7 @@ import { getDictionary } from '@/i18n/dictionary';
 import { DictionaryProvider } from '@/i18n/dictionary-provider';
 import { getCurrentUser } from '@/lib/auth/user-auth';
 import { isGoogleOAuthEnabled } from '@/lib/integrations/google-oauth';
+import { pageAlternates } from '@/lib/seo/urls';
 
 export const generateMetadata = async ({
   params,
@@ -27,6 +29,7 @@ export const generateMetadata = async ({
       .replace(/<\/a>/g, '');
   // base URL 由 @/config 保证非空且合法，缺失会在构建期抛错
   const metadataBase = new URL(APP_URL);
+  const pathname = (await headers()).get('x-pathname');
   const metaData = {
     title: {
       default: title,
@@ -35,6 +38,7 @@ export const generateMetadata = async ({
     metadataBase,
     description,
     alternates: {
+      ...(pathname && pageAlternates(APP_URL, pathname, lang)),
       types: {
         'application/rss+xml': [
           {
