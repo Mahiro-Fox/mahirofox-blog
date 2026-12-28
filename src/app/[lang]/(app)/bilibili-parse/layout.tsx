@@ -42,6 +42,9 @@ export default async function BilibiliParseLayout({
                 &nbsp;{bilibiliDictionary['bilibili-parse.notice']}
               </strong>
             </p>
+            <p className="text-muted-foreground text-sm leading-relaxed">
+              {bilibiliDictionary['bilibili-parse.region_notice']}
+            </p>
           </div>
           {children}
         </div>

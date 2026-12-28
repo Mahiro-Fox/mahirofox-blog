@@ -5,6 +5,7 @@ import {
   Clock,
   Copy,
   Download,
+  ExternalLink,
   History,
   Trash2,
   Video,
@@ -12,8 +13,8 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, m } from 'motion/react';
 import { toast } from 'sonner';
-import { useEffect, useRef, useState } from 'react';
 import useSWR, { useSWRConfig } from 'swr';
+import { useEffect, useRef, useState } from 'react';
 import { VideoParseResult } from '@/app/next-api/bilibili-parse/route';
 import { Button } from '@/components/shadcn-ui/button';
 import {
@@ -24,7 +25,9 @@ import {
   CardTitle,
 } from '@/components/shadcn-ui/card';
 import { Input } from '@/components/shadcn-ui/input';
+import { Textarea } from '@/components/shadcn-ui/textarea';
 import { useT } from '@/i18n/dictionary-provider';
+import { normalizeBilibiliInput } from '@/lib/media/bilibili-input';
 import { trackEvent } from '@/utils/tracker';
 import { formatSize } from '@/utils/utils';
 
@@ -79,67 +82,72 @@ function ParseForm({
 }: ParseFormProps) {
   const t = useT();
   return (
-    <div className="flex items-center justify-between gap-4">
-      <m.div
-        initial={{ opacity: 0, y: -20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5 }}
-        className="flex-1"
-      >
-        <form onSubmit={onSubmit} className="flex gap-2">
-          <div className="relative w-full">
-            <Input
-              type="text"
-              value={url}
-              onChange={(e) => onUrlChange(e.target.value)}
-              placeholder={t('bilibili-parse.enter_url_placeholder')}
-              disabled={loading}
-              className="flex-1 pr-8"
+    <m.div
+      initial={{ opacity: 0, y: -20 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.5 }}
+    >
+      <form onSubmit={onSubmit} className="flex gap-2">
+        <div className="relative min-w-0 flex-1">
+          <Textarea
+            rows={5}
+            value={url}
+            onChange={(e) => onUrlChange(e.target.value)}
+            placeholder={t('bilibili-parse.enter_url_placeholder')}
+            disabled={loading}
+            className="field-sizing-fixed resize-y pr-8"
+          />
+          {url ? (
+            <XIcon
+              className="absolute top-3 right-2 size-4 cursor-pointer"
+              onClick={() => onUrlChange('')}
             />
-            {url ? (
-              <XIcon
-                className="absolute top-1/2 right-2 h-4 w-4 -translate-y-1/2 cursor-pointer"
-                onClick={() => onUrlChange('')}
-              />
-            ) : (
-              <ClipboardPlus
-                onClick={onPaste}
-                className="absolute top-1/2 right-2 h-4 w-4 -translate-y-1/2 cursor-pointer"
-              />
-            )}
-          </div>
-          <Button type="submit" disabled={loading || !url} size="default">
-            {loading ? (
-              <>
-                <m.div className="mr-2 h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
-                {t('bilibili-parse.parsing')}
-              </>
-            ) : (
-              t('bilibili-parse.parse')
-            )}
-          </Button>
-        </form>
-      </m.div>
-
-      <Button
-        variant="outline"
-        size="icon"
-        onClick={onToggleHistory}
-        className="relative w-24"
-      >
-        <History className="h-4 w-4" />
-        <span>{t('bilibili-parse.history')}</span>
-        {historyCount > 0 && (
-          <span className="bg-primary text-primary-foreground absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full text-[10px]">
-            {historyCount}
-          </span>
-        )}
-      </Button>
-    </div>
+          ) : (
+            <ClipboardPlus
+              onClick={onPaste}
+              className="absolute top-3 right-2 size-4 cursor-pointer"
+            />
+          )}
+        </div>
+        <Button type="submit" disabled={loading || !url} size="default">
+          {loading ? (
+            <>
+              <m.div className="mr-2 h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+              {t('bilibili-parse.parsing')}
+            </>
+          ) : (
+            t('bilibili-parse.parse')
+          )}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          onClick={onToggleHistory}
+          className="relative w-24"
+        >
+          <History className="h-4 w-4" />
+          <span>{t('bilibili-parse.history')}</span>
+          {historyCount > 0 && (
+            <span className="bg-primary text-primary-foreground absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full text-[10px]">
+              {historyCount}
+            </span>
+          )}
+        </Button>
+      </form>
+    </m.div>
   );
 }
 
-function ErrorBanner({ error }: { error: string }) {
+function ErrorBanner({
+  error,
+  sourceUrl,
+}: {
+  error: string;
+  sourceUrl: string;
+}) {
+  const t = useT();
+  const watchUrl = normalizeBilibiliInput(sourceUrl);
   return (
     <AnimatePresence>
       {error && (
@@ -150,8 +158,18 @@ function ErrorBanner({ error }: { error: string }) {
           transition={{ duration: 0.3 }}
         >
           <Card className="border-destructive/50 bg-destructive/10">
-            <CardContent className="p-4">
-              <p className="text-destructive text-sm">{error}</p>
+            <CardContent className="flex flex-col items-start gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <p role="alert" className="text-destructive text-sm">
+                {error}
+              </p>
+              {watchUrl && !watchUrl.startsWith('https://live.') && (
+                <Button asChild variant="outline" size="sm">
+                  <a href={watchUrl} target="_blank" rel="noopener noreferrer">
+                    {t('bilibili-parse.watch_original')}
+                    <ExternalLink aria-hidden="true" />
+                  </a>
+                </Button>
+              )}
             </CardContent>
           </Card>
         </m.div>
@@ -554,13 +572,26 @@ export default function BilibiliParsePage() {
       const res = await fetch(
         `/next-api/bilibili-parse?url=${encodeURIComponent(targetUrl)}&json=1`
       );
-      const data = await res.json();
-      if (!data.success) {
-        throw new Error(data.error || t('bilibili-parse.network_error'));
+      if (!res.ok) {
+        const messages: Record<number, string> = {
+          400: targetUrl.includes('live.bilibili.com/')
+            ? 'live_error'
+            : /BV[0-9A-Za-z]{10}/.test(targetUrl)
+              ? 'invalid_page'
+              : 'invalid_url',
+          403: 'forbidden',
+          404: 'unavailable',
+          429: 'limited',
+          502: 'upstream_error',
+        };
+        throw new Error(messages[res.status] ?? 'network_error');
       }
+      const data = await res.json();
+      if (!data.success) throw new Error('parse_failed');
       return data.data as VideoParseResult;
     },
     {
+      shouldRetryOnError: false,
       revalidateOnFocus: false,
       revalidateOnReconnect: false,
       dedupingInterval: 5 * 60_000,
@@ -570,7 +601,9 @@ export default function BilibiliParsePage() {
         setSourceUrl(parsedUrl);
 
         const parsedKey = getBilibiliCacheKey(parsedUrl);
-        if (!history.some((item) => getBilibiliCacheKey(item.url) === parsedKey)) {
+        if (
+          !history.some((item) => getBilibiliCacheKey(item.url) === parsedKey)
+        ) {
           const historyItem: HistoryItem = {
             ...data,
             id: Date.now().toString(),
@@ -592,20 +625,20 @@ export default function BilibiliParsePage() {
 
   const errorMessage = fetchError
     ? fetchError instanceof Error
-      ? fetchError.message
+      ? t('bilibili-parse.' + fetchError.message) ||
+        t('bilibili-parse.network_error')
       : t('bilibili-parse.network_error')
     : '';
 
   const handleParse = (e: React.FormEvent) => {
     e.preventDefault();
-    trackEvent('bilibili-parse', { url });
-
-    if (!url.trim() || !/^https?:\/\//.test(url)) {
+    const nextUrl = normalizeBilibiliInput(url);
+    if (!nextUrl) {
       toast.error(t('bilibili-parse.invalid_url'));
       return;
     }
 
-    const nextUrl = url.trim();
+    trackEvent('bilibili-parse', { url: nextUrl });
     const nextKey = getBilibiliCacheKey(nextUrl);
     requestUrlsRef.current[nextKey] = nextUrl;
     // 命中缓存时不会再走 onSuccess，这里先把下载用的链接对齐
@@ -622,7 +655,9 @@ export default function BilibiliParsePage() {
   const handlePaste = async () => {
     try {
       const text = await navigator.clipboard.readText();
-      trackEvent('bilibili-parse-paste', { url: text });
+      trackEvent('bilibili-parse-paste', {
+        url: normalizeBilibiliInput(text) ?? '',
+      });
       setUrl(text);
     } catch (e) {
       console.error('Failed to paste text:', e);
@@ -661,7 +696,7 @@ export default function BilibiliParsePage() {
         onPaste={handlePaste}
         onToggleHistory={() => setShowHistory(!showHistory)}
       />
-      <ErrorBanner error={errorMessage} />
+      <ErrorBanner error={errorMessage} sourceUrl={sourceUrl} />
       <HistoryPanel
         showHistory={showHistory}
         history={history}

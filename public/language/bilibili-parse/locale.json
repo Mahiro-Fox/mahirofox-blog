@@ -3,7 +3,7 @@
     "bilibili-parse.title": "Bilibili Video Parser",
     "bilibili-parse.description": "Input bilibili video url, get mp4 direct link with sound and the highest-quality audio track",
     "bilibili-parse.keywords": "mahirofox, bilibili, video, parser, mp4, audio, m4a, direct link",
-    "bilibili-parse.enter_url_placeholder": "Enter Bilibili video link, e.g.: https://www.bilibili.com/video/BV1xxx/",
+    "bilibili-parse.enter_url_placeholder": "Paste Bilibili share text, a video URL, a b23.tv link, or a BV ID",
     "bilibili-parse.parse": "Parse",
     "bilibili-parse.paste_failed": "Paste failed",
     "bilibili-parse.parsing": "Parsing...",
@@ -30,13 +30,21 @@
     "bilibili-parse.video_preview": "Video Preview",
     "bilibili-parse.parse_failed": "Parse failed",
     "bilibili-parse.network_error": "Network error, please try again later",
-    "bilibili-parse.notice": "Does not support downloading copyrighted, paid or VIP-only content"
+    "bilibili-parse.notice": "Does not support downloading copyrighted, paid or VIP-only content",
+    "bilibili-parse.region_notice": "Bilibili may restrict access by region. Some videos may fail to parse even if you can watch them on Bilibili.",
+    "bilibili-parse.watch_original": "Watch on Bilibili",
+    "bilibili-parse.forbidden": "You don’t have permission to access this content.",
+    "bilibili-parse.unavailable": "This content may be missing or unavailable in the server’s region.",
+    "bilibili-parse.limited": "Bilibili limited this request. Please try again later.",
+    "bilibili-parse.upstream_error": "Bilibili is temporarily unavailable. Please try again later.",
+    "bilibili-parse.invalid_page": "The part number is invalid or out of range. Check the p parameter in the link.",
+    "bilibili-parse.live_error": "Check the room link and whether the stream is live."
   },
   "cn": {
     "bilibili-parse.title": "Bilibili视频解析",
     "bilibili-parse.description": "输入 B 站视频链接，获取带声音的 MP4 直链，同时解析最高质量音频",
     "bilibili-parse.keywords": "mahirofox, bilibili, B站, 视频解析, mp4, 音频, m4a, 直链",
-    "bilibili-parse.enter_url_placeholder": "请输入 B 站视频链接，例如：https://www.bilibili.com/video/BV1xxx/",
+    "bilibili-parse.enter_url_placeholder": "粘贴 B 站分享文本、视频链接、b23.tv 短链或 BV 号",
     "bilibili-parse.parse": "解析",
     "bilibili-parse.paste_failed": "粘贴失败",
     "bilibili-parse.parsing": "解析中...",
@@ -63,6 +71,14 @@
     "bilibili-parse.video_preview": "视频预览",
     "bilibili-parse.parse_failed": "解析失败",
     "bilibili-parse.network_error": "网络错误，请稍后重试",
-    "bilibili-parse.notice": "不支持下载版权、付费或会员受限内容"
+    "bilibili-parse.notice": "不支持下载版权、付费或会员受限内容",
+    "bilibili-parse.region_notice": "受 B 站地区访问限制影响，部分视频即使能在你所在的地区正常播放，也可能无法解析。",
+    "bilibili-parse.watch_original": "前往 B 站观看",
+    "bilibili-parse.forbidden": "暂无权限访问该内容。",
+    "bilibili-parse.unavailable": "内容不存在，或解析服务器所在地区无法访问。",
+    "bilibili-parse.limited": "请求受到限制，请稍后重试。",
+    "bilibili-parse.upstream_error": "B 站服务暂时不可用，请稍后重试。",
+    "bilibili-parse.invalid_page": "分 P 编号无效或超出范围，请检查链接中的 p 参数。",
+    "bilibili-parse.live_error": "请检查直播间链接，或确认主播是否开播。"
   }
 }

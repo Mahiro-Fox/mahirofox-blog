@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { normalizeBilibiliInput } from '@/lib/media/bilibili-input';
 import { createLogger } from '@/utils/logger';
 
 const logger = createLogger('BilibiliParse');
@@ -70,9 +71,46 @@ export interface LiveParseResult {
 export type ParseResult = VideoParseResult | LiveParseResult;
 
 type ParseSuccess<T> = { success: true; data: T };
-type ParseFailure = { success: false; error: string; status: number };
+type ParseFailure = {
+  success: false;
+  error: string;
+  status: number;
+  code?: number;
+};
 type VideoOutcome = ParseSuccess<VideoParseResult> | ParseFailure;
 type LiveOutcome = ParseSuccess<LiveParseResult> | ParseFailure;
+
+function upstreamFailure(
+  stage: string,
+  httpStatus: number,
+  code?: number
+): ParseFailure {
+  logger.warn('B 站接口请求失败', { stage, httpStatus, code });
+  const failure = { success: false as const, code };
+  switch (code ?? -httpStatus) {
+    case -404:
+      return {
+        ...failure,
+        status: 404,
+        error: '内容不存在，或当前服务器所在地区无法访问',
+      };
+    case -403:
+      return { ...failure, status: 403, error: '暂无访问权限' };
+    case -412:
+    case -429:
+      return { ...failure, status: 429, error: '请求受到限制，请稍后重试' };
+    default:
+      return {
+        ...failure,
+        status: 502,
+        error: 'B 站服务暂时不可用，请稍后重试',
+      };
+  }
+}
+
+function failureResponse({ status, ...body }: ParseFailure) {
+  return NextResponse.json(body, { status });
+}
 
 /* ==================== B 站接口响应类型 ==================== */
 
@@ -180,6 +218,42 @@ const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
 /* ==================== URL 匹配辅助 ==================== */
+
+/** 只读取短链的跳转头，不访问 Location 指向的地址。 */
+async function resolveShortVideo(url: URL): Promise<string | ParseFailure> {
+  try {
+    const response = await fetch('https://b23.tv' + url.pathname, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(5000),
+    });
+    const location = response.headers.get('location');
+    await response.body?.cancel();
+    if (response.status >= 400) return upstreamFailure('短链', response.status);
+    const target = location ? URL.parse(location, url.origin) : null;
+    if (
+      response.status >= 300 &&
+      response.status < 400 &&
+      target &&
+      ['https:', 'http:'].includes(target.protocol) &&
+      ['www.bilibili.com', 'm.bilibili.com', 'bilibili.com'].includes(
+        target.hostname
+      ) &&
+      /^\/video\/BV[a-zA-Z0-9]{10}\/?$/.test(target.pathname)
+    ) {
+      const page = url.searchParams.get('p');
+      if (page) target.searchParams.set('p', page);
+      return target.href;
+    }
+    return {
+      success: false,
+      status: 400,
+      error: '短链未指向有效的 B 站 BV 视频',
+    };
+  } catch (error) {
+    logger.error('B 站短链解析失败', error);
+    return { success: false, status: 502, error: 'B 站短链服务暂时不可用' };
+  }
+}
 
 /** 是否直播链接（live.bilibili.com） */
 function isLiveUrl(input: string): boolean {
@@ -340,20 +414,12 @@ async function parseBilibiliVideo(
     });
 
     if (!viewRes.ok) {
-      return {
-        success: false,
-        status: 502,
-        error: '获取视频信息失败，B 站接口返回错误',
-      };
+      return upstreamFailure('视频信息', viewRes.status);
     }
 
     const viewData = (await viewRes.json()) as BilibiliViewResponse;
     if (viewData.code !== 0) {
-      return {
-        success: false,
-        status: 502,
-        error: `B 站接口返回错误: ${viewData.message}`,
-      };
+      return upstreamFailure('视频信息', viewRes.status, viewData.code);
     }
 
     const { title, pic, pages, cid: firstCid } = viewData.data;
@@ -390,20 +456,12 @@ async function parseBilibiliVideo(
     });
 
     if (!playurlRes.ok) {
-      return {
-        success: false,
-        status: 502,
-        error: '获取播放地址失败，B 站接口返回错误',
-      };
+      return upstreamFailure('播放地址', playurlRes.status);
     }
 
     const playurlData = (await playurlRes.json()) as BilibiliPlayurlResponse;
     if (playurlData.code !== 0) {
-      return {
-        success: false,
-        status: 502,
-        error: `B 站播放接口返回错误: ${playurlData.message}`,
-      };
+      return upstreamFailure('播放地址', playurlRes.status, playurlData.code);
     }
 
     if (!playurlData.data.durl || playurlData.data.durl.length === 0) {
@@ -443,7 +501,11 @@ async function parseBilibiliVideo(
     };
   } catch (error) {
     logger.error('B 站视频解析失败', error);
-    return { success: false, status: 500, error: '服务器内部错误，请稍后重试' };
+    return {
+      success: false,
+      status: 502,
+      error: 'B 站服务暂时不可用，请稍后重试',
+    };
   }
 }
 
@@ -469,20 +531,12 @@ async function parseBilibiliLive(raw: string): Promise<LiveOutcome> {
     });
 
     if (!res.ok) {
-      return {
-        success: false,
-        status: 502,
-        error: '获取直播信息失败，B 站接口返回错误',
-      };
+      return upstreamFailure('直播信息', res.status);
     }
 
     const data = (await res.json()) as BilibiliLiveResponse;
     if (data.code !== 0) {
-      return {
-        success: false,
-        status: 502,
-        error: `B 站直播接口返回错误: ${data.message}`,
-      };
+      return upstreamFailure('直播信息', res.status, data.code);
     }
 
     const roomInfo = data.data;
@@ -534,7 +588,11 @@ async function parseBilibiliLive(raw: string): Promise<LiveOutcome> {
     return { success: false, status: 502, error: '未找到可用的直播流地址' };
   } catch (error) {
     logger.error('B 站直播解析失败', error);
-    return { success: false, status: 500, error: '服务器内部错误，请稍后重试' };
+    return {
+      success: false,
+      status: 502,
+      error: 'B 站服务暂时不可用，请稍后重试',
+    };
   }
 }
 
@@ -609,7 +667,7 @@ async function proxyAudioDownload(
  * GET /next-api/bilibili-parse
  *
  * 请求：
- *   ?url=string        B 站视频链接 / BV 号 / 直播间链接
+ *   ?url=string        B 站分享文本 / b23.tv 短链 / 视频链接 / BV 号 / 直播间链接
  *   &p=number          可选，视频目标分P序号（从 1 开始），优先级高于 url 中的 p
  *   &json=1            可选，返回 JSON 而不是 302 重定向
  *   &download=audio    可选，直接把最高质量音轨以附件形式返回（服务端中转）
@@ -625,7 +683,7 @@ async function proxyAudioDownload(
  *   - 默认：302 重定向到目标流地址
  *   - json=1：200 { success: true, data: VideoParseResult | LiveParseResult }
  *
- * 失败：400（入参/链接/分P非法/未开播）、502（B 站接口异常）、500（服务端异常）
+ * 失败：400（入参/链接/分P非法/未开播）、403（无权限）、404（不可用）、429（受限）、502（上游异常）
  *      { success: false, error: string }
  *
  * ⚠️ 直播场景强烈建议使用 `json=1` 获取 m3u8 地址后由播放器自行请求，
@@ -633,13 +691,26 @@ async function proxyAudioDownload(
  */
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
-  const url = searchParams.get('url');
+  const raw = searchParams.get('url');
 
-  if (!url) {
+  if (!raw) {
     return NextResponse.json(
       { success: false, error: '缺少 url 参数' },
       { status: 400 }
     );
+  }
+
+  let url = normalizeBilibiliInput(raw);
+  if (!url)
+    return failureResponse({
+      success: false,
+      status: 400,
+      error: '无效的 B 站链接或 BV 号',
+    });
+  if (url.startsWith('https://b23.tv/')) {
+    const resolved = await resolveShortVideo(new URL(url));
+    if (typeof resolved !== 'string') return failureResponse(resolved);
+    url = resolved;
   }
 
   const asJson = searchParams.get('json') === '1';
@@ -655,10 +726,7 @@ export async function GET(request: NextRequest) {
 
     const outcome = await parseBilibiliVideo(url, searchParams.get('p'));
     if (!outcome.success) {
-      return NextResponse.json(
-        { success: false, error: outcome.error },
-        { status: outcome.status }
-      );
+      return failureResponse(outcome);
     }
     if (!outcome.data.audio) {
       return NextResponse.json(
@@ -680,10 +748,7 @@ export async function GET(request: NextRequest) {
   if (isLiveUrl(url)) {
     const outcome = await parseBilibiliLive(url);
     if (!outcome.success) {
-      return NextResponse.json(
-        { success: false, error: outcome.error },
-        { status: outcome.status }
-      );
+      return failureResponse(outcome);
     }
     if (asJson) {
       return NextResponse.json({ success: true, data: outcome.data });
@@ -695,10 +760,7 @@ export async function GET(request: NextRequest) {
   const pParam = searchParams.get('p');
   const outcome = await parseBilibiliVideo(url, pParam);
   if (!outcome.success) {
-    return NextResponse.json(
-      { success: false, error: outcome.error },
-      { status: outcome.status }
-    );
+    return failureResponse(outcome);
   }
   if (asJson) {
     return NextResponse.json({ success: true, data: outcome.data });
