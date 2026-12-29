@@ -4,6 +4,7 @@ import {
   GalleryHorizontalEnd,
   PersonStanding,
   Sparkles,
+  Wallpaper,
 } from 'lucide-react';
 import Link from 'next/link';
 import { Badge } from '@/components/shadcn-ui/badge';
@@ -44,6 +45,13 @@ const experiences = [
     titleKey: 'experience.model_title',
     descriptionKey: 'experience.model_description',
     tagKey: 'experience.model_tag',
+  },
+  {
+    href: '/experience/wallpaper',
+    icon: Wallpaper,
+    titleKey: 'experience.wallpaper_title',
+    descriptionKey: 'experience.wallpaper_description',
+    tagKey: 'experience.wallpaper_tag',
   },
 ];
 

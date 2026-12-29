@@ -18,6 +18,9 @@
     "experience.model_title": "3D Model Viewer",
     "experience.model_description": "Switch between glTF avatars with lilToon materials rendered in the browser.",
     "experience.model_tag": "Model",
+    "experience.wallpaper_title": "Live Wallpapers",
+    "experience.wallpaper_description": "Choose a character to open their interactive wallpaper in full screen.",
+    "experience.wallpaper_tag": "Wallpaper",
     "experience.open": "Enter experience"
   },
   "cn": {
@@ -39,6 +42,9 @@
     "experience.model_title": "3D 模型预览",
     "experience.model_description": "在浏览器里切换查看带 lilToon 材质的 glTF 模型。",
     "experience.model_tag": "模型",
+    "experience.wallpaper_title": "动态壁纸",
+    "experience.wallpaper_description": "选择喜欢的角色，全屏查看互动壁纸。",
+    "experience.wallpaper_tag": "壁纸",
     "experience.open": "进入体验"
   }
 }

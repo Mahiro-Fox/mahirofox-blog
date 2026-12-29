@@ -5,6 +5,7 @@ dist/
 out/
 coverage/
 plugins-src/
+public/wallpapers/
 
 # Dependencies
 node_modules/

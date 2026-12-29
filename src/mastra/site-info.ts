@@ -76,6 +76,11 @@ const siteInfo: SiteInfo = {
       summary:
         '在电脑浏览器里预览 3D 头像，用功能轮盘试穿服装、切换配件。可用手势盘观察表情和动作联动，具体选项因模型而异。按 Alt+D 打开 Unity Animator 调试面板，也可拖入配套的 bundle.json 和 .vrm 文件。',
     },
+    {
+      name: 'Spine 动态壁纸',
+      route: '/experience/wallpaper',
+      summary: '选择喜欢的角色，全屏查看互动壁纸。',
+    },
     { name: '留言墙', route: '/guestbook', summary: '访客留言与互动。' },
     {
       name: '图片转换压缩',

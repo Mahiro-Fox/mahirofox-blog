@@ -10,9 +10,7 @@
  * 隐私模式 / 配额满 / 数据损坏时所有操作都静默降级，页面照常走网络。
  */
 
-const DB_NAME = 'mahiro-model';
-const DB_VERSION = 2;
-const STORE = 'kv';
+import { createIdbStore, removeKeys } from '@/lib/storage/idb';
 
 const MODULE_PREFIX = 'mahiro:model:';
 /** v1 遗留键：mahiro:model:bundle:latest、mahiro:model:bundle:<sha1>、mahiro:model:params */
@@ -58,99 +56,12 @@ function paramKey(target: ParamSnapshotTarget): string {
   return `${LOCAL_PARAMS_PREFIX}${target.sha1}`;
 }
 
-function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB unavailable'));
-      return;
-    }
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-    let settled = false;
-    request.onerror = () => {
-      if (settled) return;
-      settled = true;
-      reject(request.error ?? new Error('open failed'));
-    };
-    // 其他连接占用导致升级阻塞：及时降级，等调用方不再等待后又打开时关闭连接
-    request.onblocked = () => {
-      if (settled) return;
-      settled = true;
-      reject(new Error('open blocked'));
-    };
-    request.onupgradeneeded = (event) => {
-      const db = request.result;
-      const tx = request.transaction;
-      let store: IDBObjectStore;
-      if (!db.objectStoreNames.contains(STORE)) {
-        store = db.createObjectStore(STORE);
-      } else if (tx) {
-        store = tx.objectStore(STORE);
-      } else {
-        return;
-      }
-      // 只清理本模块 v1 遗留键：latest、重复 sha1 副本、单槽参数快照
-      if (tx && event.oldVersion > 0 && event.oldVersion < 2) {
-        const cursorRequest = store.openCursor();
-        cursorRequest.onsuccess = () => {
-          const cursor = cursorRequest.result;
-          if (!cursor) return;
-          if (typeof cursor.key === 'string' && isLegacyKey(cursor.key)) {
-            cursor.delete();
-          }
-          cursor.continue();
-        };
-      }
-    };
-    request.onsuccess = () => {
-      const db = request.result;
-      if (settled) {
-        db.close();
-        return;
-      }
-      settled = true;
-      resolve(db);
-    };
-  });
-}
+const cache = createIdbStore('mahiro-model', 2, (store, oldVersion) => {
+  if (oldVersion === 1) removeKeys(store, isLegacyKey);
+});
 
-export async function idbGet<T>(key: string): Promise<T | null> {
-  try {
-    const db = await openDb();
-    try {
-      return await new Promise<T | null>((resolve, reject) => {
-        const tx = db.transaction(STORE, 'readonly');
-        const request = tx.objectStore(STORE).get(key);
-        request.onsuccess = () => resolve((request.result as T) ?? null);
-        request.onerror = () => reject(request.error);
-        tx.onabort = () => reject(tx.error);
-      });
-    } finally {
-      db.close();
-    }
-  } catch {
-    return null;
-  }
-}
-
-export async function idbSet(key: string, value: unknown): Promise<boolean> {
-  try {
-    const db = await openDb();
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(STORE, 'readwrite');
-        tx.objectStore(STORE).put(value, key);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-        tx.onabort = () => reject(tx.error);
-      });
-      return true;
-    } finally {
-      db.close();
-    }
-  } catch {
-    return false;
-  }
-}
+export const idbGet = cache.get;
+export const idbSet = cache.set;
 
 /** 内容 sha1（十六进制）；非安全上下文拿不到 subtle 时返回 null，跳过缓存 */
 export async function sha1Hex(text: string): Promise<string | null> {
@@ -221,33 +132,7 @@ export async function writeParamSnapshot(
 
 /** 清掉本模块的所有本地缓存（资产区「恢复默认」之外的手动用例） */
 export async function clearAvatarLabCache(): Promise<void> {
-  try {
-    const db = await openDb();
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(STORE, 'readwrite');
-        const store = tx.objectStore(STORE);
-        const request = store.openCursor();
-        request.onsuccess = () => {
-          const cursor = request.result;
-          if (!cursor) return;
-          if (
-            typeof cursor.key === 'string' &&
-            cursor.key.startsWith(MODULE_PREFIX)
-          ) {
-            cursor.delete();
-          }
-          cursor.continue();
-        };
-        request.onerror = () => reject(request.error);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-        tx.onabort = () => reject(tx.error);
-      });
-    } finally {
-      db.close();
-    }
-  } catch {
-    // 清缓存失败不影响使用
-  }
+  await cache.write((store) =>
+    removeKeys(store, (key) => key.startsWith(MODULE_PREFIX))
+  );
 }
