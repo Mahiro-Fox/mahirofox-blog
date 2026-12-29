@@ -1,8 +1,10 @@
 import { Application, Container, Point } from 'pixi.js';
 import { animationPair, dialogueMap } from './animation';
-import { sceneAssets, type Model, type Quality } from './assets';
+import { sceneAssets, type Quality } from './assets';
 import type { SpineSource } from './cache';
 import { createEffects } from './effects';
+import { createInteractions } from './interaction';
+import type { Model } from './runtime';
 import { createSound } from './sound';
 
 export interface Preferences {
@@ -43,6 +45,7 @@ export async function mountScene({
   signal.throwIfAborted();
   const assets = sceneAssets(source, signal, refresh);
   const config = await assets.config();
+  const { v5, legacy, idle } = config;
   signal.throwIfAborted();
   const app = new Application<HTMLCanvasElement>({
     autoStart: false,
@@ -70,22 +73,35 @@ export async function mountScene({
   );
 
   const [models, text] = await Promise.all([
-    Promise.all(
-      config.fileNames.map((name) => assets.loadModel(name, quality))
-    ),
-    assets.subtitles().catch(() => ''),
+    Promise.all(config.models.map((model) => assets.loadModel(model, quality))),
+    v5 ? '' : assets.subtitles().catch(() => ''),
   ]);
   signal.throwIfAborted();
-  const sound = createSound(assets.audio, signal);
+  const sound = createSound(
+    (name) =>
+      assets.audio(
+        v5 ? (name === 'Theme' ? 'BGM.wav' : name) : 'sound/' + name + '.wav'
+      ),
+    signal
+  );
   const main = models[0];
   const eye = main.skeleton.findBone(config.touchbone);
+  const interactions = v5 ? createInteractions(main, v5.events) : undefined;
   const language =
-    lang === 'en' && config.language.includes('en') ? 'en' : 'ch';
-  const lines = dialogueMap(
-    text,
-    main.spineData.events.map((event) => event.name),
-    language
-  );
+    lang === 'en' && legacy?.language.includes('en') ? 'en' : 'ch';
+  const lines = v5
+    ? new Map(
+        Object.entries(
+          (lang === 'en' ? v5.subtitles.English : undefined) ??
+            v5.subtitles['中文'] ??
+            {}
+        ).map(([key, line]) => [key, line.replace(/<br\s*\/?>/gi, '\n')])
+      )
+    : dialogueMap(
+        text,
+        main.skeleton.data.events.map((event) => event.name),
+        language
+      );
   const pointer = new Point();
   let looking = false;
   let patting = false;
@@ -103,10 +119,24 @@ export async function mountScene({
     if (app.screen.width !== w || app.screen.height !== h)
       app.renderer.resize(w, h);
     const { zoom, offsetX, offsetY } = preferences();
+    effects.resize(w, h);
+    if (v5) {
+      // 按原始构图等比铺满屏幕，保留作者设置的中心偏移。
+      const m = v5.settings;
+      const height = m.y > 1200 ? 1440 : 1080;
+      const fit = Math.max(w / ((height * 16) / 9), h / height) * zoom;
+      world.scale.set(fit * m.scale);
+      world.angle = m.angle;
+      world.position.set(
+        w * (0.5 + offsetX) + (m.x - (height * 8) / 9) * fit,
+        h * (0.5 + offsetY) + (m.y - height / 2) * fit
+      );
+      if (paused) app.render();
+      return;
+    }
     // 场景的外缘可能透明，按中心安全区域取景，竖屏时以待机眼位为中心。
     const scale = Math.max(w / 3100, h / 2000) * zoom;
     const focus = w / h < 1 ? focusX * scale : 0;
-    effects.resize(w, h);
     world.scale.set(scale);
     world.position.set(
       w * (0.5 + offsetX) - focus,
@@ -116,20 +146,23 @@ export async function mountScene({
   }
 
   function start(model: Model, index: number, skip = false) {
-    const name = config.fileNames[index];
-    const intro = config.animationIndex.find(
-      (item) => item.name === name
-    )?.animationName;
+    const { intro } = config.models[index];
     const has = (key: string) =>
-      model.spineData.animations.some((item) => item.name === key);
+      model.skeleton.data.animations.some((item) => item.name === key);
     const state = model.state;
     state.clearTracks();
     model.skeleton.setToSetupPose();
     state.data.defaultMix = 0.25;
-    if (intro && has(intro) && !(skip && has('Idle_01'))) {
-      state.setAnimation(0, intro, !has('Idle_01'));
-      if (has('Idle_01')) state.addAnimation(0, 'Idle_01', true, 0);
-    } else if (has('Idle_01')) state.setAnimation(0, 'Idle_01', true);
+    if (v5) {
+      state.setAnimation(0, idle, true);
+      if (!skip && intro && has(intro)) {
+        state.setAnimation(1, intro, false);
+        state.addEmptyAnimation(1, 1, 0);
+      }
+    } else if (intro && has(intro) && !(skip && has(idle))) {
+      state.setAnimation(0, intro, !has(idle));
+      if (has(idle)) state.addAnimation(0, idle, true, 0);
+    } else if (has(idle)) state.setAnimation(0, idle, true);
     if (config.bgString && has(config.bgString))
       state.setAnimation(10, config.bgString, true);
     model.update(0);
@@ -137,15 +170,17 @@ export async function mountScene({
 
   models.forEach((model, index) => {
     model.autoUpdate = false;
-    model.zIndex = config.indexs[index] ?? -index;
+    model.zIndex = config.models[index].zIndex;
     world.addChild(model);
-    if (index === 0 && eye) {
+    if (!v5 && index === 0 && eye) {
       start(model, index, true);
       focusX = eye.worldX;
     }
     start(model, index);
   });
   function intro(skip: boolean) {
+    interactions?.reset();
+    pressed = null;
     ready = false;
     busy = false;
     patting = false;
@@ -156,7 +191,7 @@ export async function mountScene({
     resize();
   }
   const animations = new Set(
-    main.spineData.animations.map((item) => item.name)
+    main.skeleton.data.animations.map((item) => item.name)
   );
   const state = main.state;
   // A 和 M 分别叠加到独立轨道，保留底层待机动画。
@@ -173,16 +208,35 @@ export async function mountScene({
   }
   function talk() {
     if (!ready || busy || patting || preferences().paused) return;
+    if (interactions) {
+      busy = interactions.talk();
+      return;
+    }
+    if (!legacy) return;
     const prefix = 'Talk_' + String(nextLine).padStart(2, '0');
     if (overlay(prefix, 3)) {
       busy = true;
-      nextLine = (nextLine % config.talkMax) + 1;
+      nextLine = (nextLine % legacy.talkMax) + 1;
     }
   }
 
+  // 部分骨骼在两个配对轨道上同时发送同一个语音事件。
+  const frameEvents = new Set<string>();
   state.addListener({
-    event: (_entry: unknown, event: { data: { name: string } }) => {
+    event: (
+      _entry: unknown,
+      event: { data: { name: string; audioPath?: string | null } }
+    ) => {
       const name = event.data.name;
+      if (v5) {
+        if (name === 'Talk' || frameEvents.has(name)) return;
+        frameEvents.add(name);
+        const audio = event.data.audioPath;
+        if (!audio && !lines.has(name)) return;
+        caption(lines.get(name) ?? '');
+        if (audio && assets.has(audio)) sound.speak(audio);
+        return;
+      }
       if (!name.includes('MemorialLobby')) return;
       caption(lines.get(name) ?? '');
       const file = name.split('/').pop();
@@ -201,20 +255,35 @@ export async function mountScene({
     effects.burst(pointer.x, pointer.y);
     canvas.setPointerCapture(event.pointerId);
     pressed = event.pointerId;
-    if (!ready || !eye || busy) return;
+    if (!ready || busy) return;
+    if (interactions) {
+      patting = interactions.hit('pointerdown', main.toLocal(pointer));
+      busy = patting;
+      return;
+    }
+    if (!eye || !legacy) return;
     const local = main.toLocal(pointer);
     if (Math.hypot(local.x - eye.worldX, local.y - eye.worldY) > 400) return;
     hold = window.setTimeout(() => {
       if (!preferences().paused)
-        patting = overlay(config.headAnimation, 5, false);
+        patting = overlay(legacy.headAnimation, 5, false);
     }, 100);
   }
   function release(event: PointerEvent) {
     if (pressed !== event.pointerId) return;
     window.clearTimeout(hold);
     pressed = null;
-    if (patting) {
-      if (!overlay(config.headAnimationEnd, 5)) {
+    if (interactions) {
+      interactions.release();
+      if (!patting && ready && !busy && !paused && event.type === 'pointerup') {
+        busy = interactions.hit(
+          'click',
+          main.toLocal(new Point(event.offsetX, event.offsetY))
+        );
+      }
+      patting = false;
+    } else if (patting && legacy) {
+      if (!overlay(legacy.headAnimationEnd, 5)) {
         state.setEmptyAnimation(5, 0.3);
         state.setEmptyAnimation(6, 0.3);
       }
@@ -235,20 +304,25 @@ export async function mountScene({
   );
 
   const gaze = new Point();
+  const origin = new Point(
+    v5 && eye ? eye.data.x : 0,
+    v5 && eye ? eye.data.y : 0
+  );
   function updateEyes(dt: number) {
     if (!eye?.parent) return;
-    const target =
-      looking && (preferences().tracking || patting)
-        ? eye.parent.worldToLocal(main.toLocal(pointer))
-        : new Point();
+    const target = looking && (preferences().tracking || patting)
+      ? eye.parent.worldToLocal(main.toLocal(pointer))
+      : origin;
+    const x = target.x - origin.x;
+    const y = target.y - origin.y;
     // 在骨骼局部坐标系内扩大眼球活动半径，避免分辨率和画面缩放改变幅度。
     const radius = config.eyeRadius * preferences().trackingStrength;
-    const weight = Math.min(1, radius / (Math.hypot(target.x, target.y) || 1));
+    const weight = Math.min(1, radius / (Math.hypot(x, y) || 1));
     const smooth = 1 - Math.exp(-14 * dt);
-    gaze.x += (target.x * weight - gaze.x) * smooth;
-    gaze.y += (target.y * weight - gaze.y) * smooth;
-    eye.x = gaze.x;
-    eye.y = gaze.y;
+    gaze.x += (x * weight - gaze.x) * smooth;
+    gaze.y += (y * weight - gaze.y) * smooth;
+    eye.x = origin.x + gaze.x;
+    eye.y = origin.y + gaze.y;
   }
 
   // 暂停时停掉 Pixi 渲染循环，调整缩放和构图时只重绘一帧。
@@ -267,23 +341,36 @@ export async function mountScene({
     resize();
   }
 
+  const useEyeHook = 'beforeUpdateWorldTransforms' in main;
+  if (useEyeHook) {
+    main.beforeUpdateWorldTransforms = () => {
+      if (ready) updateEyes(Math.min(app.ticker.deltaMS / 1000, 0.1));
+    };
+  }
   host.appendChild(canvas);
   observer.observe(host);
   app.ticker.add(() => {
     const dt = Math.min(app.ticker.deltaMS / 1000, 0.1);
-    if (ready) updateEyes(dt);
+    frameEvents.clear();
+    if (ready && !useEyeHook) updateEyes(dt);
     for (const model of models) model.update(dt);
     effects.update();
     if (
       !ready &&
-      (state.tracks[0]?.animation?.name === 'Idle_01' ||
-        !animations.has('Idle_01'))
+      (v5
+        ? !state.tracks[1]
+        : state.tracks[0]?.animation?.name === idle || !animations.has(idle))
     ) {
       ready = true;
       onIdle();
       resize();
     }
-    if (busy && ![3, 4].some((i) => state.tracks[i])) {
+    if (
+      busy &&
+      (interactions
+        ? interactions.finished()
+        : ![3, 4].some((i) => state.tracks[i]))
+    ) {
       busy = false;
       caption('');
     }

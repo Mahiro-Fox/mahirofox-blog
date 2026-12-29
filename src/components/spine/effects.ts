@@ -7,7 +7,8 @@ import {
   Texture,
 } from 'pixi.js';
 import { FX } from 'revolt-fx';
-import type { ParticleConfig, sceneAssets } from './assets';
+import type { sceneAssets } from './assets';
+import type { ParticleConfig } from './config';
 
 type Assets = ReturnType<typeof sceneAssets>;
 const historySize = 20;
@@ -144,22 +145,50 @@ export function createEffects(
   function warn(error: unknown) {
     if (!signal.aborted) console.warn('壁纸特效加载失败', error);
   }
-  assets
-    .loadTexture('trail.png')
-    .then((texture) => {
-      if (!signal.aborted) trail = createTrail(new Texture(texture), layer);
-    })
-    .catch(warn);
-  createParticles(assets, config, particles, signal)
-    .then((result) => {
-      if (signal.aborted) {
-        result.destroy();
-        return;
-      }
-      effects = result;
-      effects.resize(width, height);
-    })
-    .catch(warn);
+  let fallback: Texture | undefined;
+  if (!assets.has('trail.png')) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 16;
+    const ctx = canvas.getContext('2d')!;
+    const glow = ctx.createLinearGradient(0, 0, 0, 16);
+    glow.addColorStop(0, 'transparent');
+    glow.addColorStop(0.5, '#a5e4ff');
+    glow.addColorStop(1, 'transparent');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, 128, 16);
+    ctx.globalCompositeOperation = 'destination-in';
+    const fade = ctx.createLinearGradient(0, 0, 128, 0);
+    fade.addColorStop(0, 'white');
+    fade.addColorStop(1, 'transparent');
+    ctx.fillStyle = fade;
+    ctx.fillRect(0, 0, 128, 16);
+    fallback = Texture.from(canvas);
+    trail = createTrail(fallback, layer);
+  } else
+    assets
+      .loadTexture('trail.png')
+      .then((texture) => {
+        if (!signal.aborted) trail = createTrail(new Texture(texture), layer);
+      })
+      .catch(warn);
+  if (
+    [
+      'default-bundle.json',
+      'revoltfx-spritesheet.json',
+      'revoltfx-spritesheet.png',
+    ].every(assets.has)
+  )
+    createParticles(assets, config, particles, signal)
+      .then((result) => {
+        if (signal.aborted) {
+          result.destroy();
+          return;
+        }
+        effects = result;
+        effects.resize(width, height);
+      })
+      .catch(warn);
   return {
     resize(w: number, h: number) {
       width = w;
@@ -181,6 +210,7 @@ export function createEffects(
     },
     destroy() {
       effects?.destroy();
+      fallback?.destroy(true);
     },
   };
 }

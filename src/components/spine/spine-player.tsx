@@ -136,7 +136,15 @@ export function SpinePlayer({
   const t = useT();
   const [current, setCurrent] = useState(initialCharacter);
   const [options, setOptions] = useState(defaults);
-  const [quality, setQuality] = useState<Quality>('2k');
+  const [preferredQuality, setQuality] = useState<Quality>('2k');
+  const qualities = (['2k', '4k', '8k'] as const).filter((q) =>
+    Object.keys(current.versions).some(
+      (file) => file.startsWith(q + '/') && file.endsWith('.skel')
+    )
+  );
+  const quality = qualities.includes(preferredQuality)
+    ? preferredQuality
+    : (qualities[0] ?? '2k');
   const [hidden, setHidden] = useState(false);
   const [revision, setRevision] = useState(0);
   const retry = useRef(false);
@@ -208,6 +216,7 @@ export function SpinePlayer({
     const url = new URL(window.location.href);
     url.pathname = `/${lang}/experience/wallpaper/${character.id}`;
     window.history.replaceState(null, '', url);
+    document.title = `${t('wallpaper.title')}-${character.name}`;
     setLine('');
     setCurrent(character);
     update({ zoom: 1, offsetX: 0, offsetY: 0, paused: false });
@@ -289,6 +298,7 @@ export function SpinePlayer({
                     {(['2k', '4k', '8k'] as const).map((q) => (
                       <Button
                         key={q}
+                        disabled={!qualities.includes(q)}
                         className="flex-1"
                         variant={quality === q ? 'default' : 'outline'}
                         aria-pressed={quality === q}

@@ -35,6 +35,8 @@ it.each([
   'uploads/wallpapers/1-玛丽/2k/../model.skel',
   'uploads/wallpapers/1-玛丽/assets/main.js',
   'uploads/wallpapers/1-玛丽/project.json',
+  'uploads/wallpapers/1-玛丽/../BGM.wav',
+  'uploads/wallpapers/1-玛丽/assets/1.wav.ogg',
   'uploads/other/1-玛丽/2k/a.png',
 ])('同源读取拒绝非模型资源 %s', async (key) => {
   expect((await request(key)).status).toBe(400);
@@ -58,6 +60,9 @@ it.each([
   'trail.png',
   'preview.gif',
   'sound/Theme.wav',
+  'BGM.wav',
+  '1-1.wav.ogg',
+  'CH0355_MemorialLobby_1_1.wav',
 ])('支持同源加载特效、预览和音频资源 %s', async (file) => {
   const key = 'uploads/wallpapers/2940259847-玛丽/' + file;
   vi.mocked(readUploadFile).mockResolvedValueOnce(Buffer.from([1]));

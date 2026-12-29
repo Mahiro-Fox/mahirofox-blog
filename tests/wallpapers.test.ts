@@ -41,6 +41,7 @@ it('播放器列举文件版本并忽略不含模型配置的旧目录', async (
       prefix + 'loadJson.json',
       prefix + '2k/test.png',
       prefix + '4k/test.png',
+      prefix + '1-1.wav.ogg',
       'uploads/wallpapers/123-旧版/index.html',
     ].map((key, i) => ({ key, size: i + 1, lastModified: new Date(1000) }))
   );
@@ -50,6 +51,7 @@ it('播放器列举文件版本并忽略不含模型配置的旧目录', async (
     'loadJson.json': '1000-1',
     '2k/test.png': '1000-2',
     '4k/test.png': '1000-3',
+    '1-1.wav.ogg': '1000-4',
   });
 });
 

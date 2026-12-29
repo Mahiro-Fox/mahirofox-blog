@@ -1,54 +1,24 @@
-import { TextureAtlas } from '@pixi-spine/base';
 import { BaseTexture } from 'pixi.js';
-import { z } from 'zod';
 import { createSpineReader, type SpineSource } from './cache';
-
-const fileName = z.string().regex(/^[\w-]+$/);
-const configSchema = z.object({
-  fileNames: z.array(fileName).nonempty(),
-  animationIndex: z.array(
-    z.object({ name: fileName, animationName: z.string() })
-  ),
-  indexs: z.array(z.number()).default([]),
-  touchbone: z.string().default('Touch_Eye'),
-  eyeRadius: z.number().positive().default(17),
-  headAnimation: z.string().default('Pat_01'),
-  headAnimationEnd: z.string().default('PatEnd_01'),
-  bgString: z.string().optional(),
-  talkMax: z.number().int().positive().default(5),
-  language: z.array(z.string()).default([]),
-  particle: z
-    .object({
-      particleName: z.string(),
-      autoPlay: z.boolean(),
-      x: z.number(),
-      y: z.number(),
-      width: z.number(),
-      height: z.number(),
-    })
-    .optional(),
-});
+import { parseConfig, type ModelSource } from './config';
+import { parseModel } from './runtime';
 
 export type Quality = '2k' | '4k' | '8k';
-export type ParticleConfig = z.infer<typeof configSchema>['particle'];
-export type Model = Awaited<ReturnType<typeof parseModel>>;
 
-async function parseModel(bytes: Uint8Array, atlas: TextureAtlas) {
-  // 3.8 的哈希是变长字符串，4.1 的哈希固定占 8 字节。
-  const header = new TextDecoder().decode(bytes.subarray(0, 64));
-  if (header.includes('4.1.')) {
-    const { Spine, SkeletonBinary, AtlasAttachmentLoader } = await import(
-      '@pixi-spine/runtime-4.1'
-    );
-    const reader = new SkeletonBinary(new AtlasAttachmentLoader(atlas));
-    return new Spine(reader.readSkeletonData(bytes));
-  }
-  if (!header.includes('3.8.')) throw new Error('不支持的 Spine 版本');
-  const { Spine, SkeletonBinary, AtlasAttachmentLoader } = await import(
-    '@pixi-spine/runtime-3.8'
-  );
-  const reader = new SkeletonBinary(new AtlasAttachmentLoader(atlas));
-  return new Spine(reader.readSkeletonData(bytes));
+async function audioBlob(blob: Blob) {
+  // 部分壁纸沿用 wav 文件名，但实际封装为 Ogg 或 MP3。
+  const bytes = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
+  const header = String.fromCharCode(...bytes);
+  const mime =
+    header === 'OggS'
+      ? 'audio/ogg'
+      : header === 'RIFF'
+        ? 'audio/wav'
+        : header.startsWith('ID3') ||
+            (bytes[0] === 255 && (bytes[1] & 224) === 224)
+          ? 'audio/mpeg'
+          : blob.type;
+  return mime === blob.type ? blob : blob.slice(0, blob.size, mime);
 }
 
 export function sceneAssets(
@@ -73,8 +43,14 @@ export function sceneAssets(
   async function audio(file: string) {
     const existing = audioUrls.get(file);
     if (existing) return existing;
-    const blob = await readBlob('sound/' + file + '.wav');
+    if (
+      !/^(?:sound\/)?[\w-]+(?:\.wav(?:\.ogg)?|\.ogg)$/i.test(file) ||
+      !source.versions[file]
+    )
+      throw new Error('找不到壁纸音频 ' + file);
+    const blob = await audioBlob(await readBlob(file));
     signal.throwIfAborted();
+    if (audioUrls.has(file)) return audioUrls.get(file)!;
     const url = URL.createObjectURL(blob);
     audioUrls.set(file, url);
     return url;
@@ -96,11 +72,11 @@ export function sceneAssets(
     }
   }
 
-  async function loadModel(name: string, quality: Quality) {
-    const path = quality + '/' + name;
+  async function loadModel(model: ModelSource, quality: Quality) {
+    const path = quality + '/';
     const [data, text] = await Promise.all([
-      read(path + '.skel').then((r) => r.arrayBuffer()),
-      read(path + '.atlas').then((r) => r.text()),
+      read(path + model.skel).then((r) => r.arrayBuffer()),
+      read(path + model.atlas).then((r) => r.text()),
     ]);
     // atlas 可以包含多张贴图，按页名加载，保留运行库自己的区域解析。
     const pages = new Map<string, BaseTexture>();
@@ -114,17 +90,12 @@ export function sceneAssets(
       })
     );
     signal.throwIfAborted();
-    const atlas = new TextureAtlas(text, (file, done) => {
-      const page = pages.get(file);
-      if (!page) throw new Error('缺少图集纹理 ' + file);
-      done(page);
-    });
-    return parseModel(new Uint8Array(data), atlas);
+    return parseModel(new Uint8Array(data), text, pages, signal);
   }
 
   return {
-    config: async () =>
-      configSchema.parse(await (await read('loadJson.json')).json()),
+    config: async () => parseConfig(await (await read('loadJson.json')).json()),
+    has: (file: string) => Boolean(source.versions[file]),
     subtitles: async () => (await read('serifu.txt')).text(),
     read,
     audio,

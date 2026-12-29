@@ -8,13 +8,14 @@ const types: Record<string, string> = {
   json: 'application/json',
   png: 'image/png',
   wav: 'audio/wav',
+  ogg: 'audio/ogg',
   gif: 'image/gif',
 };
 
 export async function GET(request: Request) {
   const key = new URL(request.url).searchParams.get('key') ?? '';
   if (
-    !/^uploads\/wallpapers\/\d+-[^/\\\p{Cc}]+\/(?:loadJson\.json|preview\.gif|sound\/[\w-]+\.wav|serifu\.txt|trail\.png|default-bundle\.json|revoltfx-spritesheet\.(?:json|png)|(?:2|4|8)k\/[\w-]+\.(?:skel|atlas|png))$/u.test(
+    !/^uploads\/wallpapers\/\d+-[^/\\\p{Cc}]+\/(?:loadJson\.json|preview\.gif|(?:sound\/)?[\w-]+(?:\.wav(?:\.ogg)?|\.ogg)|serifu\.txt|trail\.png|default-bundle\.json|revoltfx-spritesheet\.(?:json|png)|(?:2|4|8)k\/[\w-]+\.(?:skel|atlas|png))$/u.test(
       key
     )
   ) {

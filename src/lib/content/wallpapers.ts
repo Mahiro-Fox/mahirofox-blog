@@ -30,7 +30,7 @@ export async function listSpineCharacters() {
     if (slash < 1) continue;
     const folder = relative.slice(0, slash);
     const file = relative.slice(slash + 1);
-    if (!/\.(skel|atlas|png|json|txt|wav|gif)$/i.test(file)) continue;
+    if (!/\.(skel|atlas|png|json|txt|wav|ogg|gif)$/i.test(file)) continue;
     const versions = folders.get(folder) ?? {};
     versions[file] = `${lastModified.getTime()}-${size}`;
     folders.set(folder, versions);
