@@ -3,6 +3,7 @@
  * 基于 Web Audio API 封装音频解码/播放/音量控制、实时频谱与节拍分析，并持有脉冲与流星两个触发器配置。
  * 导出全局单例 engine，UI 与 3D 可视化层均通过它读取音频数据。
  */
+import { createGainFader, watchTrackEnd } from '@/lib/media/audio-fader';
 import { AudioData } from '../../types';
 import type { AudioInputMode } from './audioInput';
 import {
@@ -98,8 +99,11 @@ export class AudioEngine {
   private dataArray: Uint8Array<ArrayBuffer> = new Uint8Array(512);
 
   public isPlaying: boolean = false;
-  private pauseTimeout: ReturnType<typeof setTimeout> | null = null;
-  private fadeTime = 0.5; // seconds
+  private fader?: ReturnType<typeof createGainFader>;
+  private stopWatchingEnd?: () => void;
+  private playRequest = 0;
+  private pendingSwitch?: { id?: string | number; finish: () => void };
+  public onTrackEnded?: () => void;
   private visualReleaseUntil = 0;
   private visualReleaseTime = 1.6; // seconds
   private frameCacheId = 0;
@@ -132,15 +136,25 @@ export class AudioEngine {
       element.crossOrigin = 'anonymous';
 
       element.addEventListener('ended', () => {
+        if (this.inputMode !== 'player' || !element.ended) return;
+        this.stopWatchingEnd?.();
+        this.fader?.reset();
+        if (this.pendingSwitch) {
+          this.pendingSwitch.finish();
+          return;
+        }
+        if (!this.isPlaying) return;
         this.isPlaying = false;
-      });
-
-      element.addEventListener('play', () => {
-        this.isPlaying = true;
+        this.onTrackEnded?.();
       });
 
       element.addEventListener('pause', () => {
+        if (this.pendingSwitch) return;
+        if (this.inputMode !== 'player' || !element.paused || element.ended)
+          return;
         this.isPlaying = false;
+        this.stopWatchingEnd?.();
+        this.fader?.reset();
       });
 
       this.audioElementInstance = element;
@@ -181,7 +195,10 @@ export class AudioEngine {
     this.analyser.minDecibels = -75; // Act as a noise gate to keep silence at exactly 0
 
     this.fadeNode = this.audioCtx.createGain();
-    this.fadeNode.gain.value = 0.001; // Start muted
+    this.fadeNode.gain.value = 0;
+    this.fader = createGainFader(this.fadeNode, () =>
+      this.audioElement.pause()
+    );
 
     this.userVolumeNode = this.audioCtx.createGain();
     this.userVolumeNode.gain.value = this.userVolumeValue;
@@ -255,16 +272,42 @@ export class AudioEngine {
     return this.userVolumeValue;
   }
 
+  public get pendingSongId() {
+    return this.pendingSwitch?.id;
+  }
+
+  private cancelSwitch() {
+    this.stopWatchingEnd?.();
+    this.stopWatchingEnd = undefined;
+    this.pendingSwitch?.finish();
+    this.pendingSwitch = undefined;
+  }
+
+  // 旧歌淡出和新歌资源加载并行。连续切歌时只有最后一次请求可以换源。
+  public prepareTrackChange(id?: string | number) {
+    this.cancelSwitch();
+    this.playRequest++;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const change = { id, finish: resolve };
+    this.pendingSwitch = change;
+    const audio = this.audioElementInstance;
+    if (this.inputMode === 'player' && audio && !audio.paused && this.fader) {
+      this.fader.fadeTo(0, () => {
+        audio.pause();
+        resolve();
+      });
+    } else {
+      resolve();
+    }
+    return { ready: promise, isCurrent: () => this.pendingSwitch === change };
+  }
+
   public loadFile(file: File) {
-    this.stopExternalInput();
-    this.beginVisualRelease();
-    const url = URL.createObjectURL(file);
-    this.audioElement.src = url;
-    this.audioElement.load();
+    this.loadUrl(URL.createObjectURL(file));
   }
 
   public loadUrl(url: string) {
-    this.stopExternalInput();
+    this.stopPlayback();
     this.beginVisualRelease();
     this.audioElement.src = url;
     this.audioElement.load();
@@ -276,8 +319,7 @@ export class AudioEngine {
   ) {
     this.init();
     if (!this.audioCtx || !this.analyser) return;
-    this.pause();
-    this.stopActiveStream();
+    this.stopPlayback();
     this.disconnectSource();
     this.disconnectPlayerChain();
     this.activeStream = stream;
@@ -302,55 +344,45 @@ export class AudioEngine {
   }
 
   public play() {
+    this.cancelSwitch();
     if (this.inputMode !== 'player') return;
     if (!this.audioElement.src) return;
     if (this.audioCtx?.state === 'suspended') {
       this.audioCtx.resume();
     }
 
-    if (this.pauseTimeout) {
-      clearTimeout(this.pauseTimeout);
-      this.pauseTimeout = null;
-    }
-
-    if (this.fadeNode && this.audioCtx) {
-      this.fadeNode.gain.cancelScheduledValues(this.audioCtx.currentTime);
-      this.fadeNode.gain.setValueAtTime(
-        this.fadeNode.gain.value,
-        this.audioCtx.currentTime
-      );
-      this.fadeNode.gain.linearRampToValueAtTime(
-        1.0,
-        this.audioCtx.currentTime + this.fadeTime
-      );
-    }
-
-    this.audioElement.play().catch((e) => console.warn('Audio play error:', e));
+    const request = ++this.playRequest;
+    this.isPlaying = true;
+    this.fader?.cancel();
+    // 等到音频真正开始播放，避免缓冲时间占用淡入时长。
+    this.audioElement.play().then(
+      () => {
+        if (request !== this.playRequest || !this.isPlaying || !this.fader)
+          return;
+        this.fader.fadeTo(1);
+        this.stopWatchingEnd = watchTrackEnd(this.audioElement, this.fader);
+      },
+      (error) => {
+        if (request !== this.playRequest) return;
+        this.isPlaying = false;
+        this.fader?.reset();
+        if (error.name !== 'AbortError')
+          console.warn('Audio play error:', error);
+      }
+    );
   }
 
   public pause() {
+    this.cancelSwitch();
     if (this.inputMode !== 'player') {
       this.stopExternalInput();
       return;
     }
+    this.playRequest++;
+    this.isPlaying = false;
     this.beginVisualRelease();
-    if (this.fadeNode && this.audioCtx) {
-      this.fadeNode.gain.cancelScheduledValues(this.audioCtx.currentTime);
-      this.fadeNode.gain.setValueAtTime(
-        this.fadeNode.gain.value,
-        this.audioCtx.currentTime
-      );
-      this.fadeNode.gain.linearRampToValueAtTime(
-        0.001,
-        this.audioCtx.currentTime + this.fadeTime
-      );
-
-      this.pauseTimeout = setTimeout(() => {
-        this.audioElement.pause();
-      }, this.fadeTime * 1000);
-    } else {
-      this.audioElement.pause();
-    }
+    if (this.fader) this.fader.fadeTo(0);
+    else this.audioElement.pause();
   }
 
   public togglePlay() {
@@ -367,10 +399,9 @@ export class AudioEngine {
    * 同时不触碰尚未惰性创建的音频元素。
    */
   public stopPlayback() {
-    if (this.pauseTimeout) {
-      clearTimeout(this.pauseTimeout);
-      this.pauseTimeout = null;
-    }
+    this.cancelSwitch();
+    this.playRequest++;
+    this.fader?.reset();
     this.stopExternalInput();
     this.audioElementInstance?.pause();
     this.isPlaying = false;

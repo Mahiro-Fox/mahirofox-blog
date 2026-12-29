@@ -1071,10 +1071,15 @@ export function UI({
     }
 
     if (audioFile) {
+      const change = engine.prepareTrackChange();
+      const [metadata] = await Promise.all([
+        extractAudioMetadata(audioFile, audioFile.name),
+        change.ready,
+      ]);
+      if (!change.isCurrent()) return;
       setAudioInputMode('player');
       setAudioInputStatus('');
       setLyricsText('');
-      const metadata = await extractAudioMetadata(audioFile, audioFile.name);
       if (metadata.lyrics) {
         setLyricsText(metadata.lyrics);
       }
@@ -1111,11 +1116,7 @@ export function UI({
   const loadDemo = async () => {
     const audioName = demoAudioUrl.split('/').pop() || 'demo.mp3';
 
-    setTrackName('Loading demo...');
-    setLyricsText('');
-    setCurrentSong(null);
-    setCurrentSongId(null);
-    setCurrentCover('');
+    const change = engine.prepareTrackChange();
 
     try {
       const audioResponse = await fetch(demoAudioUrl);
@@ -1125,11 +1126,6 @@ export function UI({
 
       const audioBlob = await audioResponse.blob();
       const metadata = await extractAudioMetadata(audioBlob, audioName);
-      setAudioInputMode('player');
-      setAudioInputStatus('');
-      setTrackName(metadata.displayName);
-      setCurrentCover(metadata.cover || '');
-
       let demoLyrics = metadata.lyrics || '';
       try {
         const lyricsResponse = await fetch(demoLyricsUrl, {
@@ -1142,15 +1138,23 @@ export function UI({
         console.warn('Demo lyrics file is not available:', error);
       }
 
+      await change.ready;
+      if (!change.isCurrent()) return;
+      setCurrentSong(null);
+      setCurrentSongId(null);
+      setAudioInputMode('player');
+      setAudioInputStatus('');
+      setTrackName(metadata.displayName);
+      setCurrentCover(metadata.cover || '');
+
       setLyricsText(demoLyrics);
       engine.init();
       engine.loadUrl(demoAudioUrl);
       engine.play();
     } catch (error) {
+      if (!change.isCurrent()) return;
+      engine.stopPlayback();
       console.warn('Unable to load demo track:', error);
-      setTrackName('No track selected');
-      setLyricsText('');
-      setCurrentCover('');
     }
   };
 
@@ -1213,14 +1217,8 @@ export function UI({
   };
 
   const loadNeteaseSong = async (song: NeteaseSong, queue?: NeteaseSong[]) => {
-    setAudioInputMode('player');
-    setAudioInputStatus('');
+    const change = engine.prepareTrackChange(songIdentity(song));
     if (queue) setPlayQueue(queue);
-    setCurrentSongId(songIdentity(song));
-    setCurrentSong(song);
-    setCurrentCover(song.cover || '');
-    setTrackName(`${song.artist ? `${song.artist} - ` : ''}${song.name}`);
-    setLyricsText('');
     setSearchStatus(t('ui.text.64', lang));
     const provider = song.provider || 'netease';
     const requestCookie =
@@ -1228,79 +1226,71 @@ export function UI({
     const requestQQCookie =
       provider === 'qq' && isQQCookieValid ? qqCookie : '';
 
-    // persist last played
-    writeLastPlayedStorage({
-      type: 'cloud',
-      song,
-      trackName: `${song.artist ? `${song.artist} - ` : ''}${song.name}`,
-      cover: song.cover || '',
-      queue: queue || playQueue,
-    });
-
     try {
-      if (provider === 'qq') {
-        const mid = song.mid || song.songmid || String(song.id);
-        const mediaMid = song.mediaMid || '';
-        const qqSong = { mid, mediaMid };
-        const { urlData, lyricData } = await loadSongPlaybackResources(
+      const [{ urlData, lyricData }] = await Promise.all([
+        loadSongPlaybackResources(
           song,
           playbackQualitySettings,
           requestCookie,
           requestQQCookie
-        );
-        setLyricsText(
-          lyricData.lyric || lyricData.tlyric || lyricData.qrc || ''
-        );
-
-        if (!urlData.url) {
-          setSearchStatus(urlData.message || t('ui.text.65', lang));
-          playFromQueue(1, songIdentity(song));
-          return;
-        }
-
-        engine.init();
-        engine.loadUrl(
-          buildQQPlaybackUrl(
-            '/next-api/cloudmusic/qq/audio',
-            qqSong,
-            playbackQualitySettings,
-            requestQQCookie
-          )
-        );
-        engine.play();
-        setSearchStatus('');
-        setShowSearchPanel(false);
-        return;
-      }
-
-      const { urlData, lyricData } = await loadSongPlaybackResources(
-        song,
-        playbackQualitySettings,
-        requestCookie,
-        requestQQCookie
-      );
-      const lyric = lyricData.lyric || lyricData.translatedLyric || '';
-      setLyricsText(lyric);
-
+        ),
+        change.ready,
+      ]);
+      if (!change.isCurrent()) return;
       if (!urlData.url) {
-        setSearchStatus(t('ui.text.66', lang));
+        setSearchStatus(
+          provider === 'qq'
+            ? urlData.message || t('ui.text.65', lang)
+            : t('ui.text.66', lang)
+        );
         playFromQueue(1, songIdentity(song));
         return;
       }
 
+      setAudioInputMode('player');
+      setAudioInputStatus('');
+      setCurrentSongId(songIdentity(song));
+      setCurrentSong(song);
+      setCurrentCover(song.cover || '');
+      setTrackName(`${song.artist ? `${song.artist} - ` : ''}${song.name}`);
+      // persist last played
+      writeLastPlayedStorage({
+        type: 'cloud',
+        song,
+        trackName: `${song.artist ? `${song.artist} - ` : ''}${song.name}`,
+        cover: song.cover || '',
+        queue: queue || playQueue,
+      });
+
+      setLyricsText(
+        provider === 'qq'
+          ? lyricData.lyric || lyricData.tlyric || lyricData.qrc || ''
+          : lyricData.lyric || lyricData.translatedLyric || ''
+      );
       engine.init();
       engine.loadUrl(
-        buildNeteasePlaybackUrl(
-          '/next-api/cloudmusic/netease/audio',
-          song.id,
-          playbackQualitySettings,
-          requestCookie
-        )
+        provider === 'qq'
+          ? buildQQPlaybackUrl(
+              '/next-api/cloudmusic/qq/audio',
+              {
+                mid: song.mid || song.songmid || String(song.id),
+                mediaMid: song.mediaMid || '',
+              },
+              playbackQualitySettings,
+              requestQQCookie
+            )
+          : buildNeteasePlaybackUrl(
+              '/next-api/cloudmusic/netease/audio',
+              song.id,
+              playbackQualitySettings,
+              requestCookie
+            )
       );
       engine.play();
       setSearchStatus('');
       setShowSearchPanel(false);
     } catch (error) {
+      if (!change.isCurrent()) return;
       console.warn('Unable to load song:', error);
       setSearchStatus(t('ui.text.67', lang));
       playFromQueue(1, songIdentity(song));
@@ -1310,7 +1300,10 @@ export function UI({
   const getCurrentQueue = () =>
     playQueue.length > 0 ? playQueue : activePlaylist?.songs || [];
 
-  const playFromQueue = (direction: 1 | -1, fromSongId = currentSongId) => {
+  const playFromQueue = (
+    direction: 1 | -1,
+    fromSongId = engine.pendingSongId ?? currentSongId
+  ) => {
     const queue = getCurrentQueue();
     if (queue.length === 0) return;
 
@@ -1369,8 +1362,10 @@ export function UI({
       if (queue.length > 1) playFromQueue(1);
     };
 
-    engine.audioElement.addEventListener('ended', handleEnded);
-    return () => engine.audioElement.removeEventListener('ended', handleEnded);
+    engine.onTrackEnded = handleEnded;
+    return () => {
+      engine.onTrackEnded = undefined;
+    };
   }, [playQueue, currentSongId, playMode, activePlaylistId, playlists]);
 
   // ── Restore last played cloud song on startup ──────────────────

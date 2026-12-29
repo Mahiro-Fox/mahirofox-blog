@@ -570,7 +570,6 @@ export function GlobalMusicPlayer() {
   });
 
   const handleSwitch = (index: number, song: Music) => {
-    seek(0);
     play(index);
     setCurrentView('player');
     trackEvent('switch_song', { song });

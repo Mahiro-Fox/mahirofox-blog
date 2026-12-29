@@ -8,6 +8,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { createAudioFader, watchTrackEnd } from '@/lib/media/audio-fader';
 import { throttle } from '@/utils/utils';
 
 export type PlayMode = 'sequential' | 'random' | 'loop';
@@ -79,8 +80,12 @@ export function MusicProvider({
   initialIndex = 0,
   children,
 }: MusicProviderProps) {
-  const [currentIndex, setCurrentIndex] = useState(initialIndex);
-  const [isPlaying, setIsPlaying] = useState(false);
+  // 重选同一首也要重新加载，等旧歌淡出后再提交新曲目。
+  const [track, setTrack] = useState({ index: initialIndex });
+  const currentIndex = track.index;
+  const [pendingIndex, setPendingIndex] = useState<number | null>(null);
+  // null 表示首次加载，等待元数据就绪后尝试自动播放。
+  const [isPlaying, setIsPlaying] = useState<boolean | null>(null);
   const [playMode, setPlayMode] = useState<PlayMode>('sequential');
   const [progress, setProgress] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -88,6 +93,7 @@ export function MusicProvider({
   const [isCollapsed, setIsCollapsed] = useState(true);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const faderRef = useRef<ReturnType<typeof createAudioFader> | null>(null);
   const nextRef = useRef<() => void>(() => {});
 
   // 2. 辅助函数：生成不重复的随机数
@@ -109,10 +115,12 @@ export function MusicProvider({
     const audio = new Audio();
     audio.preload = 'metadata';
     audio.autoplay = false;
-    audio.volume = savedVolume;
+    faderRef.current = createAudioFader(audio, savedVolume);
     audioRef.current = audio;
 
     return () => {
+      faderRef.current?.cancel();
+      faderRef.current = null;
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current.src = '';
@@ -124,15 +132,14 @@ export function MusicProvider({
   // 音量变化时，更新音频元素音量
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY_VOLUME, volume.toString());
-    if (audioRef.current) {
-      audioRef.current.volume = volume;
-    }
+    faderRef.current?.setVolume(volume);
   }, [volume]);
 
   // 监听pause事件，处理其他程序导致的暂停播放, 并更新播放状态。
   useEffect(() => {
     const handlePause = () => {
-      setIsPlaying(false);
+      const audio = audioRef.current;
+      if (audio?.paused && !audio.ended) setIsPlaying(false);
     };
     audioRef.current?.addEventListener('pause', handlePause);
     return () => {
@@ -146,6 +153,7 @@ export function MusicProvider({
   useEffect(() => {
     if (!audioRef.current || !currentMusic) return;
 
+    faderRef.current?.reset();
     audioRef.current.src = currentMusic.url;
     setDuration(0);
     setProgress(0);
@@ -153,9 +161,7 @@ export function MusicProvider({
     const handleLoadedMetadata = () => {
       if (audioRef.current) {
         setDuration(audioRef.current.duration || 0);
-        // 播放当前歌曲
-        setIsPlaying(true);
-        notifyPlay();
+        setIsPlaying((prev) => prev ?? true);
       }
     };
 
@@ -166,17 +172,12 @@ export function MusicProvider({
       }
     }, 1000);
 
-    const handleEnded = () => {
-      nextRef.current();
-    };
-
     const handleError = () => {
       console.warn(`Failed to load audio: ${currentMusic.url}`);
     };
 
     audioRef.current.addEventListener('loadedmetadata', handleLoadedMetadata);
     audioRef.current.addEventListener('timeupdate', handleTimeUpdate);
-    audioRef.current.addEventListener('ended', handleEnded);
     audioRef.current.addEventListener('error', handleError);
 
     return () => {
@@ -185,34 +186,64 @@ export function MusicProvider({
         handleLoadedMetadata
       );
       audioRef.current?.removeEventListener('timeupdate', handleTimeUpdate);
-      audioRef.current?.removeEventListener('ended', handleEnded);
       audioRef.current?.removeEventListener('error', handleError);
     };
-  }, [currentMusic]);
+  }, [currentMusic, track]);
 
-  // 播放状态切换时，通知浏览器播放
+  // 按钮立即响应，音频淡出到零后再暂停。淡出期间结束的歌曲不自动切歌。
   useEffect(() => {
-    const callback = isPlaying ? notifyPlay : notifyPause;
-    callback();
-  }, [isPlaying]);
+    const audio = audioRef.current;
+    const fader = faderRef.current;
+    if (!audio || !fader || !currentMusic) return;
 
-  const notifyPlay = () => {
-    audioRef.current?.play().catch((e) => {
-      if (e.name === 'AbortError') return; // 被新的 load 打断，属于正常现象，忽略即可
-      console.warn('Autoplay prevented:', e);
-      setIsPlaying(false);
-    });
-  };
+    if (pendingIndex !== null) {
+      const switchTrack = () => {
+        setTrack({ index: pendingIndex });
+        setPendingIndex(null);
+        setIsPlaying(true);
+      };
+      if (audio.paused || audio.ended) switchTrack();
+      else fader.fadeTo(0, switchTrack);
+      return fader.cancel;
+    }
+    if (isPlaying === null) return;
 
-  const notifyPause = () => {
-    audioRef.current?.pause();
-  };
+    if (!isPlaying) {
+      if (audio.paused) fader.reset();
+      else fader.fadeTo(0);
+      return fader.cancel;
+    }
+
+    let active = true;
+    let stopWatching: (() => void) | undefined;
+    const handleEnded = () => nextRef.current();
+    audio.addEventListener('ended', handleEnded);
+    if (audio.paused) fader.reset();
+    audio.play().then(
+      () => {
+        if (!active) return;
+        fader.fadeTo(1);
+        stopWatching = watchTrackEnd(audio, fader);
+      },
+      (error) => {
+        if (!active || error.name === 'AbortError') return;
+        console.warn('Autoplay prevented:', error);
+        setIsPlaying(false);
+      }
+    );
+    return () => {
+      active = false;
+      stopWatching?.();
+      fader.cancel();
+      audio.removeEventListener('ended', handleEnded);
+    };
+  }, [currentMusic, track, isPlaying, pendingIndex]);
 
   // 播放index索引的歌曲
   const play = useCallback(
     (index?: number) => {
       if (index !== undefined && index >= 0 && index < playlist.length) {
-        setCurrentIndex(index);
+        setPendingIndex(index);
       }
       setIsPlaying(true);
     },
@@ -221,38 +252,35 @@ export function MusicProvider({
 
   // 暂停播放
   const pause = useCallback(() => {
+    setPendingIndex(null);
     setIsPlaying(false);
   }, []);
 
   // 切换播放状态
   const togglePlay = useCallback(() => {
+    setPendingIndex(null);
     setIsPlaying((prev) => !prev);
   }, []);
 
   // 播放上一首歌曲
   const prev = useCallback(() => {
-    setCurrentIndex((prev) => (prev === 0 ? playlist.length - 1 : prev - 1));
+    setPendingIndex(
+      (pending) =>
+        ((pending ?? currentIndex) + playlist.length - 1) % playlist.length
+    );
     setIsPlaying(true);
-  }, [playlist.length]);
+  }, [currentIndex, playlist.length]);
 
   // 播放下一首歌曲
   const next = useCallback(() => {
-    setCurrentIndex((prev) => {
-      let newIndex;
-      if (playMode === 'sequential') {
-        // 顺序播放
-        newIndex = prev === playlist.length - 1 ? 0 : prev + 1;
-      } else if (playMode === 'random') {
-        // 随机播放（用 updater 的 prev 而非闭包捕获的 currentIndex，避免陈旧值）
-        newIndex = getRandomIndex(prev, playlist.length);
-      } else {
-        // 循环
-        newIndex = prev;
-      }
-      return newIndex;
+    setPendingIndex((pending) => {
+      const index = pending ?? currentIndex;
+      if (playMode === 'random') return getRandomIndex(index, playlist.length);
+      if (playMode === 'loop') return index;
+      return (index + 1) % playlist.length;
     });
     setIsPlaying(true);
-  }, [playlist.length, playMode]);
+  }, [currentIndex, getRandomIndex, playlist.length, playMode]);
 
   useEffect(() => {
     nextRef.current = next;
@@ -275,7 +303,7 @@ export function MusicProvider({
     <MusicContext.Provider
       value={{
         currentMusic,
-        isPlaying,
+        isPlaying: isPlaying ?? false,
         progress,
         duration,
         volume,
