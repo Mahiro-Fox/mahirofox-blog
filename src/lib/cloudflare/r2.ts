@@ -405,20 +405,16 @@ export async function copyR2Object(
   sourceKey: string,
   targetKey: string
 ): Promise<void> {
-  await runR2(
-    '复制对象',
-    () => undefined,
-    async () => {
-      const config = requireConfig();
-      const client = getClient(config);
-      await client.send(
-        new CopyObjectCommand({
-          Bucket: config.bucket,
-          CopySource: `${config.bucket}/${sourceKey}`,
-          Key: targetKey,
-        })
-      );
-    }
+  // 重命名依赖复制成功后再删除源对象，开发环境也必须抛出复制错误。
+  const config = requireConfig();
+  // CopySource 直接写入请求头，按路径段编码并保留目录分隔符。
+  const encodedSource = sourceKey.split('/').map(encodeURIComponent).join('/');
+  await getClient(config).send(
+    new CopyObjectCommand({
+      Bucket: config.bucket,
+      CopySource: `${config.bucket}/${encodedSource}`,
+      Key: targetKey,
+    })
   );
 }
 
