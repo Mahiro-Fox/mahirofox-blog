@@ -6,6 +6,7 @@ out/
 coverage/
 plugins-src/
 public/wallpapers/
+wallpapers-export/
 
 # Dependencies
 node_modules/

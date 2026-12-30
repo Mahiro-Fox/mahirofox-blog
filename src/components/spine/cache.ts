@@ -1,4 +1,6 @@
+import { trackModelDownload } from '@/lib/model/loading';
 import { createIdbStore } from '@/lib/storage/idb';
+import type { LoadProgress } from './loading';
 
 const cache = createIdbStore('mahiro-spine', 1);
 
@@ -16,7 +18,8 @@ export interface SpineSource {
 export function createSpineReader(
   { base, versions }: SpineSource,
   signal: AbortSignal,
-  refresh = false
+  refresh = false,
+  progress?: LoadProgress
 ) {
   let proxy = window.location.hostname === '127.0.0.1';
   async function readBlob(file: string) {
@@ -24,6 +27,7 @@ export function createSpineReader(
     const url = new URL(file, base);
     const key = url.href;
     const version = versions[file];
+    const update = progress?.track(file);
     if (version && !refresh) {
       const entry = await cache.get<CachedFile>(key);
       signal.throwIfAborted();
@@ -32,8 +36,10 @@ export function createSpineReader(
         entry.blob instanceof Blob &&
         entry.blob.size > 0 &&
         version.endsWith('-' + entry.blob.size)
-      )
+      ) {
+        update?.(entry.blob.size, true);
         return entry.blob;
+      }
     }
 
     const params = new URLSearchParams({
@@ -56,10 +62,14 @@ export function createSpineReader(
           return fallback();
         });
     if (!response.ok) throw new Error(file + ' HTTP ' + response.status);
-    const blob = await response.blob();
+    const tracked = update
+      ? trackModelDownload(response, signal, ({ received }) => update(received))
+      : response;
+    const blob = await tracked.blob();
     signal.throwIfAborted();
     if (!blob.size || blob.type.includes('text/html'))
       throw new Error('壁纸资源无效 ' + file);
+    update?.(blob.size);
     if (version && version.endsWith('-' + blob.size)) {
       await cache.set(key, { version, blob } satisfies CachedFile);
       signal.throwIfAborted();

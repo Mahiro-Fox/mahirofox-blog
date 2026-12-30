@@ -1,24 +1,22 @@
+import { isWallpaperFile } from '@/lib/content/wallpaper-files';
 import { readUploadFile } from '@/lib/storage/uploads';
 
 // R2 未放行当前开发域名时，为 WebGL 提供同源二进制资源。
 const types: Record<string, string> = {
   skel: 'application/octet-stream',
   atlas: 'text/plain; charset=utf-8',
-  txt: 'text/plain; charset=utf-8',
   json: 'application/json',
   png: 'image/png',
   wav: 'audio/wav',
   ogg: 'audio/ogg',
+  mp3: 'audio/mpeg',
   gif: 'image/gif',
 };
 
 export async function GET(request: Request) {
   const key = new URL(request.url).searchParams.get('key') ?? '';
-  if (
-    !/^uploads\/wallpapers\/\d+-[^/\\\p{Cc}]+\/(?:loadJson\.json|preview\.gif|(?:sound\/)?[\w-]+(?:\.wav(?:\.ogg)?|\.ogg)|serifu\.txt|trail\.png|default-bundle\.json|revoltfx-spritesheet\.(?:json|png)|(?:2|4|8)k\/[\w-]+\.(?:skel|atlas|png))$/u.test(
-      key
-    )
-  ) {
+  const file = /^uploads\/wallpapers\/\d+-[^/\\\p{Cc}]+\/(.+)$/u.exec(key)?.[1];
+  if (!file || !isWallpaperFile(file)) {
     return new Response(null, { status: 400 });
   }
 

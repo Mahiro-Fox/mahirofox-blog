@@ -1,5 +1,6 @@
 import { UPLOADS_ORIGIN } from '@/config/env';
-import { listR2DirectoryContents, listR2Objects } from '@/lib/cloudflare/r2';
+import { listR2Objects } from '@/lib/cloudflare/r2';
+import { isWallpaperFile } from './wallpaper-files';
 
 const PREFIX = 'uploads/wallpapers/';
 
@@ -12,11 +13,13 @@ function parseFolder(folder: string) {
 }
 
 export async function listWallpapers() {
-  if (!UPLOADS_ORIGIN) return [];
-  const { directories } = await listR2DirectoryContents(PREFIX);
-  return directories.flatMap((directory) => {
-    return parseFolder(directory.slice(PREFIX.length, -1)) ?? [];
-  });
+  const items = await listSpineCharacters();
+  return items.map(({ id, name, base, preview }) => ({
+    id,
+    name,
+    base,
+    preview,
+  }));
 }
 
 // 播放页一次列举对象元数据，避免按角色或文件逐个发请求检查版本。
@@ -30,14 +33,14 @@ export async function listSpineCharacters() {
     if (slash < 1) continue;
     const folder = relative.slice(0, slash);
     const file = relative.slice(slash + 1);
-    if (!/\.(skel|atlas|png|json|txt|wav|ogg|gif)$/i.test(file)) continue;
+    if (!isWallpaperFile(file)) continue;
     const versions = folders.get(folder) ?? {};
     versions[file] = `${lastModified.getTime()}-${size}`;
     folders.set(folder, versions);
   }
   return Array.from(folders).flatMap(([folder, versions]) => {
     const character = parseFolder(folder);
-    return character && versions['loadJson.json']
+    return character && versions['wallpaper.json']
       ? [{ ...character, versions }]
       : [];
   });

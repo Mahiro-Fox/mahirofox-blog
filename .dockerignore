@@ -29,5 +29,6 @@ backend-go
 data
 uploads
 public/wallpapers
+wallpapers-export
 coverage
 plugin-src

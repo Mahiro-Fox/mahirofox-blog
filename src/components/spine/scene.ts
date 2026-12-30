@@ -1,11 +1,13 @@
 import { Application, Container, Point } from 'pixi.js';
-import { animationPair, dialogueMap } from './animation';
+import { animationPair } from './animation';
 import { sceneAssets, type Quality } from './assets';
 import type { SpineSource } from './cache';
 import { createEffects } from './effects';
 import { createInteractions } from './interaction';
+import { createLoadProgress, type ReportSpineLoad } from './loading';
 import type { Model } from './runtime';
 import { createSound } from './sound';
+import { preloadVoices } from './voice-preload';
 
 export interface Preferences {
   zoom: number;
@@ -29,6 +31,7 @@ interface Options {
   preferences: () => Preferences;
   caption: (line: string) => void;
   onIdle: () => void;
+  report: ReportSpineLoad;
 }
 
 export async function mountScene({
@@ -41,11 +44,20 @@ export async function mountScene({
   preferences,
   caption,
   onIdle,
+  report,
 }: Options) {
   signal.throwIfAborted();
-  const assets = sceneAssets(source, signal, refresh);
+  const progress = createLoadProgress(source.versions, quality, signal, report);
+  const assets = sceneAssets(source, signal, refresh, progress);
   const config = await assets.config();
-  const { v5, legacy, idle } = config;
+  const {
+    gestures,
+    idle,
+    layout,
+    interactions: zones,
+    subtitles,
+    audio,
+  } = config;
   signal.throwIfAborted();
   const app = new Application<HTMLCanvasElement>({
     autoStart: false,
@@ -57,7 +69,12 @@ export async function mountScene({
   const canvas = app.view;
   const world = new Container();
   app.stage.addChild(world);
-  const effects = createEffects(app.stage, assets, config.particle, signal);
+  const effects = createEffects(
+    app.stage,
+    assets.effects,
+    config.effects.particle,
+    signal
+  );
   const observer = new ResizeObserver(() => resize());
   let hold: number | undefined;
   signal.addEventListener(
@@ -72,36 +89,39 @@ export async function mountScene({
     { once: true }
   );
 
-  const [models, text] = await Promise.all([
-    Promise.all(config.models.map((model) => assets.loadModel(model, quality))),
-    v5 ? '' : assets.subtitles().catch(() => ''),
-  ]);
-  signal.throwIfAborted();
-  const sound = createSound(
-    (name) =>
-      assets.audio(
-        v5 ? (name === 'Theme' ? 'BGM.wav' : name) : 'sound/' + name + '.wav'
-      ),
+  progress.read();
+  const voices = preloadVoices(
+    Object.keys(source.versions),
+    assets.audio,
     signal
   );
+  const subtitleLang = subtitles.includes(lang)
+    ? lang
+    : subtitles.includes('cn')
+      ? 'cn'
+      : subtitles[0];
+  const [models, translated] = await Promise.all([
+    Promise.all(config.models.map((model) => assets.loadModel(model, quality))),
+    subtitleLang
+      ? assets.lines(subtitleLang).catch(() => undefined)
+      : undefined,
+  ]);
+  progress.waitForVoice();
+  await voices;
+  progress.finish();
+  signal.throwIfAborted();
+  const sound = createSound(assets.audio, signal, audio.bgm);
   const main = models[0];
-  const eye = main.skeleton.findBone(config.touchbone);
-  const interactions = v5 ? createInteractions(main, v5.events) : undefined;
-  const language =
-    lang === 'en' && legacy?.language.includes('en') ? 'en' : 'ch';
-  const lines = v5
-    ? new Map(
-        Object.entries(
-          (lang === 'en' ? v5.subtitles.English : undefined) ??
-            v5.subtitles['中文'] ??
-            {}
-        ).map(([key, line]) => [key, line.replace(/<br\s*\/?>/gi, '\n')])
-      )
-    : dialogueMap(
-        text,
-        main.skeleton.data.events.map((event) => event.name),
-        language
-      );
+  const eye = main.skeleton.findBone(config.tracking.bone);
+  const interactions = zones.length
+    ? createInteractions(main, zones)
+    : undefined;
+  const lines = new Map(
+    Object.entries(translated ?? {}).map(([name, line]) => [
+      name,
+      line.replace(/<br\s*\/?>/gi, '\n'),
+    ])
+  );
   const pointer = new Point();
   let looking = false;
   let patting = false;
@@ -120,9 +140,9 @@ export async function mountScene({
       app.renderer.resize(w, h);
     const { zoom, offsetX, offsetY } = preferences();
     effects.resize(w, h);
-    if (v5) {
+    if (layout) {
       // 按原始构图等比铺满屏幕，保留作者设置的中心偏移。
-      const m = v5.settings;
+      const m = layout;
       const height = m.y > 1200 ? 1440 : 1080;
       const fit = Math.max(w / ((height * 16) / 9), h / height) * zoom;
       world.scale.set(fit * m.scale);
@@ -153,7 +173,7 @@ export async function mountScene({
     state.clearTracks();
     model.skeleton.setToSetupPose();
     state.data.defaultMix = 0.25;
-    if (v5) {
+    if (layout) {
       state.setAnimation(0, idle, true);
       if (!skip && intro && has(intro)) {
         state.setAnimation(1, intro, false);
@@ -163,8 +183,8 @@ export async function mountScene({
       state.setAnimation(0, intro, !has(idle));
       if (has(idle)) state.addAnimation(0, idle, true, 0);
     } else if (has(idle)) state.setAnimation(0, idle, true);
-    if (config.bgString && has(config.bgString))
-      state.setAnimation(10, config.bgString, true);
+    if (config.background && has(config.background))
+      state.setAnimation(10, config.background, true);
     model.update(0);
   }
 
@@ -172,7 +192,7 @@ export async function mountScene({
     model.autoUpdate = false;
     model.zIndex = config.models[index].zIndex;
     world.addChild(model);
-    if (!v5 && index === 0 && eye) {
+    if (!layout && index === 0 && eye) {
       start(model, index, true);
       focusX = eye.worldX;
     }
@@ -212,35 +232,25 @@ export async function mountScene({
       busy = interactions.talk();
       return;
     }
-    if (!legacy) return;
+    if (!gestures) return;
     const prefix = 'Talk_' + String(nextLine).padStart(2, '0');
     if (overlay(prefix, 3)) {
       busy = true;
-      nextLine = (nextLine % legacy.talkMax) + 1;
+      nextLine = (nextLine % gestures.talkMax) + 1;
     }
   }
 
   // 部分骨骼在两个配对轨道上同时发送同一个语音事件。
   const frameEvents = new Set<string>();
   state.addListener({
-    event: (
-      _entry: unknown,
-      event: { data: { name: string; audioPath?: string | null } }
-    ) => {
+    event: (_entry: unknown, event: { data: { name: string } }) => {
       const name = event.data.name;
-      if (v5) {
-        if (name === 'Talk' || frameEvents.has(name)) return;
-        frameEvents.add(name);
-        const audio = event.data.audioPath;
-        if (!audio && !lines.has(name)) return;
-        caption(lines.get(name) ?? '');
-        if (audio && assets.has(audio)) sound.speak(audio);
-        return;
-      }
-      if (!name.includes('MemorialLobby')) return;
+      if (frameEvents.has(name)) return;
+      const file = audio.voices[name];
+      if (!file && !lines.has(name)) return;
+      frameEvents.add(name);
       caption(lines.get(name) ?? '');
-      const file = name.split('/').pop();
-      if (file) sound.speak(file);
+      if (file && assets.has(file)) sound.speak(file);
     },
   });
 
@@ -261,12 +271,12 @@ export async function mountScene({
       busy = patting;
       return;
     }
-    if (!eye || !legacy) return;
+    if (!eye || !gestures) return;
     const local = main.toLocal(pointer);
     if (Math.hypot(local.x - eye.worldX, local.y - eye.worldY) > 400) return;
     hold = window.setTimeout(() => {
       if (!preferences().paused)
-        patting = overlay(legacy.headAnimation, 5, false);
+        patting = overlay(gestures.headAnimation, 5, false);
     }, 100);
   }
   function release(event: PointerEvent) {
@@ -282,8 +292,8 @@ export async function mountScene({
         );
       }
       patting = false;
-    } else if (patting && legacy) {
-      if (!overlay(legacy.headAnimationEnd, 5)) {
+    } else if (patting && gestures) {
+      if (!overlay(gestures.headAnimationEnd, 5)) {
         state.setEmptyAnimation(5, 0.3);
         state.setEmptyAnimation(6, 0.3);
       }
@@ -305,18 +315,19 @@ export async function mountScene({
 
   const gaze = new Point();
   const origin = new Point(
-    v5 && eye ? eye.data.x : 0,
-    v5 && eye ? eye.data.y : 0
+    layout && eye ? eye.data.x : 0,
+    layout && eye ? eye.data.y : 0
   );
   function updateEyes(dt: number) {
     if (!eye?.parent) return;
-    const target = looking && (preferences().tracking || patting)
-      ? eye.parent.worldToLocal(main.toLocal(pointer))
-      : origin;
+    const target =
+      looking && (preferences().tracking || patting)
+        ? eye.parent.worldToLocal(main.toLocal(pointer))
+        : origin;
     const x = target.x - origin.x;
     const y = target.y - origin.y;
     // 在骨骼局部坐标系内扩大眼球活动半径，避免分辨率和画面缩放改变幅度。
-    const radius = config.eyeRadius * preferences().trackingStrength;
+    const radius = config.tracking.radius * preferences().trackingStrength;
     const weight = Math.min(1, radius / (Math.hypot(x, y) || 1));
     const smooth = 1 - Math.exp(-14 * dt);
     gaze.x += (x * weight - gaze.x) * smooth;
@@ -357,11 +368,13 @@ export async function mountScene({
     effects.update();
     if (
       !ready &&
-      (v5
+      (layout
         ? !state.tracks[1]
         : state.tracks[0]?.animation?.name === idle || !animations.has(idle))
     ) {
       ready = true;
+      // 梓、星野等角色的入场轨道也会发出台词事件，不经过互动结束逻辑。
+      caption('');
       onIdle();
       resize();
     }

@@ -1,7 +1,8 @@
 // 两个独立的媒体元素，使用角色目录中已有的背景音乐和语音。
 export function createSound(
   loadAudio: (file: string) => Promise<string>,
-  signal: AbortSignal
+  signal: AbortSignal,
+  bgm?: string
 ) {
   const music = new Audio();
   const voice = new Audio();
@@ -13,13 +14,14 @@ export function createSound(
   function warn(error: unknown) {
     if (!signal.aborted) console.warn('壁纸音频加载失败', error);
   }
-  void loadAudio('Theme')
-    .then((url) => {
-      if (signal.aborted) return;
-      music.src = url;
-      playMusic();
-    })
-    .catch(warn);
+  if (bgm)
+    void loadAudio(bgm)
+      .then((url) => {
+        if (signal.aborted) return;
+        music.src = url;
+        playMusic();
+      })
+      .catch(warn);
 
   function playMusic() {
     if (
@@ -57,9 +59,12 @@ export function createSound(
   function speak(file: string) {
     const request = ++voiceRequest;
     if (paused || !voice.volume) return;
+    const started = performance.now();
     void loadAudio(file)
       .then((url) => {
         if (signal.aborted || request !== voiceRequest) return;
+        // 弱网超时后保留缓存，跳过已经明显落后于口型的语音。
+        if (performance.now() - started > 200) return;
         voice.src = url;
         if (paused) resumeVoice = true;
         else void voice.play().catch(() => {});

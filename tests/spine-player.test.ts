@@ -1,7 +1,8 @@
 import { expect, it, vi } from 'vitest';
 import { GET } from '@/app/next-api/spine/route';
-import { animationPair, dialogueMap } from '@/components/spine/animation';
+import { animationPair } from '@/components/spine/animation';
 import { readUploadFile } from '@/lib/storage/uploads';
+import { dialogueMap } from '../scripts/wallpaper-source';
 
 vi.mock('@/lib/storage/uploads', () => ({ readUploadFile: vi.fn() }));
 
@@ -32,9 +33,18 @@ function request(key: string) {
 
 it.each([
   'uploads/wallpapers/1-玛丽/index.html',
+  'uploads/wallpapers/1-玛丽/loadJson.json',
+  'uploads/wallpapers/1-玛丽/2k/home.skel',
+  'uploads/wallpapers/1-玛丽/sound/Theme.wav',
+  'uploads/wallpapers/1-玛丽/BGM.wav',
+  'uploads/wallpapers/1-玛丽/serifu.txt',
+  'uploads/wallpapers/1-玛丽/trail.png',
   'uploads/wallpapers/1-玛丽/2k/../model.skel',
   'uploads/wallpapers/1-玛丽/assets/main.js',
   'uploads/wallpapers/1-玛丽/project.json',
+  'uploads/wallpapers/1-玛丽/models/2k/../2k/test.png',
+  'uploads/wallpapers/1-玛丽/subtitles/../../data.json',
+  'uploads/wallpapers/1-玛丽/audio/voices/a.js',
   'uploads/wallpapers/1-玛丽/../BGM.wav',
   'uploads/wallpapers/1-玛丽/assets/1.wav.ogg',
   'uploads/other/1-玛丽/2k/a.png',
@@ -44,7 +54,7 @@ it.each([
 });
 
 it('按原始中文目录名读取骨骼二进制内容', async () => {
-  const key = 'uploads/wallpapers/2940259847-玛丽/2k/CH0186_home.skel';
+  const key = 'uploads/wallpapers/2940259847-玛丽/models/2k/CH0186_home.skel';
   vi.mocked(readUploadFile).mockResolvedValueOnce(Buffer.from([0, 255]));
   const res = await request(key);
   expect(readUploadFile).toHaveBeenCalledWith(key);
@@ -54,15 +64,19 @@ it('按原始中文目录名读取骨骼二进制内容', async () => {
 });
 
 it.each([
-  'default-bundle.json',
-  'revoltfx-spritesheet.json',
-  'revoltfx-spritesheet.png',
-  'trail.png',
+  'effects/default-bundle.json',
+  'effects/revoltfx-spritesheet.json',
+  'effects/revoltfx-spritesheet.png',
+  'effects/trail.png',
   'preview.gif',
-  'sound/Theme.wav',
-  'BGM.wav',
-  '1-1.wav.ogg',
-  'CH0355_MemorialLobby_1_1.wav',
+  'wallpaper.json',
+  'models/2k/test.skel',
+  'models/4k/test.atlas',
+  'models/8k/test_2.png',
+  'audio/bgm.ogg',
+  'audio/voices/1-1.mp3',
+  'subtitles/cn.json',
+  'audio/voices/line.wav',
 ])('支持同源加载特效、预览和音频资源 %s', async (file) => {
   const key = 'uploads/wallpapers/2940259847-玛丽/' + file;
   vi.mocked(readUploadFile).mockResolvedValueOnce(Buffer.from([1]));

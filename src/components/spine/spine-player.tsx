@@ -5,7 +5,6 @@ import {
   Eye,
   EyeOff,
   LayoutGrid,
-  LoaderCircle,
   MessageCircle,
   MousePointer2,
   Pause,
@@ -19,6 +18,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/shadcn-ui/button';
 import { MorphingText } from '@/components/shadcn-ui/morphing-text';
+import { Progress } from '@/components/shadcn-ui/progress';
 import {
   Sheet,
   SheetClose,
@@ -31,15 +31,47 @@ import {
 import { Slider } from '@/components/shadcn-ui/slider';
 import { Toggle } from '@/components/shadcn-ui/toggle';
 import { useT } from '@/i18n/dictionary-provider';
-import { cn } from '@/utils/utils';
+import { cn, formatSize } from '@/utils/utils';
 import type { Quality } from './assets';
 import { createSpineReader, type SpineSource } from './cache';
+import type { SpineLoadState } from './loading';
 import type { mountScene, Preferences } from './scene';
 
 interface Character extends SpineSource {
   id: string;
   name: string;
   preview: string;
+}
+
+function LoadingProgress({ state }: { state: SpineLoadState }) {
+  const t = useT();
+  const label = t('wallpaper.loading.' + state.stage);
+  const percent =
+    state.stage !== 'prepare' && state.total
+      ? Math.floor((state.received / state.total) * 100)
+      : null;
+  return (
+    <div className="w-80 max-w-[85%] space-y-2.5">
+      <div className="flex items-center justify-between gap-2 text-sm">
+        <span role="status" className="text-white/80">
+          {label}
+        </span>
+        {percent !== null && (
+          <span className="font-medium tabular-nums">{percent}%</span>
+        )}
+      </div>
+      <Progress
+        aria-label={label}
+        value={percent}
+        className="h-1.5 bg-white/15 [&>[data-slot=progress-indicator]]:bg-sky-300"
+      />
+      <div className="h-4 text-center text-xs text-white/60 tabular-nums">
+        {state.stage !== 'prepare' &&
+          state.total !== null &&
+          `${formatSize(state.received)} / ${formatSize(state.total)}`}
+      </div>
+    </div>
+  );
 }
 
 function Preview({
@@ -139,7 +171,7 @@ export function SpinePlayer({
   const [preferredQuality, setQuality] = useState<Quality>('2k');
   const qualities = (['2k', '4k', '8k'] as const).filter((q) =>
     Object.keys(current.versions).some(
-      (file) => file.startsWith(q + '/') && file.endsWith('.skel')
+      (file) => file.startsWith(`models/${q}/`) && file.endsWith('.skel')
     )
   );
   const quality = qualities.includes(preferredQuality)
@@ -149,6 +181,7 @@ export function SpinePlayer({
   const [revision, setRevision] = useState(0);
   const retry = useRef(false);
   const [line, setLine] = useState('');
+  const [loading, setLoading] = useState<SpineLoadState>({ stage: 'prepare' });
   const [status, setStatus] = useState<'loading' | 'playing' | 'error'>(
     'loading'
   );
@@ -169,6 +202,7 @@ export function SpinePlayer({
     const refresh = retry.current;
     retry.current = false;
     setStatus('loading');
+    setLoading({ stage: 'prepare' });
     setIdle(false);
     setLine('');
     import('./scene')
@@ -182,6 +216,7 @@ export function SpinePlayer({
           signal,
           preferences: () => preferences.current,
           caption: setLine,
+          report: setLoading,
           onIdle: () => setIdle(true),
         })
       )
@@ -229,10 +264,7 @@ export function SpinePlayer({
         className="absolute inset-0 touch-none select-none [&_canvas]:block"
       />
       {status !== 'playing' && (
-        <div
-          role="status"
-          className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-slate-950"
-        >
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-slate-950">
           <Preview
             key={current.base}
             character={current}
@@ -240,16 +272,13 @@ export function SpinePlayer({
             className="rounded-3xl"
           />
           <strong className="text-xl">{current.name}</strong>
-          <p className="flex items-center gap-2 text-sm text-white/75">
-            {status === 'loading' ? (
-              <>
-                <LoaderCircle className="size-4 animate-spin" />
-                {t('wallpaper.loading')}
-              </>
-            ) : (
-              t('wallpaper.error')
-            )}
-          </p>
+          {status === 'loading' ? (
+            <LoadingProgress state={loading} />
+          ) : (
+            <p role="alert" className="text-sm text-white/75">
+              {t('wallpaper.error')}
+            </p>
+          )}
           {status === 'error' && (
             <Button variant="secondary" onClick={restart}>
               {t('wallpaper.retry')}

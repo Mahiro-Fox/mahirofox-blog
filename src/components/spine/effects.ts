@@ -10,7 +10,7 @@ import { FX } from 'revolt-fx';
 import type { sceneAssets } from './assets';
 import type { ParticleConfig } from './config';
 
-type Assets = ReturnType<typeof sceneAssets>;
+type Assets = ReturnType<typeof sceneAssets>['effects'];
 const historySize = 20;
 const trailSize = 100;
 
