@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
-import { wallpaperSchema } from '@/components/spine/config';
 import { eventPair } from '@/components/spine/interaction';
+import { atlasPages, availableQualities } from '@/lib/content/wallpaper-files';
+import { wallpaperSchema } from '@/lib/content/wallpaper-schema';
 import { parseSourceConfig } from '../scripts/wallpaper-source';
 
 it('旧版多层壁纸按模型名关联入场动画和层级', () => {
@@ -76,4 +77,26 @@ it('播放器拒绝转换前的两种配置', () => {
     wallpaperSchema.safeParse({ fileNames: ['main'], animationIndex: [] })
       .success
   ).toBe(false);
+});
+
+it('转换与播放按顺序读取多页图集，不重复加载同名贴图', () => {
+  expect(
+    atlasPages(
+      'body.png\r\nsize: 512,512\r\n\r\nhair_2.png\nbody.png\n../bad.png'
+    )
+  ).toEqual(['body.png', 'hair_2.png']);
+});
+
+it('分辨率列表排除缺失图集或贴图的目录', () => {
+  expect(
+    availableQualities({
+      'models/2k/home.skel': '1-2',
+      'models/2k/home.atlas': '1-3',
+      'models/2k/home.png': '1-4',
+      'models/4k/home.skel': '1-2',
+      'models/4k/home.atlas': '1-3',
+      'models/8k/home.skel': '1-2',
+      'models/8k/home.png': '1-4',
+    })
+  ).toEqual(['2k']);
 });

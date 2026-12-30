@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { wallpaperSchema } from '../src/components/spine/config';
+import { wallpaperSchema } from '@/lib/content/wallpaper-schema';
 
 const fileName = z.string().regex(/^[\w-]+$/);
 const legacySchema = z.object({

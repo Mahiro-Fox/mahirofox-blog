@@ -1,4 +1,4 @@
-import type { Interaction } from './config';
+import type { Interaction } from '@/lib/content/wallpaper-schema';
 import type { Model } from './runtime';
 
 // 新版配对轨道沿用原版的末字符替换规则，例如 hand 对应 hanA。

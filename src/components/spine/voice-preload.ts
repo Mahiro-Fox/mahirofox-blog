@@ -1,9 +1,4 @@
-export function isAudioFile(file: string) {
-  return /^audio\/(?:bgm|voices\/[\w-]+)\.(?:wav|ogg|mp3)$/.test(file);
-}
-export function isVoiceFile(file: string) {
-  return file.startsWith('audio/voices/') && isAudioFile(file);
-}
+import { voicePath } from '@/lib/content/wallpaper-files';
 
 // 仅预取当前角色的语音，背景音乐单独加载，避免大文件阻塞开场。
 export async function preloadVoices(
@@ -11,7 +6,7 @@ export async function preloadVoices(
   load: (file: string) => Promise<string>,
   signal: AbortSignal
 ) {
-  const voices = files.filter(isVoiceFile);
+  const voices = files.filter((file) => voicePath.test(file));
   if (!voices.length || signal.aborted) return;
   let next = 0;
   async function worker() {

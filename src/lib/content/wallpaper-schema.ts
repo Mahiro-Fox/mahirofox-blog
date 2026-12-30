@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { musicPath, voicePath } from './wallpaper-files';
 
 const interaction = z.object({
   BoneName: z.string(),
@@ -22,7 +23,6 @@ export const wallpaperSchema = z.object({
       z.object({
         skel: z.string().regex(/^[\w-]+\.skel$/),
         atlas: z.string().regex(/^[\w-]+\.atlas$/),
-
         intro: z.string().optional(),
         zIndex: z.number(),
       })
@@ -48,14 +48,8 @@ export const wallpaperSchema = z.object({
     })
     .optional(),
   audio: z.object({
-    bgm: z
-      .string()
-      .regex(/^audio\/bgm\.(wav|ogg|mp3)$/)
-      .optional(),
-    voices: z.record(
-      z.string(),
-      z.string().regex(/^audio\/voices\/[\w-]+\.(wav|ogg|mp3)$/)
-    ),
+    bgm: z.string().regex(musicPath).optional(),
+    voices: z.record(z.string(), z.string().regex(voicePath)),
   }),
   subtitles: z.array(z.string().regex(/^[a-z]{2}$/)),
   effects: z.object({

@@ -1,12 +1,18 @@
 import { BaseTexture } from 'pixi.js';
 import { z } from 'zod';
+import {
+  atlasPages,
+  musicPath,
+  voicePath,
+  type Quality,
+} from '@/lib/content/wallpaper-files';
+import {
+  wallpaperSchema,
+  type ModelSource,
+} from '@/lib/content/wallpaper-schema';
 import { createSpineReader, type SpineSource } from './cache';
-import { wallpaperSchema, type ModelSource } from './config';
 import type { LoadProgress } from './loading';
 import { parseModel } from './runtime';
-import { isAudioFile } from './voice-preload';
-
-export type Quality = '2k' | '4k' | '8k';
 
 export function sceneAssets(
   source: SpineSource,
@@ -15,6 +21,7 @@ export function sceneAssets(
   progress: LoadProgress
 ) {
   const textures = new Set<BaseTexture>();
+  const textureRequests = new Map<string, Promise<BaseTexture>>();
   const readBlob = createSpineReader(source, signal, refresh, progress);
   const audioUrls = new Set<string>();
   const audioRequests = new Map<string, Promise<string>>();
@@ -24,6 +31,7 @@ export function sceneAssets(
     audioRequests.clear();
     for (const texture of textures) texture.destroy();
     textures.clear();
+    textureRequests.clear();
   };
 
   async function read(file: string) {
@@ -31,7 +39,10 @@ export function sceneAssets(
   }
 
   async function loadAudio(file: string) {
-    if (!isAudioFile(file) || !source.versions[file])
+    if (
+      (!musicPath.test(file) && !voicePath.test(file)) ||
+      !source.versions[file]
+    )
       throw new Error('找不到壁纸音频 ' + file);
     const blob = await readBlob(file);
     signal.throwIfAborted();
@@ -52,7 +63,16 @@ export function sceneAssets(
     return request;
   }
 
-  async function loadTexture(file: string) {
+  function loadTexture(file: string) {
+    let request = textureRequests.get(file);
+    if (!request) {
+      request = decodeTexture(file);
+      textureRequests.set(file, request);
+    }
+    return request;
+  }
+
+  async function decodeTexture(file: string) {
     const blob = await readBlob(file);
     const image = new Image();
     const url = URL.createObjectURL(blob);
@@ -76,12 +96,8 @@ export function sceneAssets(
     ]);
     // atlas 可以包含多张贴图，按页名加载，保留运行库自己的区域解析。
     const pages = new Map<string, BaseTexture>();
-    const files = text
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => /^[\w-]+\.png$/i.test(line));
     await Promise.all(
-      [...new Set(files)].map(async (file) => {
+      atlasPages(text).map(async (file) => {
         pages.set(file, await loadTexture(path + file));
       })
     );

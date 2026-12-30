@@ -4,44 +4,28 @@ import {
   ArrowLeft,
   Eye,
   EyeOff,
-  LayoutGrid,
   MessageCircle,
-  MousePointer2,
   Pause,
   Play,
   RotateCcw,
   SkipForward,
-  SlidersHorizontal,
 } from 'lucide-react';
-import Image from 'next/image';
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/shadcn-ui/button';
 import { MorphingText } from '@/components/shadcn-ui/morphing-text';
 import { Progress } from '@/components/shadcn-ui/progress';
-import {
-  Sheet,
-  SheetClose,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from '@/components/shadcn-ui/sheet';
-import { Slider } from '@/components/shadcn-ui/slider';
-import { Toggle } from '@/components/shadcn-ui/toggle';
 import { useT } from '@/i18n/dictionary-provider';
+import {
+  availableQualities,
+  type Quality,
+} from '@/lib/content/wallpaper-files';
 import { cn, formatSize } from '@/utils/utils';
-import type { Quality } from './assets';
-import { createSpineReader, type SpineSource } from './cache';
+import { CharacterPreview, type Character } from './character-preview';
+import { CharacterSheet } from './character-sheet';
 import type { SpineLoadState } from './loading';
+import { PlayerSettings } from './player-settings';
 import type { mountScene, Preferences } from './scene';
-
-interface Character extends SpineSource {
-  id: string;
-  name: string;
-  preview: string;
-}
 
 function LoadingProgress({ state }: { state: SpineLoadState }) {
   const t = useT();
@@ -74,66 +58,6 @@ function LoadingProgress({ state }: { state: SpineLoadState }) {
   );
 }
 
-function Preview({
-  character,
-  size,
-  className,
-}: {
-  character: Character;
-  size: number;
-  className: string;
-}) {
-  const ref = useRef<HTMLSpanElement>(null);
-  const [src, setSrc] = useState('');
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    let url: string | undefined;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) return;
-      observer.disconnect();
-      createSpineReader(
-        character,
-        signal
-      )('preview.gif')
-        .then((blob) => {
-          if (signal.aborted) return;
-          url = URL.createObjectURL(blob);
-          setSrc(url);
-        })
-        .catch(() => {
-          if (!signal.aborted) setSrc(character.preview);
-        });
-    });
-    observer.observe(ref.current!);
-    return () => {
-      observer.disconnect();
-      controller.abort();
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [character]);
-  return (
-    <span
-      ref={ref}
-      style={{ width: size, maxWidth: '100%' }}
-      className={cn(
-        'inline-block aspect-square shrink-0 overflow-hidden bg-white/10',
-        className
-      )}
-    >
-      {src && (
-        <Image
-          unoptimized
-          src={src}
-          alt=""
-          width={size}
-          height={size}
-          className="size-full object-cover"
-        />
-      )}
-    </span>
-  );
-}
 const defaults: Preferences = {
   zoom: 1,
   offsetX: 0,
@@ -147,15 +71,6 @@ const defaults: Preferences = {
 };
 const glass =
   'rounded-full border border-white/20 bg-black/45 text-white shadow-sm backdrop-blur-xl hover:bg-black/65 hover:text-white';
-const ranges = [
-  ['musicVolume', 0, 1],
-  ['volume', 0, 1],
-  ['trackingStrength', 0.5, 5],
-  ['zoom', 0.5, 2],
-  ['offsetX', -0.7, 0.7],
-  ['offsetY', -0.7, 0.7],
-] as const;
-
 export function SpinePlayer({
   characters,
   initialCharacter,
@@ -169,10 +84,9 @@ export function SpinePlayer({
   const [current, setCurrent] = useState(initialCharacter);
   const [options, setOptions] = useState(defaults);
   const [preferredQuality, setQuality] = useState<Quality>('2k');
-  const qualities = (['2k', '4k', '8k'] as const).filter((q) =>
-    Object.keys(current.versions).some(
-      (file) => file.startsWith(`models/${q}/`) && file.endsWith('.skel')
-    )
+  const qualities = useMemo(
+    () => availableQualities(current.versions),
+    [current.versions]
   );
   const quality = qualities.includes(preferredQuality)
     ? preferredQuality
@@ -265,7 +179,7 @@ export function SpinePlayer({
       />
       {status !== 'playing' && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-slate-950">
-          <Preview
+          <CharacterPreview
             key={current.base}
             character={current}
             size={112}
@@ -299,100 +213,18 @@ export function SpinePlayer({
       </p>
       <div className="absolute top-4 right-4 flex gap-2 sm:top-6 sm:right-6">
         {!hidden && (
-          <Sheet>
-            <SheetTrigger asChild>
-              <Button
-                variant="ghost"
-                className={glass}
-                size="icon-lg"
-                aria-label={t('wallpaper.settings')}
-              >
-                <SlidersHorizontal />
-              </Button>
-            </SheetTrigger>
-            <SheetContent
-              className="overflow-y-auto sm:max-w-sm"
-              overlayClassName="bg-black/20"
-            >
-              <SheetHeader>
-                <SheetTitle>{t('wallpaper.settings')}</SheetTitle>
-                <SheetDescription>{t('wallpaper.hint')}</SheetDescription>
-              </SheetHeader>
-              <div className="space-y-7 px-5 pb-8">
-                <div>
-                  <p className="mb-3 text-sm font-medium">
-                    {t('wallpaper.quality')}
-                  </p>
-                  <div className="flex gap-2">
-                    {(['2k', '4k', '8k'] as const).map((q) => (
-                      <Button
-                        key={q}
-                        disabled={!qualities.includes(q)}
-                        className="flex-1"
-                        variant={quality === q ? 'default' : 'outline'}
-                        aria-pressed={quality === q}
-                        onClick={() => {
-                          setQuality(q);
-                          update({ paused: false });
-                        }}
-                      >
-                        {q.toUpperCase()}
-                      </Button>
-                    ))}
-                  </div>
-                </div>
-                {ranges.map(([key, min, max]) => (
-                  <div key={key}>
-                    <div className="mb-4 flex justify-between text-sm">
-                      <span id={key}>{t('wallpaper.' + key)}</span>
-                      <span className="text-muted-foreground tabular-nums">
-                        {Math.round(options[key] * 100)}%
-                      </span>
-                    </div>
-                    <Slider
-                      aria-labelledby={key}
-                      disabled={key === 'trackingStrength' && !options.tracking}
-                      value={[options[key]]}
-                      min={min}
-                      max={max}
-                      step={0.01}
-                      onValueChange={([v]) => update({ [key]: v })}
-                    />
-                  </div>
-                ))}
-                <div className="grid grid-cols-2 gap-2">
-                  <Toggle
-                    variant="outline"
-                    pressed={options.tracking}
-                    onPressedChange={(tracking) => update({ tracking })}
-                    className="w-full"
-                  >
-                    {options.tracking ? <Eye /> : <EyeOff />}
-                    {t('wallpaper.tracking')}
-                  </Toggle>
-                  <Toggle
-                    variant="outline"
-                    pressed={options.trail}
-                    onPressedChange={(trail) => update({ trail })}
-                    className="w-full"
-                  >
-                    <MousePointer2 />
-                    {t('wallpaper.trail')}
-                  </Toggle>
-                </div>
-                <Button
-                  variant="secondary"
-                  className="w-full"
-                  onClick={() => {
-                    setOptions(defaults);
-                    setQuality('2k');
-                  }}
-                >
-                  {t('wallpaper.reset')}
-                </Button>
-              </div>
-            </SheetContent>
-          </Sheet>
+          <PlayerSettings
+            className={glass}
+            options={options}
+            quality={quality}
+            qualities={qualities}
+            update={update}
+            setQuality={setQuality}
+            reset={() => {
+              setOptions(defaults);
+              setQuality('2k');
+            }}
+          />
         )}
         <Button
           size="icon-lg"
@@ -423,55 +255,12 @@ export function SpinePlayer({
             </Link>
           </Button>
           <div className="absolute bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-1/2 flex w-max max-w-[95vw] -translate-x-1/2 items-center gap-1 rounded-full border border-white/20 bg-black/50 p-1.5 shadow-xl backdrop-blur-xl">
-            <Sheet>
-              <SheetTrigger asChild>
-                <Button
-                  variant="ghost"
-                  aria-label={t('wallpaper.choose')}
-                  className="h-11 gap-2 rounded-full pr-3 pl-1 hover:bg-white/15 hover:text-white"
-                >
-                  {status === 'playing' && (
-                    <Preview
-                      key={current.base}
-                      character={current}
-                      size={36}
-                      className="rounded-full"
-                    />
-                  )}
-                  <span className="max-w-[27vw] truncate">{current.name}</span>
-                  <LayoutGrid className="opacity-70" />
-                </Button>
-              </SheetTrigger>
-              <SheetContent side="left" className="w-[90vw] sm:max-w-md">
-                <SheetHeader>
-                  <SheetTitle>{t('wallpaper.choose')}</SheetTitle>
-                  <SheetDescription>{t('wallpaper.hint')}</SheetDescription>
-                </SheetHeader>
-                <div className="grid grid-cols-3 gap-x-3 gap-y-5 overflow-y-auto px-4 pt-1 pb-6">
-                  {characters.map((item) => (
-                    <SheetClose key={item.id} asChild>
-                      <button
-                        type="button"
-                        aria-pressed={item.id === current.id}
-                        onClick={() => select(item)}
-                        className="group cursor-pointer text-sm"
-                      >
-                        <Preview
-                          character={item}
-                          size={150}
-                          className={cn(
-                            'mb-2 aspect-square w-full rounded-xl object-cover transition-opacity group-hover:opacity-80',
-                            item.id === current.id &&
-                              'ring-primary ring-2 ring-offset-2'
-                          )}
-                        />
-                        {item.name}
-                      </button>
-                    </SheetClose>
-                  ))}
-                </div>
-              </SheetContent>
-            </Sheet>
+            <CharacterSheet
+              characters={characters}
+              current={current}
+              showPreview={status === 'playing'}
+              onSelect={select}
+            />
             <span className="mx-1 h-5 w-px bg-white/25" />
             <Button
               variant="ghost"

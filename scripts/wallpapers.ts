@@ -14,11 +14,12 @@ import { TextureAtlas, TextureAtlasRegion } from '@pixi-spine/base';
 import * as spine38 from '@pixi-spine/runtime-3.8';
 import * as spine41 from '@pixi-spine/runtime-4.1';
 import { Texture } from 'pixi.js';
+import { atlasPages, qualities } from '@/lib/content/wallpaper-files';
 import {
   wallpaperSchema,
   type ModelSource,
   type Wallpaper,
-} from '../src/components/spine/config';
+} from '@/lib/content/wallpaper-schema';
 import { dialogueMap, parseSourceConfig } from './wallpaper-source';
 
 const root = resolve('public/wallpapers');
@@ -100,7 +101,7 @@ function convert(folder: string) {
     copyFileSync(join(source, file), dest, constants.COPYFILE_EXCL);
   };
   copy('preview.gif');
-  const qualityDirs = ['2k', '4k', '8k'].filter((q) =>
+  const qualityDirs = qualities.filter((q) =>
     models.every(
       (m) =>
         existsSync(join(source, q, m.skel)) &&
@@ -115,10 +116,7 @@ function convert(folder: string) {
     for (const m of models) {
       files.add(m.skel);
       files.add(m.atlas);
-      const pages = readFileSync(join(source, q, m.atlas), 'utf8')
-        .split(/\r?\n/)
-        .map((s) => s.trim())
-        .filter((s) => /^[\w-]+\.png$/i.test(s));
+      const pages = atlasPages(readFileSync(join(source, q, m.atlas), 'utf8'));
       if (!pages.length) throw new Error('图集没有贴图 ' + m.atlas);
       pages.forEach((file) => files.add(file));
     }

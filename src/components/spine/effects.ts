@@ -7,8 +7,8 @@ import {
   Texture,
 } from 'pixi.js';
 import { FX } from 'revolt-fx';
+import type { ParticleConfig } from '@/lib/content/wallpaper-schema';
 import type { sceneAssets } from './assets';
-import type { ParticleConfig } from './config';
 
 type Assets = ReturnType<typeof sceneAssets>['effects'];
 const historySize = 20;

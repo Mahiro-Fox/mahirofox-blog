@@ -1,6 +1,7 @@
 {
   "cn": {
     "wallpaper.title": "Spine 动态壁纸",
+    "wallpaper.keywords": "Spine,动态壁纸,互动壁纸",
     "wallpaper.description": "选择喜欢的角色，全屏查看互动壁纸。",
     "wallpaper.empty": "暂无可用角色",
     "wallpaper.choose": "切换角色",
@@ -34,6 +35,7 @@
   },
   "en": {
     "wallpaper.title": "Spine Wallpapers",
+    "wallpaper.keywords": "Spine,live wallpapers,interactive wallpapers",
     "wallpaper.description": "Choose your favorite character and view the interactive wallpaper in full screen.",
     "wallpaper.empty": "No characters available",
     "wallpaper.choose": "Choose a character",

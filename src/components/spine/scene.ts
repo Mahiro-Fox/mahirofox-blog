@@ -1,6 +1,7 @@
 import { Application, Container, Point } from 'pixi.js';
+import type { Quality } from '@/lib/content/wallpaper-files';
 import { animationPair } from './animation';
-import { sceneAssets, type Quality } from './assets';
+import { sceneAssets } from './assets';
 import type { SpineSource } from './cache';
 import { createEffects } from './effects';
 import { createInteractions } from './interaction';
@@ -101,7 +102,20 @@ export async function mountScene({
       ? 'cn'
       : subtitles[0];
   const [models, translated] = await Promise.all([
-    Promise.all(config.models.map((model) => assets.loadModel(model, quality))),
+    Promise.all(
+      config.models.map(async (layer) => {
+        const model = await assets.loadModel(layer, quality);
+        if (signal.aborted) {
+          model.destroy({ children: true });
+          signal.throwIfAborted();
+        }
+        // 单层就绪后立即交给场景持有，其他层失败或取消时也会统一释放。
+        model.autoUpdate = false;
+        model.zIndex = layer.zIndex;
+        world.addChild(model);
+        return model;
+      })
+    ),
     subtitleLang
       ? assets.lines(subtitleLang).catch(() => undefined)
       : undefined,
@@ -188,16 +202,10 @@ export async function mountScene({
     model.update(0);
   }
 
-  models.forEach((model, index) => {
-    model.autoUpdate = false;
-    model.zIndex = config.models[index].zIndex;
-    world.addChild(model);
-    if (!layout && index === 0 && eye) {
-      start(model, index, true);
-      focusX = eye.worldX;
-    }
-    start(model, index);
-  });
+  if (!layout && eye) {
+    start(main, 0, true);
+    focusX = eye.worldX;
+  }
   function intro(skip: boolean) {
     interactions?.reset();
     pressed = null;
@@ -390,5 +398,8 @@ export async function mountScene({
   });
   app.start();
   syncPreferences();
+  // 先绑定事件并同步音量，再求首帧，避免遗漏时间为 0 的入场语音。
+  models.forEach((model, index) => start(model, index));
+  if (paused) app.render();
   return { talk, intro, syncPreferences };
 }

@@ -1,6 +1,5 @@
-import type { Quality } from './assets';
+import { voicePath, type Quality } from '@/lib/content/wallpaper-files';
 import type { SpineSource } from './cache';
-import { isVoiceFile } from './voice-preload';
 
 export type SpineLoadState =
   | { stage: 'prepare' }
@@ -28,7 +27,7 @@ export function createLoadProgress(
   for (const [file, version] of Object.entries(versions)) {
     const model =
       file.startsWith(directory) && /\.(skel|atlas|png)$/i.test(file);
-    if (!model && !isVoiceFile(file)) continue;
+    if (!model && !voicePath.test(file)) continue;
     const size = Number(version.split('-').at(-1));
     if (!Number.isSafeInteger(size) || size <= 0) continue;
     files.set(file, { size, received: 0 });
