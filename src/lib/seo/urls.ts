@@ -1,24 +1,33 @@
 import { i18nConfig } from '@/i18n/i18n.config';
-import { localizePath, stripLocalePrefix } from '@/i18n/utils';
+import {
+  isSharedContentPath,
+  localizePath,
+  stripLocalePrefix,
+} from '@/i18n/utils';
 
-export function pageUrls(base: string, path: string) {
-  const pathname = path.split(/[?#]/, 1)[0].replace(/\/+$/, '') || '/';
-  const url = (lang: string) => base + localizePath(pathname, lang);
-  return {
-    en: url('en'),
-    'zh-CN': url('cn'),
-    'x-default': url(i18nConfig.defaultLang),
-  };
-}
-
-export function pageAlternates(base: string, pathname: string, lang: string) {
-  const path = stripLocalePrefix(pathname);
+/**
+ * 在前端 SEO 中，alternates（通常指 <link rel="alternate" ...> 标签）用于告诉搜索引擎当前网页存在其他对应的版本，例如不同语言、不同地区或不同设备（如移动端）的页面。
+ * 它能帮助搜索引擎理解这些页面之间的关联，避免将其判定为重复内容，并将正确版本的页面推送给对应的用户。
+ */
+export function pageAlternates(
+  base: string,
+  pathname: string,
+  lang = i18nConfig.defaultLang
+) {
+  const path =
+    stripLocalePrefix(pathname.split(/[?#]/, 1)[0]).replace(/\/+$/, '') || '/';
   if (/^\/(?:settings|secret|r18-photos)(?:\/|$)|^\/chat\//.test(path)) {
     return {};
   }
-  const languages = pageUrls(base, path);
+  if (isSharedContentPath(path)) return { canonical: base + path };
+
+  const url = (locale: string) => base + localizePath(path, locale);
   return {
-    canonical: lang === 'cn' ? languages['zh-CN'] : languages.en,
-    languages,
+    canonical: url(lang),
+    languages: {
+      en: url('en'),
+      'zh-CN': url('cn'),
+      'x-default': url(i18nConfig.defaultLang),
+    },
   };
 }

@@ -9,6 +9,7 @@ import {
   CardTitle,
 } from '@/components/shadcn-ui/card';
 import { getDictionary } from '@/i18n/dictionary';
+import { localizePath } from '@/i18n/utils';
 
 const imageTools = [
   {
@@ -60,7 +61,7 @@ export default async function ImagePage({
             return (
               <Link
                 key={tool.href}
-                href={`/${lang}${tool.href}`}
+                href={localizePath(tool.href, lang)}
                 className="group focus-visible:ring-ring rounded-xl focus-visible:ring-2 focus-visible:outline-none"
               >
                 <Card className="group-hover:border-primary/60 h-full transition-colors">

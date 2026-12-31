@@ -16,7 +16,6 @@ import {
 import { useAuthModal } from '@/components/auth/auth-modal-provider';
 import { useLocalizedRouter } from '@/hooks/use-localized-router';
 import { useT } from '@/i18n/dictionary-provider';
-import { useLocale } from '@/i18n/use-locale';
 import { conversationLocalStorage } from '@/lib/ai/conversation-local-storage';
 import { estimateTokens, MAX_CONTEXT_TOKENS } from '@/lib/ai/tokens';
 import { trackEvent } from '@/utils/tracker';
@@ -67,7 +66,6 @@ export function ChatClient({
     getLocalStorageConfiguration(isUserAuth);
   const t = useT();
   const router = useLocalizedRouter();
-  const locale = useLocale();
   const authModal = useAuthModal();
   const [input, setInput] = useState('');
   const [provider, setProvider] = useState(configProvider);
@@ -139,8 +137,11 @@ export function ChatClient({
 
       // 新会话建立时：登录、未登录一致地导航到 /chat/[id]，让路由带 id
       if (newConvId && newConvId !== conversationId) {
-        // router.push(`/chat/${newConvId}`);
-        window.history.replaceState({}, '', `/${locale}/chat/${newConvId}`);
+        window.history.replaceState(
+          {},
+          '',
+          router.localizeHref(`/chat/${newConvId}`)
+        );
         setConversationId(newConvId);
         setListKey((k) => k + 1);
 

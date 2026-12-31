@@ -16,6 +16,7 @@ import {
   CardTitle,
 } from '@/components/shadcn-ui/card';
 import { getDictionary } from '@/i18n/dictionary';
+import { localizePath } from '@/i18n/utils';
 
 const experiences = [
   {
@@ -88,7 +89,7 @@ export default async function ExperiencePage({
             return (
               <Link
                 key={experience.href}
-                href={`/${lang}${experience.href}`}
+                href={localizePath(experience.href, lang)}
                 className="group focus-visible:ring-ring rounded-xl focus-visible:ring-2 focus-visible:outline-none"
               >
                 <Card className="group-hover:border-primary/60 h-full transition-colors">

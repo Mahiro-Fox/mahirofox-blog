@@ -81,7 +81,7 @@ export default async function middleware(req: NextRequest) {
     const newPath = `/${pathSegments.slice(1).join('/')}`;
     const url = req.nextUrl.clone();
     url.pathname = newPath || '/';
-    return NextResponse.redirect(url);
+    return NextResponse.redirect(url, 308);
   }
 
   let rewriteUrl: URL | null = null;

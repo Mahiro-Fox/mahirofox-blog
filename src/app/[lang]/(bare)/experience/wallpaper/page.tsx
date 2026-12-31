@@ -3,6 +3,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { Badge } from '@/components/shadcn-ui/badge';
 import { getDictionary } from '@/i18n/dictionary';
+import { localizePath } from '@/i18n/utils';
 import { listWallpapers } from '@/lib/content/wallpapers';
 
 interface WallpaperGalleryProps {
@@ -27,7 +28,7 @@ export default async function WallpaperGallery({
     getDictionary(lang, 'experience/wallpaper'),
     listWallpapers(),
   ]);
-  const experience = `/${lang}/experience`;
+  const experience = localizePath('/experience', lang);
 
   return (
     <div className="mx-auto w-full max-w-6xl px-5 pt-24 pb-20 sm:px-8 sm:pt-28">

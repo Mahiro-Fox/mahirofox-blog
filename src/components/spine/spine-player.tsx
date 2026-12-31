@@ -16,6 +16,7 @@ import { Button } from '@/components/shadcn-ui/button';
 import { MorphingText } from '@/components/shadcn-ui/morphing-text';
 import { Progress } from '@/components/shadcn-ui/progress';
 import { useT } from '@/i18n/dictionary-provider';
+import { localizePath } from '@/i18n/utils';
 import {
   availableQualities,
   type Quality,
@@ -163,7 +164,7 @@ export function SpinePlayer({
   function select(character: Character) {
     if (character.id === current.id) return;
     const url = new URL(window.location.href);
-    url.pathname = `/${lang}/experience/wallpaper/${character.id}`;
+    url.pathname = localizePath(`/experience/wallpaper/${character.id}`, lang);
     window.history.replaceState(null, '', url);
     document.title = `${t('wallpaper.title')}-${character.name}`;
     setLine('');
@@ -248,7 +249,7 @@ export function SpinePlayer({
             className={cn(glass, 'absolute top-4 left-4 sm:top-6 sm:left-6')}
           >
             <Link
-              href={`/${lang}/experience/wallpaper`}
+              href={localizePath('/experience/wallpaper', lang)}
               aria-label={t('wallpaper.back')}
             >
               <ArrowLeft />

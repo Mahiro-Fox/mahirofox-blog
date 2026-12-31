@@ -1,3 +1,5 @@
+import { HTML_LIMITED_BOT_UA_RE } from 'next/dist/shared/lib/router/utils/html-bots.js';
+
 // 构建期校验：NEXT_PUBLIC_* 会被字面量内联进客户端产物，缺失时构建照样能过，
 // 只会在线上拼出 "undefined/xxx" 这种 URL。这里提前拦住，避免又一次"构建成功、线上报错"。
 const REQUIRED_PUBLIC_ENV = ['NEXT_PUBLIC_APP_URL'];
@@ -15,6 +17,28 @@ if (missingPublicEnv.length > 0) {
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'standalone',
+  // 自定义规则会覆盖 Next.js 默认名单。保留原有爬虫和链接预览，额外让 Googlebot 等待完整的 head。
+  htmlLimitedBots: new RegExp(
+    `${HTML_LIMITED_BOT_UA_RE.source}|Googlebot`,
+    'i'
+  ),
+  async redirects() {
+    const moved = [
+      ['/image-obfuscator', '/image/obfuscator'],
+      ['/image-compressor', '/image/compressor'],
+      ['/sonic', '/experience/sonic'],
+      ['/blog', '/page/blog/1'],
+    ];
+    return moved.flatMap(([source, destination]) => [
+      { source, destination, permanent: true },
+      { source: '/en' + source, destination, permanent: true },
+      {
+        source: '/cn' + source,
+        destination: '/cn' + destination,
+        permanent: true,
+      },
+    ]);
+  },
   devIndicators: false,
   serverExternalPackages: [
     '@mastra/core',

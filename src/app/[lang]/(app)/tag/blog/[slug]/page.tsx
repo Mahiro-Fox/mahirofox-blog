@@ -1,9 +1,6 @@
 import { AboutCta } from '@/app/[lang]/(app)/_components/about-cta';
 import { siteConfig } from '@/config';
-import { tagStore } from '@/store/tag-store';
-import { notFound } from 'next/navigation';
 import React from 'react';
-import { getPublicBlogs } from '@/actions/admin/blog-actions';
 import { TextAnimate } from '@/components/magicui/text-animate';
 import { Badge } from '@/components/shadcn-ui/badge';
 import {
@@ -17,6 +14,7 @@ import {
 import { BrandIcons } from '@/components/shared/brand-icons';
 import { LinkCard } from '@/components/shared/link-card';
 import { formatDate, generateAbsoluteUrl } from '@/utils/utils';
+import { getTagContent } from '../../tag-content';
 
 interface BlogTagPageProps {
   params: Promise<{ slug: string }>;
@@ -37,14 +35,10 @@ export const generateMetadata = async ({
   params: Promise<{ slug: string }>;
 }) => {
   const { slug } = await params;
-  const tags = await tagStore.getByType('blog');
-  const tag = tags[slug];
-
-  if (!tag) {
-    return {};
-  }
+  const { tag, robots } = await getTagContent('blog', slug);
 
   return {
+    robots,
     title: `posts with "${tag.name}" tag`,
     description: `post list with "${tag.name}" tag`,
     openGraph: {
@@ -72,15 +66,7 @@ export const generateMetadata = async ({
 
 export default async function BlogTagPage({ params }: BlogTagPageProps) {
   const { slug } = await params;
-  const tags = await tagStore.getByType('blog');
-  const tag = tags[slug];
-
-  if (!tag) {
-    return notFound();
-  }
-
-  const blogResult = await getPublicBlogs({ tagSlug: slug, all: true });
-  const posts = blogResult.success ? blogResult.data.items : [];
+  const { tag, items: posts } = await getTagContent('blog', slug);
 
   const breadcrumbItems = [
     {

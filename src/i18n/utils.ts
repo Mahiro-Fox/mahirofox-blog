@@ -26,13 +26,22 @@ export function localizePath(path: string, locale: string): string {
   return clean === '/' ? `/${locale}` : `/${locale}${clean}`;
 }
 
+/** 去掉语言前缀后，这些路由各语言共用同一份正文或标签列表。 */
+export function isSharedContentPath(path: string): boolean {
+  return /^\/(?:blog|gallery|movies|tag\/(?:blog|gallery))\/[^/]+\/?$/.test(
+    path
+  );
+}
+
 /**
  * 语言感知的链接生成：
  * - 外链、`//` 协议相对地址、`mailto:`、锚点等非站内绝对路径原样返回；
- * - 站内路径会先剥离已有语言前缀，再按当前语言重新拼接，query / hash 保持不变。
+ * - 共享内容指向无前缀的规范网址，其他路径使用当前语言，保留 query / hash。
  */
 export function localizeHref(href: string, locale: string): string {
   if (!href.startsWith('/') || href.startsWith('//')) return href;
   const { pathname, suffix } = splitHref(href);
+  const path = stripLocalePrefix(pathname);
+  if (isSharedContentPath(path)) return path.replace(/\/$/, '') + suffix;
   return `${localizePath(pathname, locale)}${suffix}`;
 }

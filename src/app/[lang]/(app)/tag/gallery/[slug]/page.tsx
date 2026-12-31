@@ -1,9 +1,6 @@
 import { AboutCta } from '@/app/[lang]/(app)/_components/about-cta';
 import { siteConfig } from '@/config';
-import { tagStore } from '@/store/tag-store';
-import { notFound } from 'next/navigation';
 import React from 'react';
-import { getPublicGalleries } from '@/actions/admin/gallery-actions';
 import { TextAnimate } from '@/components/magicui/text-animate';
 import { Badge } from '@/components/shadcn-ui/badge';
 import {
@@ -17,6 +14,7 @@ import {
 import { BrandIcons } from '@/components/shared/brand-icons';
 import { LinkCard } from '@/components/shared/link-card';
 import { formatDate, generateAbsoluteUrl } from '@/utils/utils';
+import { getTagContent } from '../../tag-content';
 
 interface GalleryTagPageProps {
   params: Promise<{ slug: string }>;
@@ -37,14 +35,10 @@ export const generateMetadata = async ({
   params: Promise<{ slug: string }>;
 }) => {
   const { slug } = await params;
-  const tags = await tagStore.getByType('gallery');
-  const tag = tags[slug];
-
-  if (!tag) {
-    return {};
-  }
+  const { tag, robots } = await getTagContent('gallery', slug);
 
   return {
+    robots,
     title: `images with "${tag.name}" tag`,
     description: `gallery list with "${tag.name}" tag`,
     openGraph: {
@@ -72,15 +66,7 @@ export const generateMetadata = async ({
 
 export default async function GalleryTagPage({ params }: GalleryTagPageProps) {
   const { slug } = await params;
-  const tags = await tagStore.getByType('gallery');
-  const tag = tags[slug];
-
-  if (!tag) {
-    return notFound();
-  }
-
-  const result = await getPublicGalleries({ tagSlug: slug, all: true });
-  const data = result.success ? result.data.items : [];
+  const { tag, items: data } = await getTagContent('gallery', slug);
 
   const breadcrumbItems = [
     {
@@ -133,7 +119,7 @@ export default async function GalleryTagPage({ params }: GalleryTagPageProps) {
           <CardTagTitle
             icon={tag.icon as keyof typeof BrandIcons}
             name={tag.name}
-            postCount={data?.length || 0}
+            postCount={data.length}
           />
         </div>
       </div>
@@ -141,7 +127,7 @@ export default async function GalleryTagPage({ params }: GalleryTagPageProps) {
         <div className="container flex flex-col gap-1">
           <section className="container border-b py-6">
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-              {data?.map((item) => (
+              {data.map((item) => (
                 <LinkCard
                   key={item.slug}
                   title={item.title}

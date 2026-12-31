@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
 import LocaleLayout from '@/app/[lang]/layout';
+import { describe, expect, it } from 'vitest';
+import { localizeHref, localizePath } from '@/i18n/utils';
 import { publishedTags, sitemapEntries } from '@/lib/seo/sitemap';
 import { pageAlternates } from '@/lib/seo/urls';
 
@@ -21,39 +22,86 @@ describe('语言路由', () => {
 });
 
 describe('前台规范网址', () => {
-  it.each(['/', '/about', '/page/blog/2', '/movies/42', '/experience/model'])(
-    '%s 的中英文页面自指并与站点地图一致',
-    (path) => {
-      const cn = path === '/' ? '/cn' : '/cn' + path;
-      const languages = {
-        en: base + path,
-        'zh-CN': base + cn,
-        'x-default': base + path,
-      };
-      expect(pageAlternates(base, path + '?q=1', 'en')).toEqual({
-        canonical: base + path,
-        languages,
-      });
-      expect(pageAlternates(base, cn + '/', 'cn')).toEqual({
-        canonical: base + cn,
-        languages,
-      });
+  it.each([
+    '/',
+    '/about',
+    '/page/blog/2',
+    '/movies',
+    '/experience/model',
+    '/audio/ncm',
+    '/image/compressor',
+  ])('%s 的中英文页面自指并与站点地图一致', (path) => {
+    const cn = path === '/' ? '/cn' : '/cn' + path;
+    const languages = {
+      en: base + path,
+      'zh-CN': base + cn,
+      'x-default': base + path,
+    };
+    expect(pageAlternates(base, path + '?q=1', 'en')).toEqual({
+      canonical: base + path,
+      languages,
+    });
+    expect(pageAlternates(base, cn + '/', 'cn')).toEqual({
+      canonical: base + cn,
+      languages,
+    });
+    expect(
+      sitemapEntries(base, path, 1).map(({ url, alternates }) => ({
+        url,
+        alternates,
+      }))
+    ).toEqual(
+      [base + path, base + cn].map((url) => ({
+        url,
+        alternates: { languages },
+      }))
+    );
+  });
+
+  it.each([
+    '/blog/nginx',
+    '/gallery/hoshino',
+    '/movies/arrival-2016',
+    '/tag/blog/linux',
+    '/tag/gallery/bluearchive',
+    '/blog/%E4%B8%AD%E6%96%87',
+  ])('%s 共用正文时只保留无前缀网址，不声明翻译版本', (path) => {
+    const canonical = base + path;
+    for (const prefix of ['', '/en', '/cn']) {
+      const variant = prefix + path + '/?from=home#top';
       expect(
-        sitemapEntries(base, path, 1).map(({ url, alternates }) => ({
-          url,
-          alternates,
-        }))
-      ).toEqual(
-        [base + path, base + cn].map((url) => ({
-          url,
-          alternates: { languages },
-        }))
-      );
+        pageAlternates(base, variant, prefix === '/cn' ? 'cn' : 'en')
+      ).toStrictEqual({ canonical });
+      expect(localizeHref(variant, 'cn')).toBe(path + '?from=home#top');
+      expect(sitemapEntries(base, variant, 0.9, '2026-01-02')).toStrictEqual([
+        {
+          url: canonical,
+          priority: 0.9,
+          changeFrequency: 'weekly',
+          lastModified: '2026-01-02',
+        },
+      ]);
     }
-  );
+    expect(localizePath(path, 'cn')).toBe('/cn' + path);
+  });
+
+  it('工具、筛选、外部链接和锚点保留各自的导航语义', () => {
+    expect(localizeHref('/en/audio/ncm', 'en')).toBe('/audio/ncm');
+    expect(localizeHref('/image/obfuscator', 'cn')).toBe(
+      '/cn/image/obfuscator'
+    );
+    expect(localizeHref('/movies?tag=action#list', 'cn')).toBe(
+      '/cn/movies?tag=action#list'
+    );
+    expect(localizeHref('//example.org/blog/test', 'cn')).toBe(
+      '//example.org/blog/test'
+    );
+    expect(localizeHref('#toc', 'cn')).toBe('#toc');
+  });
 
   it('私有会话不生成公开语言链接', () => {
     expect(pageAlternates(base, '/cn/chat/123', 'cn')).toEqual({});
+    expect(sitemapEntries(base, '/cn/chat/123', 1)).toEqual([]);
   });
 });
 
