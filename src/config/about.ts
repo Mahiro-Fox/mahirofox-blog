@@ -1,4 +1,3 @@
-import { siteConfig, UpperCamelCaseName } from '@/config';
 import {
   Camera,
   Cloud,
@@ -17,6 +16,8 @@ import {
   Utensils,
   Video,
 } from 'lucide-react';
+import { UpperCamelCaseName } from './author';
+import { siteConfig } from './site-config';
 
 // 卡片内容类型定义
 export interface ProfileContent {

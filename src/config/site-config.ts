@@ -1,11 +1,4 @@
 import {
-  APP_URL,
-  LowerCaseName,
-  ProjectName,
-  UPLOADS_ORIGIN,
-  UpperCamelCaseName,
-} from '@/config';
-import {
   Activity,
   Bot,
   Boxes,
@@ -32,6 +25,8 @@ import {
   User,
   Video,
 } from 'lucide-react';
+import { LowerCaseName, ProjectName, UpperCamelCaseName } from './author';
+import { APP_URL, UPLOADS_ORIGIN } from './env';
 
 export const siteConfig = {
   name: `${UpperCamelCaseName}'s Blog`,

@@ -7,6 +7,12 @@ interface LoginLayoutProps {
   params: Promise<{ lang: string }>;
 }
 
+export async function generateMetadata({ params }: LoginLayoutProps) {
+  const { lang } = await params;
+  const loginDict = await getDictionary(lang, 'login');
+  return { title: loginDict['page_title'] };
+}
+
 export default async function LoginLayout({
   children,
   params,

@@ -2,6 +2,7 @@
 
 import { PROVIDERS, type ProviderValue } from '@/config';
 import { conversationStore } from '@/store/conversation-store';
+import { fetchOpenRouterFreeModels } from '@/actions/app/free-models';
 import { generateTitle } from '@/lib/ai/ai-title';
 import { verifyUserAuth } from '@/lib/auth/user-auth';
 
@@ -16,10 +17,14 @@ export async function generateConversationTitle(input: GenerateTitleInput) {
   const auth = await verifyUserAuth();
 
   const provider: ProviderValue = auth.success ? 'deepseek' : 'openrouter';
-  const model =
-    PROVIDERS.find((p) => p.value === provider)?.models[0].value ?? '';
-
-  const title = await generateTitle(input.userMessage, provider, model);
+  const models =
+    provider === 'openrouter'
+      ? await fetchOpenRouterFreeModels()
+      : PROVIDERS.find((p) => p.value === provider)?.models;
+  const model = models?.[0]?.value;
+  const title = model
+    ? await generateTitle(input.userMessage, provider, model)
+    : input.userMessage.slice(0, 30) + '...';
 
   if (auth.success) {
     await conversationStore.updateTitle(

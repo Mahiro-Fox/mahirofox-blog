@@ -1,6 +1,6 @@
 'use client';
 
-import { DEFAULT_PROVIDER, PROVIDERS } from '@/config';
+import { DEFAULT_PROVIDER, type ModelSelection } from '@/config';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport, type UIMessage } from 'ai';
 import { toast } from 'sonner';
@@ -35,22 +35,18 @@ interface ChatClientProps {
 const getLocalStorageConfiguration = (isUserAuth: boolean) => {
   const defaultConfig = {
     thinking: false,
-    provider: {
-      provider: DEFAULT_PROVIDER,
-      model: PROVIDERS.find((p) => p.value === DEFAULT_PROVIDER)?.models[0]
-        .value,
-    },
-  };
-  if (typeof window === 'undefined') return defaultConfig;
-  const config = localStorage.getItem('chatConfig');
-  if (!config) return defaultConfig;
+    provider: { provider: DEFAULT_PROVIDER },
+  } as const;
   try {
-    const configObj = JSON.parse(config);
-    if (!isUserAuth) {
-      if (configObj.provider.provider === 'deepseek')
-        configObj.provider = defaultConfig.provider;
+    const config = localStorage.getItem('chatConfig');
+    if (!config) return defaultConfig;
+    const { thinking, provider: saved } = JSON.parse(config);
+    const { provider, model } = saved ?? {};
+    if (typeof model !== 'string' || !model) return defaultConfig;
+    if (provider === 'openrouter' || (isUserAuth && provider === 'deepseek')) {
+      return { thinking: thinking === true, provider: { provider, model } };
     }
-    return configObj;
+    return defaultConfig;
   } catch (error) {
     console.error('配置文件格式错误', error);
     return defaultConfig;
@@ -62,14 +58,13 @@ export function ChatClient({
   initialId,
   initialMessages,
 }: ChatClientProps) {
-  const { thinking: configThinking, provider: configProvider } =
-    getLocalStorageConfiguration(isUserAuth);
   const t = useT();
   const router = useLocalizedRouter();
   const authModal = useAuthModal();
   const [input, setInput] = useState('');
-  const [provider, setProvider] = useState(configProvider);
-  const [thinking, setThinking] = useState(configThinking);
+  // undefined 表示尚未读取本地配置，避免缓存命中的默认模型抢先覆盖用户选择。
+  const [provider, setProvider] = useState<ModelSelection>();
+  const [thinking, setThinking] = useState(false);
   const [mode, setMode] = useState<ChatMode>(isUserAuth ? 'agent' : 'chat');
   const [conversationId, setConversationId] = useState<string | undefined>(
     initialId
@@ -78,7 +73,8 @@ export function ChatClient({
   const [listKey, setListKey] = useState(0);
 
   useEffect(() => {
-    // 保存当前配置到 localStorage
+    // 等待恢复用户选择或加载默认模型，避免用空值覆盖已有配置。
+    if (!provider?.model) return;
     localStorage.setItem(
       'chatConfig',
       JSON.stringify({
@@ -106,8 +102,7 @@ export function ChatClient({
           mode === 'agent'
             ? { conversationId }
             : {
-                provider: provider.provider,
-                model: provider.model,
+                ...provider,
                 conversationId,
                 thinking,
               },
@@ -220,7 +215,8 @@ export function ChatClient({
     event: FormEvent<HTMLFormElement>
   ) => {
     event.preventDefault();
-    if (!message.text.trim() || isBusy) return;
+    if (!message.text.trim() || isBusy || (mode === 'chat' && !provider?.model))
+      return;
 
     trackEvent('chat-submit', {
       message: message.text,

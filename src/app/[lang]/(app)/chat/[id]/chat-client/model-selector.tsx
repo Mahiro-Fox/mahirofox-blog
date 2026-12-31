@@ -1,7 +1,11 @@
-import { PROVIDERS } from '@/config';
+import { PROVIDERS, type ModelSelection } from '@/config';
 import { ChatStatus } from 'ai';
 import { Brain, Lock } from 'lucide-react';
+import useSWR from 'swr';
+import { useEffect, useState } from 'react';
+import { fetchOpenRouterFreeModels } from '@/actions/app/free-models';
 import { PromptInputSubmit } from '@/components/ai-elements/prompt-input';
+import { Button } from '@/components/shadcn-ui/button';
 import {
   Select,
   SelectContent,
@@ -31,11 +35,8 @@ export function ModelSelector({
   t,
   variant = 'full',
 }: {
-  provider: { provider: string; model: string | undefined };
-  onProviderChange: (provider: {
-    provider: string;
-    model: string | undefined;
-  }) => void;
+  provider: ModelSelection | undefined;
+  onProviderChange: (provider: ModelSelection) => void;
   thinking: boolean;
   onThinkingChange: (thinking: boolean) => void;
   isUserAuth: boolean;
@@ -46,25 +47,72 @@ export function ModelSelector({
   t: ReturnType<typeof useT>;
   variant?: 'full' | 'agent';
 }) {
+  // Agent 不需要模型列表，已选 DeepSeek 时也等用户展开选择器再加载。
+  const [opened, setOpened] = useState(false);
+  const needsModels =
+    variant === 'full' && (provider?.provider === 'openrouter' || opened);
+  const {
+    data: freeModels,
+    error,
+    isValidating,
+    mutate,
+  } = useSWR(
+    needsModels ? 'openrouter-free-models' : null,
+    () => fetchOpenRouterFreeModels(),
+    {
+      revalidateOnFocus: false,
+      dedupingInterval: 60_000,
+      shouldRetryOnError: false,
+    }
+  );
+  const loadFailed =
+    needsModels && !isValidating && (!!error || freeModels?.length === 0);
+
+  useEffect(() => {
+    if (provider?.provider !== 'openrouter' || !freeModels?.length) return;
+    if (freeModels.some((model) => model.value === provider.model)) return;
+    onProviderChange({ provider: 'openrouter', model: freeModels[0].value });
+  }, [provider, freeModels, onProviderChange]);
+
   return (
     <>
       {variant === 'full' && (
         <div className="flex items-center gap-2">
           <Select
-            value={JSON.stringify(provider)}
-            onValueChange={(value) => onProviderChange(JSON.parse(value))}
-            disabled={isBusy}
+            value={provider?.model ? JSON.stringify(provider) : ''}
+            onOpenChange={() => setOpened(true)}
+            onValueChange={(value) => {
+              if (value) onProviderChange(JSON.parse(value));
+            }}
+            disabled={isBusy || !provider}
           >
             <SelectTrigger className="cursor-pointer transition-opacity disabled:cursor-not-allowed disabled:opacity-50">
-              <SelectValue />
+              <SelectValue
+                placeholder={t(
+                  loadFailed ? 'chat.models_unavailable' : 'chat.loading'
+                )}
+              >
+                {provider?.provider === 'openrouter' && !freeModels?.length
+                  ? provider.model
+                  : undefined}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               {PROVIDERS.map((provider) => {
                 const isLocked = provider.lockedWhenNoAuth && !isUserAuth;
+                const models =
+                  provider.value === 'openrouter'
+                    ? (freeModels ?? [])
+                    : provider.models;
                 return (
                   <SelectGroup key={provider.value}>
                     <SelectLabel>{provider.label}</SelectLabel>
-                    {provider.models.map((model) => (
+                    {provider.value === 'openrouter' &&
+                      isValidating &&
+                      !models.length && (
+                        <SelectLabel>{t('chat.loading')}</SelectLabel>
+                      )}
+                    {models.map((model) => (
                       <SelectItem
                         key={model.value}
                         value={JSON.stringify({
@@ -91,8 +139,18 @@ export function ModelSelector({
             </SelectContent>
           </Select>
 
+          {loadFailed && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void mutate()}
+            >
+              {t('chat.retry')}
+            </Button>
+          )}
+
           {/* 思考模式开关（仅 DeepSeek 生效） */}
-          {provider.provider === 'deepseek' && (
+          {provider?.provider === 'deepseek' && (
             <Toggle
               pressed={thinking}
               onPressedChange={onThinkingChange}
@@ -121,7 +179,10 @@ export function ModelSelector({
         <PromptInputSubmit
           className="cursor-pointer"
           status={status}
-          disabled={input.trim() === '' && !isBusy}
+          disabled={
+            (variant === 'full' && !provider?.model) ||
+            (input.trim() === '' && !isBusy)
+          }
         />
       )}
     </>

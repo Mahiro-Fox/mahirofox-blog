@@ -1,6 +1,9 @@
-import { fetchOpenRouterFreeModels } from '@/actions/app/free-models';
-
 export type ProviderValue = 'deepseek' | 'openrouter';
+
+export interface ModelSelection {
+  provider: ProviderValue;
+  model?: string;
+}
 
 interface Provider {
   label: string;
@@ -9,13 +12,12 @@ interface Provider {
   lockedWhenNoAuth?: boolean;
 }
 
-const models = await fetchOpenRouterFreeModels();
-
+// 全站都会导入配置，远程模型列表由标准对话的选择器按需加载。
 export const PROVIDERS: Provider[] = [
   {
     label: 'OpenRouter (Free)',
     value: 'openrouter',
-    models: models,
+    models: [],
   },
   {
     label: 'DeepSeek',
