@@ -134,6 +134,15 @@ interface BilibiliViewResponse {
   };
 }
 
+interface BilibiliVideoSegment {
+  order: number;
+  length: number;
+  size: number;
+  url: string;
+  backup_url?: string[] | null;
+  backupUrl?: string[] | null;
+}
+
 interface BilibiliPlayurlResponse {
   code: number;
   message: string;
@@ -142,7 +151,7 @@ interface BilibiliPlayurlResponse {
     format: string;
     timelength: number;
     accept_description: string[];
-    durl: Array<{ order: number; length: number; size: number; url: string }>;
+    durl: BilibiliVideoSegment[];
     support_formats: Array<{
       quality: number;
       format: string;
@@ -365,9 +374,45 @@ async function parseBilibiliAudio(
 
 /* ==================== 视频解析（支持分P） ==================== */
 
+// 顺序与 VRChat 世界的 Video Player Allowed Domains 配合，只影响 MP4 跳转。
+const PREFERRED_VIDEO_HOSTS = [
+  'upos-hz-mirrorakam.akamaized.net', // Akamai
+  'upos-sz-mirrorcosov.bilivideo.com', // 腾讯云海外
+  'upos-sz-mirroraliov.bilivideo.com', // 阿里云海外
+  'upos-sz-mirrorhwov.bilivideo.com', // 华为云海外
+  'upos-sz-mirrorawsov.bilivideo.com', // AWS 海外
+];
+
+/** 仅在同一分段内选择 B 站返回的完整地址，保留各节点自己的签名。 */
+function selectVideoRedirect(segment: BilibiliVideoSegment) {
+  const candidates = [
+    segment.url,
+    ...(segment.backup_url ?? []),
+    ...(segment.backupUrl ?? []),
+  ].map((url) => ({ url, parsed: URL.parse(url) }));
+
+  for (const host of PREFERRED_VIDEO_HOSTS) {
+    const match = candidates.find(
+      ({ parsed }) =>
+        parsed?.protocol === 'https:' &&
+        parsed.host === host &&
+        !parsed.username &&
+        !parsed.password
+    );
+    if (match) return match.url;
+  }
+
+  // 兼容私房及其他播放器。只记录主机名，避免在日志里暴露签名。
+  logger.warn('视频跳转未命中优先 CDN，沿用主地址', {
+    hosts: candidates.map(({ parsed }) => parsed?.hostname).filter(Boolean),
+  });
+  return segment.url;
+}
+
 async function parseBilibiliVideo(
   url: string,
-  pParam?: string | null
+  pParam: string | null,
+  mode: 'details' | 'redirect' = 'details'
 ): Promise<VideoOutcome> {
   const bvid = url.match(/(BV[a-zA-Z0-9]{10})/)?.[1];
 
@@ -444,12 +489,11 @@ async function parseBilibiliVideo(
     const cid = targetPage.cid;
 
     // 步骤二：用目标分P的 cid 获取 MP4 直链（音视频合一）
-    // 同时并行请求 DASH 音轨，避免串行多一次 RTT
-    const audioPromise = parseBilibiliAudio(
-      bvid,
-      cid,
-      (targetPage.duration || 0) * 1000
-    );
+    // 只有 JSON 和音频下载需要独立音轨，直接跳转无需等待 DASH 请求。
+    const audioPromise =
+      mode === 'details'
+        ? parseBilibiliAudio(bvid, cid, (targetPage.duration || 0) * 1000)
+        : null;
     const playurlApiUrl = `https://api.bilibili.com/x/player/wbi/playurl?bvid=${bvid}&cid=${cid}&qn=80&fnval=0&fnver=0&fourk=1&platform=html5`;
     const playurlRes = await fetch(playurlApiUrl, {
       headers: { 'User-Agent': UA, Referer: 'https://www.bilibili.com' },
@@ -464,7 +508,12 @@ async function parseBilibiliVideo(
       return upstreamFailure('播放地址', playurlRes.status, playurlData.code);
     }
 
-    if (!playurlData.data.durl || playurlData.data.durl.length === 0) {
+    const segment = playurlData.data.durl?.[0];
+    const mp4Url =
+      mode === 'redirect' && segment
+        ? selectVideoRedirect(segment)
+        : segment?.url;
+    if (!segment || !mp4Url) {
       return {
         success: false,
         status: 502,
@@ -472,7 +521,6 @@ async function parseBilibiliVideo(
       };
     }
 
-    const mp4Url = playurlData.data.durl[0].url;
     const audio = await audioPromise;
 
     return {
@@ -483,7 +531,7 @@ async function parseBilibiliVideo(
         cover: pic,
         mp4Url,
         duration: playurlData.data.timelength,
-        fileSize: playurlData.data.durl[0].size,
+        fileSize: segment.size,
         quality: playurlData.data.quality,
         format: playurlData.data.format,
         acceptDescription: playurlData.data.accept_description ?? [],
@@ -675,9 +723,8 @@ async function proxyAudioDownload(
  * 行为：
  *   - download=audio → 解析后把音轨中转为附件下载（见 proxyAudioDownload）
  *   - 若 url 匹配 live.bilibili.com → 走直播解析，返回 m3u8 地址
- *   - 否则 → 走视频解析（支持分P），返回 mp4 直链；
- *     并额外用 DASH 接口（fnval=16）解析出最高质量的独立音轨 `audio`
- *     （解析失败时为 null，不影响视频结果）
+ *   - 视频默认跳转到优先 CDN 提供的 MP4 地址，未命中时沿用主地址
+ *   - 视频 JSON 保留主地址，并额外解析 DASH 独立音轨（失败时为 null）
  *
  * 成功：
  *   - 默认：302 重定向到目标流地址
@@ -758,7 +805,11 @@ export async function GET(request: NextRequest) {
 
   // 分支二：视频（含分P）
   const pParam = searchParams.get('p');
-  const outcome = await parseBilibiliVideo(url, pParam);
+  const outcome = await parseBilibiliVideo(
+    url,
+    pParam,
+    asJson ? 'details' : 'redirect'
+  );
   if (!outcome.success) {
     return failureResponse(outcome);
   }

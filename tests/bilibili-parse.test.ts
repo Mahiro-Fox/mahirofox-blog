@@ -122,3 +122,79 @@ it('上游连接失败时返回 502', async () => {
   );
   expect((await parse()).status).toBe(502);
 });
+
+const akamai = 'https://upos-hz-mirrorakam.akamaized.net/v.mp4?sig=a%2Bb&n=1';
+const tencent = 'https://upos-sz-mirrorcosov.bilivideo.com/v.mp4?sig=backup';
+const other = 'https://other.bilivideo.com/v.mp4?sig=main';
+
+function mockVideo(segment: Record<string, unknown>) {
+  const request = vi.fn(async (url: string) => {
+    if (url.includes('/view?'))
+      return Response.json({ code: 0, data: { cid: 123 } });
+    if (url.includes('fnval=16'))
+      return Response.json({
+        code: 0,
+        data: { dash: { audio: [{ baseUrl: 'https://example.com/audio' }] } },
+      });
+    return Response.json({
+      code: 0,
+      data: { durl: [segment, { url: akamai }] },
+    });
+  });
+  vi.stubGlobal('fetch', request);
+  return request;
+}
+
+it('302 按优先级选同段备用地址，保留签名且不请求独立音轨', async () => {
+  const request = mockVideo({ url: tencent, backup_url: [other, akamai] });
+  const response = await parse('');
+  expect(response.status).toBe(302);
+  expect(response.headers.get('location')).toBe(akamai);
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it('302 忽略无效或近似域名的地址，兼容驼峰备用字段', async () => {
+  mockVideo({
+    url: other,
+    backupUrl: [
+      'invalid',
+      'https://upos-hz-mirrorakam.akamaized.net.example.com/video',
+      'http://upos-hz-mirrorakam.akamaized.net/video',
+      tencent,
+    ],
+  });
+  expect((await parse('')).headers.get('location')).toBe(tencent);
+});
+
+it.each(['aliov', 'hwov', 'awsov'])(
+  '302 可选择世界已允许的 mirror%s 备用节点',
+  async (name) => {
+    const backup = `https://upos-sz-mirror${name}.bilivideo.com/v.mp4?sig=ok`;
+    mockVideo({ url: other, backup_url: [backup] });
+    expect((await parse('')).headers.get('location')).toBe(backup);
+  }
+);
+
+it('只有已允许的主地址时直接跳转', async () => {
+  mockVideo({ url: tencent });
+  expect((await parse('')).headers.get('location')).toBe(tencent);
+});
+
+it('没有优先节点时沿用主地址，不跳到下一段或记录签名', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  mockVideo({ url: other, backup_url: null });
+  expect((await parse('')).headers.get('location')).toBe(other);
+  expect(warn).toHaveBeenCalledWith(
+    expect.stringContaining('other.bilivideo.com')
+  );
+  expect(JSON.stringify(warn.mock.calls)).not.toContain('sig=');
+});
+
+it('JSON 继续返回原主地址和独立音轨', async () => {
+  mockVideo({ url: other, backup_url: [akamai] });
+  const response = await parse();
+  expect(await response.json()).toMatchObject({
+    success: true,
+    data: { mp4Url: other, audio: { url: 'https://example.com/audio' } },
+  });
+});
